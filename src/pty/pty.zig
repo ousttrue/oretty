@@ -17,6 +17,13 @@ const Backend = switch (builtin.os.tag) {
     else => @compileError("対応していない OS"),
 };
 
+/// Windows で、`dir` に同梱した ConPTY を使う。使えなければ false で、OS 標準のものになる。
+/// 最初の `Pty.start` より先に呼ぶ
+pub fn useBundledConpty(gpa: Allocator, io: Io, dir: []const u8) bool {
+    if (builtin.os.tag != .windows) return true;
+    return @import("conpty.zig").useBundled(gpa, io, dir);
+}
+
 pub const Size = struct {
     cols: u16,
     rows: u16,

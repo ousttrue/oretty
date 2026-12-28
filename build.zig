@@ -21,6 +21,14 @@ pub fn build(b: *std.Build) void {
     });
     const test_step = b.step("test", "単体テストを動かす");
     test_step.dependOn(&b.addRunArtifact(tests).step);
+    const bundled = target.result.os.tag == .windows and target.result.cpu.arch == .x86_64;
+    if (bundled) {
+        // OS 標準と同梱の、両方の ConPTY で動かす
+        const run = b.addRunArtifact(tests);
+        run.setName("run test (同梱の ConPTY)");
+        run.setEnvironmentVariable("ORETTY_TEST_CONPTY", "third_party/conpty/x64");
+        test_step.dependOn(&run.step);
+    }
 
     const run_step = b.step("run", "oretty を起動する");
     if (target.result.os.tag != .windows) {
@@ -30,7 +38,14 @@ pub fn build(b: *std.Build) void {
     }
     const exe = addExe(b, target, optimize);
     b.installArtifact(exe);
-    run_step.dependOn(&b.addRunArtifact(exe).step);
+    if (bundled) for ([_][]const u8{ "conpty.dll", "OpenConsole.exe" }) |name| {
+        b.installBinFile(b.fmt("third_party/conpty/x64/{s}", .{name}), name);
+    };
+    // 隣に置いた ConPTY を使わせるため、インストールしたものを動かす
+    const run: *std.Build.Step.Run = .create(b, "run oretty");
+    run.addFileArg(.{ .relative = .{ .base = .install_bin, .sub_path = "oretty.exe" } });
+    run.step.dependOn(b.getInstallStep());
+    run_step.dependOn(&run.step);
 }
 
 fn addExe(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) *std.Build.Step.Compile {

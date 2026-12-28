@@ -1,7 +1,7 @@
 //! Windows の擬似コンソール（ConPTY）。
 //!
-//! 今は OS 標準のものを使う。画像を通すには、同梱する conpty.dll に替える（CLAUDE.md の9章）。
-//! 差し替えは Api だけで済む。
+//! 同梱の conpty.dll を使う。OS 標準のものは Kitty 画像のデータを捨てる（CLAUDE.md の9章）。
+//! 見つからなければ OS 標準で動く。
 
 const std = @import("std");
 const windows = std.os.windows;
@@ -16,9 +16,43 @@ const Api = struct {
     create: *const fn (windows.COORD, HANDLE, HANDLE, DWORD, *?HPCON) callconv(.winapi) HRESULT,
     resize: *const fn (HPCON, windows.COORD) callconv(.winapi) HRESULT,
     close: *const fn (HPCON) callconv(.winapi) void,
+    flags: DWORD = 0,
 
     const system: Api = .{ .create = CreatePseudoConsole, .resize = ResizePseudoConsole, .close = ClosePseudoConsole };
 };
+
+/// 最初のシェルを起動する前に決める
+var active: Api = .system;
+
+/// `dir`（絶対パス）にある conpty.dll と OpenConsole.exe を使う。使えなければ false で、OS 標準のまま
+pub fn useBundled(gpa: std.mem.Allocator, io: std.Io, dir: []const u8) bool {
+    return tryBundled(gpa, io, dir) catch false;
+}
+
+fn tryBundled(gpa: std.mem.Allocator, io: std.Io, dir: []const u8) !bool {
+    if (!std.fs.path.isAbsolute(dir)) return false;
+    // OpenConsole.exe がないと、conpty.dll は黙って OS 標準に切り替える。先に確かめて知らせられるようにする
+    const host = try std.fs.path.join(gpa, &.{ dir, "OpenConsole.exe" });
+    defer gpa.free(host);
+    std.Io.Dir.cwd().access(io, host, .{}) catch return false;
+    const path = try std.fs.path.join(gpa, &.{ dir, "conpty.dll" });
+    defer gpa.free(path);
+    const path_w = try std.unicode.wtf8ToWtf16LeAllocZ(gpa, path);
+    defer gpa.free(path_w);
+    const module = LoadLibraryExW(path_w, null, load_library_search_system32) orelse return false;
+    active = .{
+        .create = @ptrCast(GetProcAddress(module, "ConptyCreatePseudoConsole") orelse return false),
+        .resize = @ptrCast(GetProcAddress(module, "ConptyResizePseudoConsole") orelse return false),
+        .close = @ptrCast(GetProcAddress(module, "ConptyClosePseudoConsole") orelse return false),
+        .flags = glyph_width_wcswidth,
+    };
+    return true;
+}
+
+/// 絶対パスで指定した DLL が使うものは、System32 からだけ探す
+const load_library_search_system32 = 0x800;
+/// 幅を1文字ずつ決める。width.zig と同じ考え方
+const glyph_width_wcswidth = 0x10;
 
 const StartupInfoEx = extern struct {
     info: windows.STARTUPINFOW,
@@ -56,7 +90,7 @@ pub const Backend = struct {
         };
         defer env.deinit(gpa);
 
-        const api: Api = .system;
+        const api = active;
         var console_in: HANDLE = undefined;
         var input: HANDLE = undefined;
         if (!CreatePipe(&console_in, &input, null, pipe_size).toBool()) return error.PtyUnavailable;
@@ -70,7 +104,7 @@ pub const Backend = struct {
         defer windows.CloseHandle(console_out);
 
         var created: ?HPCON = null;
-        if (api.create(coord(spec.size), console_in, console_out, 0, &created) < 0) return error.PtyUnavailable;
+        if (api.create(coord(spec.size), console_in, console_out, api.flags, &created) < 0) return error.PtyUnavailable;
         const console = created orelse return error.PtyUnavailable;
         // 失敗したときは読む相手がいないので、先に出力を閉じて、待たされないようにする
         errdefer {
@@ -200,6 +234,8 @@ pub const Backend = struct {
 extern "kernel32" fn CreatePseudoConsole(size: windows.COORD, input: HANDLE, output: HANDLE, flags: DWORD, console: *?HPCON) callconv(.winapi) HRESULT;
 extern "kernel32" fn ResizePseudoConsole(console: HPCON, size: windows.COORD) callconv(.winapi) HRESULT;
 extern "kernel32" fn ClosePseudoConsole(console: HPCON) callconv(.winapi) void;
+extern "kernel32" fn LoadLibraryExW(path: [*:0]const u16, file: ?HANDLE, flags: DWORD) callconv(.winapi) ?*anyopaque;
+extern "kernel32" fn GetProcAddress(module: *anyopaque, name: [*:0]const u8) callconv(.winapi) ?*const anyopaque;
 extern "kernel32" fn CreatePipe(read: *HANDLE, write: *HANDLE, security: ?*windows.SECURITY_ATTRIBUTES, size: DWORD) callconv(.winapi) BOOL;
 extern "kernel32" fn ReadFile(file: HANDLE, buffer: [*]u8, len: DWORD, read: *DWORD, overlapped: ?*anyopaque) callconv(.winapi) BOOL;
 extern "kernel32" fn WriteFile(file: HANDLE, buffer: [*]const u8, len: DWORD, written: *DWORD, overlapped: ?*anyopaque) callconv(.winapi) BOOL;

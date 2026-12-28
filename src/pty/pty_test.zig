@@ -5,9 +5,13 @@ const builtin = @import("builtin");
 const pty = @import("pty.zig");
 const core = @import("../vt/core.zig");
 const Grid = @import("../vt/grid.zig").Grid;
+const Splitter = @import("../vt/splitter.zig").Splitter;
 const testing = std.testing;
 const io = testing.io;
 const windows = builtin.os.tag == .windows;
+
+/// 設定されていれば、そのフォルダの ConPTY で試す。build.zig が両方で動かす
+const bundled_env = "ORETTY_TEST_CONPTY";
 
 /// 擬似端末、VtCore、Grid をつないだもの
 const Shell = struct {
@@ -18,6 +22,9 @@ const Shell = struct {
     woken: std.Io.Event = .unset,
     code: ?u32 = null,
     received: usize = 0,
+    /// 届いた Kitty Graphics の列の数
+    splitter: Splitter = .{ .gpa = testing.allocator },
+    graphics: usize = 0,
 
     fn start(text: []const u8, cwd: ?[]const u8) !*Shell {
         const gpa = testing.allocator;
@@ -25,6 +32,11 @@ const Shell = struct {
         errdefer gpa.destroy(self);
         var base = try testing.environ.createMap(gpa);
         defer base.deinit();
+        if (base.get(bundled_env)) |relative| {
+            const dir = try std.Io.Dir.cwd().realPathFileAlloc(io, relative, gpa);
+            defer gpa.free(dir);
+            try testing.expect(pty.useBundledConpty(gpa, io, dir));
+        }
         const size: core.Size = .{ .cols = 60, .rows = 10 };
         self.* = .{ .pty = undefined, .vt = undefined, .grid = undefined, .env = try pty.environment(gpa, &base, "test") };
         errdefer self.env.deinit();
@@ -57,6 +69,7 @@ const Shell = struct {
     fn destroy(self: *Shell) void {
         self.pty.destroy();
         self.vt.deinit();
+        self.splitter.deinit();
         self.grid.deinit();
         self.env.deinit();
         testing.allocator.destroy(self);
@@ -68,7 +81,11 @@ const Shell = struct {
         var buf: [4096]u8 = undefined;
         const n = self.pty.read(&buf);
         self.received += n;
-        self.vt.write(buf[0..n]);
+        var rest: []const u8 = buf[0..n];
+        while (self.splitter.next(&rest)) |piece| switch (piece) {
+            .text => |text| self.vt.write(text),
+            .graphics => self.graphics += 1,
+        };
         self.code = self.pty.finished();
         if (n == 0 and self.code == null) self.woken.waitTimeout(io, .{ .duration = .{ .raw = .fromMilliseconds(50), .clock = .awake } }) catch {};
     }
@@ -289,4 +306,24 @@ test "裏のプロセスが出力し続けても、シェルが終われば終�
     const s = try Shell.start("sh -c \"yes & exit 4\"", null);
     defer s.destroy();
     try testing.expectEqual(4, try s.waitExit());
+}
+
+test "画像の列が、欠けずに順序どおり届く" {
+    var env = try testing.environ.createMap(testing.allocator);
+    defer env.deinit();
+    // OS 標準の ConPTY は捨てる
+    if (windows and env.get(bundled_env) == null) return error.SkipZigTest;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const data = "begin\n" ++ "\x1b_Ga=T,m=1;" ++ @as([4096]u8, @splat('A')) ++ "\x1b\\";
+    var file: std.ArrayList(u8) = .empty;
+    defer file.deinit(testing.allocator);
+    for (0..50) |_| try file.appendSlice(testing.allocator, data);
+    try file.appendSlice(testing.allocator, "\nend\n");
+    try tmp.dir.writeFile(io, .{ .sub_path = "image", .data = file.items });
+    var buf: [200]u8 = undefined;
+    const s = try Shell.start(try std.fmt.bufPrint(&buf, choose("cmd.exe /d /c type .zig-cache\\tmp\\{s}\\image", "cat .zig-cache/tmp/{s}/image"), .{&tmp.sub_path}), null);
+    defer s.destroy();
+    try s.waitFor("end");
+    try testing.expectEqual(50, s.graphics);
 }

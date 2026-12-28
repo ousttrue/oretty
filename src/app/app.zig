@@ -188,6 +188,11 @@ pub const App = struct {
     // ---- シェル ----
 
     fn startShell(self: *App) void {
+        var buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+        const dir = buf[0 .. std.process.executableDirPath(self.io, &buf) catch 0];
+        if (!pty.useBundledConpty(self.gpa, self.io, dir)) {
+            self.notice("conpty.dll と OpenConsole.exe が oretty.exe の隣にありません。画像は出ません", .{});
+        }
         self.tryStartShell() catch |err| self.notice("シェルを起動できません: {s}", .{switch (err) {
             error.CommandNotFound => "コマンドが見つかりません",
             error.EmptyCommand => "terminal.shell が空です",

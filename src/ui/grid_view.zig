@@ -1,0 +1,238 @@
+//! Grid を描く。
+
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+const im = @import("imshim.zig");
+const core = @import("../vt/core.zig");
+const Grid = @import("../vt/grid.zig").Grid;
+const width_of = @import("../vt/width.zig").provisional;
+
+pub const Rgb = [3]u8;
+
+pub const default_fg: Rgb = .{ 0xD8, 0xD8, 0xD8 };
+pub const default_bg: Rgb = .{ 0x18, 0x18, 0x18 };
+
+const base16 = [16]Rgb{
+    .{ 0x20, 0x20, 0x20 }, .{ 0xD0, 0x5A, 0x5A }, .{ 0x7F, 0xB3, 0x5A }, .{ 0xD2, 0xA5, 0x4C },
+    .{ 0x5F, 0x92, 0xD6 }, .{ 0xB0, 0x78, 0xC8 }, .{ 0x4F, 0xAF, 0xB0 }, .{ 0xC8, 0xC8, 0xC8 },
+    .{ 0x70, 0x70, 0x70 }, .{ 0xF0, 0x80, 0x80 }, .{ 0xA0, 0xD8, 0x78 }, .{ 0xF0, 0xCA, 0x70 },
+    .{ 0x88, 0xB4, 0xF4 }, .{ 0xD0, 0x9C, 0xE8 }, .{ 0x78, 0xD4, 0xD4 }, .{ 0xFF, 0xFF, 0xFF },
+};
+
+/// xterm の256色
+fn indexed(n: u8) Rgb {
+    if (n < 16) return base16[n];
+    if (n >= 232) return @splat(8 + (n - 232) * 10);
+    const i = n - 16;
+    var out: Rgb = undefined;
+    for (&out, [_]u8{ i / 36, i / 6 % 6, i % 6 }) |*c, level| c.* = if (level == 0) 0 else 55 + level * 40;
+    return out;
+}
+
+fn resolve(color: core.Color, default: Rgb) Rgb {
+    return switch (color) {
+        .default => default,
+        .indexed => |n| indexed(n),
+        .rgb => |rgb| rgb,
+    };
+}
+
+fn pack(c: Rgb) u32 {
+    return 0xFF000000 | @as(u32, c[2]) << 16 | @as(u32, c[1]) << 8 | c[0];
+}
+
+fn mix(a: Rgb, b: Rgb) Rgb {
+    var out: Rgb = undefined;
+    for (&out, a, b) |*o, x, y| o.* = @intCast((@as(u16, x) + y) / 2);
+    return out;
+}
+
+/// 使うフォントの並びと、そこから決まるセルの寸法
+pub const Fonts = struct {
+    gpa: Allocator,
+    list: std.ArrayList(Font) = .empty,
+    /// どのフォントに字形があるか。none はどれにもない
+    chosen: std.AutoHashMapUnmanaged(u21, u8) = .empty,
+    cell_width: f32 = 8,
+    cell_height: f32 = 16,
+    ascent: f32 = 12,
+
+    const none = 255;
+    const Font = struct { id: c_int, height_per_em: f32, size: f32 = 16 };
+
+    pub fn deinit(self: *Fonts) void {
+        self.list.deinit(self.gpa);
+        self.chosen.deinit(self.gpa);
+    }
+
+    /// 先に足したものを優先する。最初のものがセルの寸法を決める
+    pub fn add(self: *Fonts, data: []const u8, index: u32, height_per_em: f32) !void {
+        if (self.list.items.len >= none) return error.TooManyFonts;
+        try self.list.ensureUnusedCapacity(self.gpa, 1);
+        const id = im.im_font_add(data.ptr, std.math.cast(c_int, data.len) orelse return error.FontTooLarge, index);
+        if (id < 0) return error.BadFont;
+        self.list.appendAssumeCapacity(.{ .id = id, .height_per_em = height_per_em });
+    }
+
+    /// em は画素数
+    pub fn setSize(self: *Fonts, em: f32) void {
+        // ImGui の大きさは行の高さなので、em から直す。そろえないと、フォントごとに字の大きさが変わる
+        for (self.list.items) |*font| font.size = @round(em * font.height_per_em);
+        const first = self.list.items[0];
+        self.ascent = @round(im.im_font_ascent(first.id, first.size));
+        self.cell_height = @max(1, self.ascent + @ceil(-im.im_font_descent(first.id, first.size)));
+        self.cell_width = @max(1, @round(im.im_font_advance(first.id, first.size, 'M')));
+    }
+
+    fn choose(self: *Fonts, c: u21) u8 {
+        if (self.chosen.get(c)) |i| return i;
+        const found: u8 = for (self.list.items, 0..) |font, i| {
+            if (im.im_font_has(font.id, c)) break @intCast(i);
+        } else none;
+        self.chosen.put(self.gpa, c, found) catch {};
+        return found;
+    }
+
+    /// (x, y) はセルの左上。セル cells 個分に収める
+    pub fn draw(self: *Fonts, c: u21, x: f32, y: f32, cells: f32, color: u32, bold: bool) void {
+        const available = self.cell_width * cells;
+        const i = self.choose(c);
+        if (i == none) {
+            // 字形がないことを示す四角
+            const x0 = x + 1;
+            const y0 = y + @round(self.cell_height * 0.2);
+            const x1 = x + available - 1;
+            const y1 = y + @round(self.cell_height * 0.8);
+            im.im_rect(x0, y0, x1, y0 + 1, color);
+            im.im_rect(x0, y1 - 1, x1, y1, color);
+            im.im_rect(x0, y0, x0 + 1, y1, color);
+            im.im_rect(x1 - 1, y0, x1, y1, color);
+            return;
+        }
+        const font = self.list.items[i];
+        var size = font.size;
+        var advance = im.im_font_advance(font.id, size, c);
+        if (advance > available + 0.5) {
+            size = @max(1, @floor(size * available / advance));
+            advance = im.im_font_advance(font.id, size, c);
+        }
+        // 1つ目以外は字幅がセルと合わないので、中央に置く
+        const left = if (i == 0) x else x + @max(0, (available - advance) / 2);
+        const top = y + self.ascent - @round(im.im_font_ascent(font.id, size));
+        im.im_glyph(font.id, size, left, top, color, c);
+        if (bold) im.im_glyph(font.id, size, left + 1, top, color, c);
+    }
+
+    /// 1行の文字列。右の端 limit を越えたら切る
+    pub fn drawText(self: *Fonts, text: []const u8, x: f32, y: f32, limit: f32, color: u32) void {
+        const view = std.unicode.Utf8View.init(text) catch return;
+        var it = view.iterator();
+        var left = x;
+        while (it.nextCodepoint()) |c| {
+            const cells: f32 = @floatFromInt(width_of(c));
+            if (cells == 0) continue;
+            if (left + cells * self.cell_width > limit) return;
+            if (c != ' ') self.draw(c, left, y, cells, color, false);
+            left += cells * self.cell_width;
+        }
+    }
+};
+
+pub const Cursor = struct {
+    line: u64,
+    col: u16,
+    shape: core.CursorShape,
+    focused: bool,
+};
+
+const Look = struct {
+    fg: Rgb,
+    bg: Rgb,
+
+    fn of(pen: core.Pen, reverse: bool) Look {
+        var look: Look = .{ .fg = resolve(pen.fg, default_fg), .bg = resolve(pen.bg, default_bg) };
+        if (pen.reverse != reverse) std.mem.swap(Rgb, &look.fg, &look.bg);
+        if (pen.faint) look.fg = mix(look.fg, look.bg);
+        return look;
+    }
+};
+
+/// top は一番上に見せる行の番号
+pub fn draw(fonts: *Fonts, grid: *const Grid, top: u64, x: f32, y: f32, reverse: bool, cursor: ?Cursor) void {
+    const cw = fonts.cell_width;
+    const ch = fonts.cell_height;
+    for (0..grid.size.rows) |row| {
+        const number = top + row;
+        const line = grid.line(number) orelse continue;
+        const y0 = y + @as(f32, @floatFromInt(row)) * ch;
+        // 背景を先に全部塗る。字形はセルから少しはみ出すことがある
+        var start: usize = 0;
+        while (start < grid.size.cols) {
+            const bg = Look.of(line.get(start).pen, reverse).bg;
+            var end = start + 1;
+            while (end < grid.size.cols and std.meta.eql(Look.of(line.get(end).pen, reverse).bg, bg)) end += 1;
+            if (!std.meta.eql(bg, if (reverse) default_fg else default_bg)) {
+                im.im_rect(x + @as(f32, @floatFromInt(start)) * cw, y0, x + @as(f32, @floatFromInt(end)) * cw, y0 + ch, pack(bg));
+            }
+            start = end;
+        }
+        for (0..grid.size.cols) |col| {
+            const view = line.get(col);
+            if (view.width == 0) continue;
+            const x0 = x + @as(f32, @floatFromInt(col)) * cw;
+            const cells: f32 = @floatFromInt(view.width);
+            const look = Look.of(view.pen, reverse);
+            var color = look.fg;
+            if (cursor) |cur| if (cur.line == number and (cur.col == col or cur.col + 1 == col + view.width)) {
+                const c = pack(if (reverse) default_bg else default_fg);
+                const x1 = x0 + cells * cw;
+                if (!cur.focused) {
+                    im.im_rect(x0, y0, x1, y0 + 1, c);
+                    im.im_rect(x0, y0 + ch - 1, x1, y0 + ch, c);
+                    im.im_rect(x0, y0, x0 + 1, y0 + ch, c);
+                    im.im_rect(x1 - 1, y0, x1, y0 + ch, c);
+                } else switch (cur.shape) {
+                    .block => {
+                        im.im_rect(x0, y0, x1, y0 + ch, c);
+                        color = if (reverse) default_fg else default_bg;
+                    },
+                    .underline => im.im_rect(x0, y0 + ch - 2, x1, y0 + ch, c),
+                    .bar => im.im_rect(x0, y0, x0 + 2, y0 + ch, c),
+                }
+            };
+            drawDecoration(fonts, view.pen, x0, y0, cells * cw, color);
+            if (view.char <= ' ' or view.pen.conceal) continue;
+            fonts.draw(view.char, x0, y0, cells, pack(color), view.pen.bold);
+            for (view.rest) |c| fonts.draw(c, x0, y0, cells, pack(color), view.pen.bold);
+        }
+    }
+}
+
+fn drawDecoration(fonts: *const Fonts, pen: core.Pen, x: f32, y: f32, w: f32, fg: Rgb) void {
+    const line = struct {
+        fn f(x0: f32, y0: f32, len: f32, color: Rgb) void {
+            im.im_rect(x0, y0, x0 + len, y0 + 1, pack(color));
+        }
+    }.f;
+    const base = y + @min(fonts.ascent + 2, fonts.cell_height - 2);
+    const color = resolve(pen.underline_color, fg);
+    switch (pen.underline) {
+        .none => {},
+        .single => line(x, base, w, color),
+        .double => {
+            line(x, base - 1, w, color);
+            line(x, base + 1, w, color);
+        },
+        // 波線は、短い段差で代える
+        .curly, .dotted, .dashed => {
+            const step: f32 = if (pen.underline == .dashed) 3 else 2;
+            var i: f32 = 0;
+            while (i < w) : (i += step * 2) {
+                line(x + i, base, @min(step, w - i), color);
+                if (pen.underline == .curly and i + step < w) line(x + i + step, base + 1, @min(step, w - i - step), color);
+            }
+        },
+    }
+    if (pen.strike) line(x, y + @round(fonts.ascent * 0.65), w, fg);
+    if (pen.overline) line(x, y, w, fg);
+}

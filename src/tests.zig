@@ -3,8 +3,11 @@
 test {
     _ = @import("app/action.zig");
     _ = @import("app/config.zig");
+    _ = @import("app/input_router.zig");
     _ = @import("app/keymap.zig");
     _ = @import("app/toml.zig");
+    _ = @import("font/font_file.zig");
+    if (@import("builtin").os.tag == .windows) _ = @import("font/locate_windows.zig");
     _ = @import("pty/command.zig");
     _ = @import("pty/pty_test.zig");
     _ = @import("skk/dict.zig");
@@ -15,6 +18,7 @@ test {
     _ = @import("skk/romaji.zig");
     _ = @import("skk/user_dict.zig");
     _ = @import("vt/grid_test.zig");
+    _ = @import("vt/key_encoder.zig");
     _ = @import("vt/parser.zig");
     _ = @import("vt/state_test.zig");
     _ = @import("vt/width.zig");

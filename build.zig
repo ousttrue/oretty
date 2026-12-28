@@ -21,4 +21,62 @@ pub fn build(b: *std.Build) void {
     });
     const test_step = b.step("test", "単体テストを動かす");
     test_step.dependOn(&b.addRunArtifact(tests).step);
+
+    const run_step = b.step("run", "oretty を起動する");
+    if (target.result.os.tag != .windows) {
+        // Wayland の対応はこれから
+        run_step.dependOn(&b.addFail("実行ファイルは、今は Windows 向けだけです").step);
+        return;
+    }
+    const exe = addExe(b, target, optimize);
+    b.installArtifact(exe);
+    run_step.dependOn(&b.addRunArtifact(exe).step);
+}
+
+fn addExe(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) *std.Build.Step.Compile {
+    const options = b.addOptions();
+    options.addOption([]const u8, "version", @import("build.zig.zon").version);
+
+    const mod = b.createModule(.{
+        .root_source_file = b.path("src/main.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .link_libcpp = true,
+    });
+    mod.addOptions("build_options", options);
+
+    mod.addIncludePath(b.path("third_party/glfw/include"));
+    mod.addCSourceFiles(.{
+        .root = b.path("third_party/glfw/src"),
+        .files = &.{
+            "context.c",        "init.c",          "input.c",          "monitor.c",
+            "platform.c",       "vulkan.c",        "window.c",         "egl_context.c",
+            "null_init.c",      "null_monitor.c",  "null_window.c",    "null_joystick.c",
+            "win32_module.c",   "win32_time.c",    "win32_thread.c",   "win32_init.c",
+            "win32_window.c",   "win32_monitor.c", "win32_joystick.c", "wgl_context.c",
+            "osmesa_context.c",
+        },
+        .flags = &.{ "-std=c99", "-D_GLFW_WIN32" },
+    });
+
+    // ImGui の条件コンパイルを、すべてのファイルでそろえる
+    const imgui_flags = [_][]const u8{ "-std=c++17", "-DIMGUI_USER_CONFIG=\"imconfig_oretty.h\"" };
+    mod.addIncludePath(b.path("src/ui"));
+    mod.addIncludePath(b.path("third_party/imgui"));
+    mod.addCSourceFiles(.{
+        .root = b.path("third_party/imgui"),
+        .files = &.{
+            "imgui.cpp",                    "imgui_draw.cpp",
+            "imgui_tables.cpp",             "imgui_widgets.cpp",
+            "backends/imgui_impl_glfw.cpp", "backends/imgui_impl_opengl3.cpp",
+        },
+        .flags = &imgui_flags,
+    });
+    mod.addCSourceFiles(.{ .root = b.path("src/ui"), .files = &.{"imshim.cpp"}, .flags = &imgui_flags });
+    for ([_][]const u8{ "gdi32", "user32", "shell32", "imm32", "advapi32", "opengl32" }) |name| mod.linkSystemLibrary(name, .{ .use_pkg_config = .no });
+
+    const exe = b.addExecutable(.{ .name = "oretty", .root_module = mod });
+    exe.subsystem = .windows; // 黒いコンソール画面を出さない
+    return exe;
 }

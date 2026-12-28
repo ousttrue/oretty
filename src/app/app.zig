@@ -1,0 +1,375 @@
+//! ウィンドウとイベントループ。
+
+const std = @import("std");
+const builtin = @import("builtin");
+const Allocator = std.mem.Allocator;
+const glfw = @import("../ui/glfw.zig");
+const im = @import("../ui/imshim.zig");
+const grid_view = @import("../ui/grid_view.zig");
+const pty = @import("../pty/pty.zig");
+const max_size = @import("../vt/core.zig").max_size;
+const Config = @import("config.zig").Config;
+const Action = @import("action.zig").Action;
+const Chord = @import("keymap.zig").Chord;
+const Router = @import("input_router.zig").Router;
+const Pane = @import("pane.zig").Pane;
+const locate = @import("../font/locate_windows.zig");
+const font_file = @import("../font/font_file.zig");
+
+/// 1回の描画までに反映する出力の上限。大量の出力の最中でも、入力と描画を止めない
+const pump_limit = 128 * 1024;
+const padding = 2;
+const wheel_lines = 3;
+const min_font_size = 4;
+const max_font_size = 96;
+
+pub const App = struct {
+    gpa: Allocator,
+    io: std.Io,
+    env: *const std.process.Environ.Map,
+    window: *glfw.Window,
+    config: *const Config,
+    /// フォントのデータなど、終わるまで持つもの
+    arena: std.heap.ArenaAllocator,
+    fonts: grid_view.Fonts,
+    font_size: f32,
+    router: Router = .{},
+    pane: ?*Pane = null,
+    focused: bool = true,
+    dirty: bool = true,
+    wheel_rest: f64 = 0,
+    /// 画面の下に出す知らせ。何かキーを押すと消える
+    notices: std.ArrayList([]const u8) = .empty,
+
+    /// できあがった App は動かさないこと。ウィンドウがポインタを持つ
+    pub fn init(self: *App, gpa: Allocator, io: std.Io, env: *const std.process.Environ.Map, config: *const Config) !void {
+        glfw.glfwInitHint(glfw.platform, if (builtin.os.tag == .windows) glfw.platform_win32 else glfw.platform_wayland);
+        if (glfw.glfwInit() == 0) return error.WindowUnavailable;
+        errdefer glfw.glfwTerminate();
+        glfw.glfwWindowHint(glfw.context_version_major, 3);
+        glfw.glfwWindowHint(glfw.context_version_minor, 3);
+        glfw.glfwWindowHint(glfw.opengl_profile, glfw.opengl_core_profile);
+        glfw.glfwWindowHint(glfw.scale_to_monitor, 1);
+        const window = glfw.glfwCreateWindow(960, 600, "oretty", null, null) orelse return error.WindowUnavailable;
+        errdefer glfw.glfwDestroyWindow(window);
+        glfw.glfwMakeContextCurrent(window);
+        glfw.glfwSwapInterval(1);
+        if (builtin.os.tag == .windows) {
+            // 日本語入力は自前で行うので、OS の IME を切り離す
+            _ = ImmAssociateContext(glfwGetWin32Window(window), null);
+        }
+        if (!im.im_init(window)) return error.WindowUnavailable;
+        errdefer im.im_shutdown();
+
+        self.* = .{
+            .gpa = gpa,
+            .io = io,
+            .env = env,
+            .window = window,
+            .config = config,
+            .arena = .init(gpa),
+            .fonts = .{ .gpa = gpa },
+            .font_size = @floatCast(std.math.clamp(config.font.size, min_font_size, max_font_size)),
+        };
+        errdefer self.arena.deinit();
+        errdefer self.fonts.deinit();
+        try self.loadFonts();
+        self.applyFontSize();
+
+        glfw.glfwSetWindowUserPointer(window, self);
+        glfw.glfwSetInputMode(window, glfw.lock_key_mods, 1);
+        _ = glfw.glfwSetKeyCallback(window, onKey);
+        _ = glfw.glfwSetCharCallback(window, onChar);
+        _ = glfw.glfwSetScrollCallback(window, onScroll);
+        _ = glfw.glfwSetWindowFocusCallback(window, onFocus);
+        _ = glfw.glfwSetWindowRefreshCallback(window, onRefresh);
+        _ = glfw.glfwSetFramebufferSizeCallback(window, onSize);
+        _ = glfw.glfwSetWindowContentScaleCallback(window, onScale);
+        self.focused = glfw.glfwGetWindowAttrib(window, glfw.focused) != 0;
+        self.startShell();
+    }
+
+    pub fn deinit(self: *App) void {
+        if (self.pane) |pane| pane.destroy();
+        im.im_shutdown();
+        glfw.glfwDestroyWindow(self.window);
+        glfw.glfwTerminate();
+        self.router.deinit(self.gpa);
+        self.fonts.deinit();
+        self.arena.deinit();
+    }
+
+    pub fn notice(self: *App, comptime fmt: []const u8, args: anytype) void {
+        const a = self.arena.allocator();
+        const text = std.fmt.allocPrint(a, fmt, args) catch return;
+        self.notices.append(a, text) catch return;
+        self.dirty = true;
+    }
+
+    // ---- フォント ----
+
+    fn loadFonts(self: *App) !void {
+        const font = &self.config.font;
+        if (font.family.len > 0 and !self.addFont(font.family)) {
+            self.notice("フォントを使えません: {s}", .{font.family});
+        }
+        for (locate.default_families) |family| {
+            if (self.fonts.list.items.len > 0) break;
+            _ = self.addFont(family);
+        }
+        if (self.fonts.list.items.len == 0) return error.NoFont;
+        for (font.fallback) |family| {
+            if (!self.addFont(family)) self.notice("フォントを使えません: {s}", .{family});
+        }
+        for (locate.japanese_families) |family| if (self.addFont(family)) break;
+    }
+
+    fn addFont(self: *App, family: []const u8) bool {
+        const a = self.arena.allocator();
+        const found = locate.find(a, self.env.get("SystemRoot") orelse "C:\\Windows", family) orelse return false;
+        const data = std.Io.Dir.cwd().readFileAlloc(self.io, found.path, a, .limited(128 * 1024 * 1024)) catch return false;
+        const m = font_file.metrics(data, found.index) orelse return false;
+        self.fonts.add(data, found.index, m.height_per_em) catch return false;
+        return true;
+    }
+
+    fn applyFontSize(self: *App) void {
+        var sx: f32 = 1;
+        var sy: f32 = 1;
+        glfw.glfwGetWindowContentScale(self.window, &sx, &sy);
+        self.fonts.setSize(self.font_size * 96.0 / 72.0 * sy);
+        self.dirty = true;
+    }
+
+    fn setFontSize(self: *App, size: f32) void {
+        self.font_size = std.math.clamp(size, min_font_size, max_font_size);
+        self.applyFontSize();
+    }
+
+    // ---- シェル ----
+
+    fn startShell(self: *App) void {
+        self.tryStartShell() catch |err| self.notice("シェルを起動できません: {s}", .{switch (err) {
+            error.CommandNotFound => "コマンドが見つかりません",
+            error.EmptyCommand => "terminal.shell が空です",
+            error.SpawnFailed => "コマンドを実行できません",
+            error.PtyUnavailable => "擬似端末を作れません",
+            error.OutOfMemory => "メモリが足りません",
+        }});
+    }
+
+    fn tryStartShell(self: *App) !void {
+        var env = try pty.environment(self.gpa, self.env, @import("build_options").version);
+        defer env.deinit();
+        var command: pty.Command = try .init(self.gpa, self.io, &env, self.config.terminal.shell);
+        defer command.deinit();
+        self.pane = try .create(self.gpa, self.io, .{
+            .size = self.gridSize() orelse .{ .cols = 80, .rows = 24 },
+            .scrollback = self.config.terminal.scrollback,
+            .command = &command,
+            .env = &env,
+            .wake = .{ .func = wake },
+            .fg = grid_view.default_fg,
+            .bg = grid_view.default_bg,
+        });
+    }
+
+    fn wake(_: ?*anyopaque) void {
+        glfw.glfwPostEmptyEvent();
+    }
+
+    /// 最小化しているときは null
+    fn gridSize(self: *App) ?pty.Size {
+        var w: c_int = 0;
+        var h: c_int = 0;
+        glfw.glfwGetFramebufferSize(self.window, &w, &h);
+        if (w <= 0 or h <= 0) return null;
+        const cw: u16 = @intFromFloat(self.fonts.cell_width);
+        const ch: u16 = @intFromFloat(self.fonts.cell_height);
+        return .{
+            .cols = @intCast(std.math.clamp(@divTrunc(w - 2 * padding, cw), 1, max_size)),
+            .rows = @intCast(std.math.clamp(@divTrunc(h - 2 * padding, ch), 1, max_size)),
+            .cell_width = cw,
+            .cell_height = ch,
+        };
+    }
+
+    // ---- ループ ----
+
+    pub fn run(self: *App) void {
+        var more = false;
+        while (glfw.glfwWindowShouldClose(self.window) == 0) {
+            if (more or self.dirty) glfw.glfwPollEvents() else glfw.glfwWaitEventsTimeout(10);
+            for (self.router.queue.items) |chord| self.handle(chord);
+            self.router.clear();
+            if (self.pane) |pane| {
+                more = pane.pump(pump_limit);
+                self.afterOutput(pane);
+                if (pane.shell.finished() != null) return;
+            }
+            self.frame();
+        }
+    }
+
+    fn afterOutput(self: *App, pane: *Pane) void {
+        if (pane.title_changed) {
+            pane.title_changed = false;
+            var buf: [300]u8 = undefined;
+            const title = if (pane.title.items.len == 0) "oretty" else pane.title.items;
+            glfw.glfwSetWindowTitle(self.window, std.fmt.bufPrintSentinel(&buf, "{s}", .{title}, 0) catch "oretty");
+        }
+        if (pane.bell) {
+            pane.bell = false;
+            if (!self.focused) glfw.glfwRequestWindowAttention(self.window);
+        }
+    }
+
+    /// 変化があれば描く。大きさを変えている間は、OS の側から呼ばれる
+    fn frame(self: *App) void {
+        const size = self.gridSize() orelse {
+            // 見えていない間に描くと、待たずに回り続けてしまう
+            self.dirty = false;
+            return;
+        };
+        if (self.pane) |pane| {
+            pane.resize(size);
+            if (pane.dirty) self.dirty = true;
+            pane.dirty = false;
+        }
+        if (!self.dirty) return;
+        self.dirty = false;
+
+        var w: c_int = 0;
+        var h: c_int = 0;
+        glfw.glfwGetFramebufferSize(self.window, &w, &h);
+        const width: f32 = @floatFromInt(w);
+        const height: f32 = @floatFromInt(h);
+        im.im_new_frame();
+        const reverse = if (self.pane) |pane| pane.vt.modes().reverse else false;
+        im.im_rect(0, 0, width, height, color(if (reverse) grid_view.default_fg else grid_view.default_bg));
+        if (self.pane) |pane| {
+            const pos = pane.vt.cursor();
+            const cursor: ?grid_view.Cursor = if (pane.vt.modes().cursor_visible) .{
+                .line = pane.grid.firstVisible() + pos.row,
+                .col = @min(pos.col, pane.grid.size.cols - 1),
+                .shape = pane.cursor_shape orelse .block,
+                .focused = self.focused,
+            } else null;
+            grid_view.draw(&self.fonts, &pane.grid, pane.visibleTop(), padding, padding, reverse, cursor);
+        }
+        self.drawNotices(width, height);
+        im.im_render();
+        glfw.glfwSwapBuffers(self.window);
+    }
+
+    fn drawNotices(self: *App, width: f32, height: f32) void {
+        const ch = self.fonts.cell_height;
+        const shown = @min(self.notices.items.len, 10);
+        if (shown == 0) return;
+        const top = height - ch * @as(f32, @floatFromInt(shown)) - 2 * padding;
+        im.im_rect(0, top, width, height, color(.{ 0x60, 0x28, 0x28 }));
+        for (self.notices.items[0..shown], 0..) |text, i| {
+            const y = top + padding + ch * @as(f32, @floatFromInt(i));
+            self.fonts.drawText(text, padding, y, width, color(.{ 0xFF, 0xFF, 0xFF }));
+        }
+    }
+
+    fn color(c: grid_view.Rgb) u32 {
+        return 0xFF000000 | @as(u32, c[2]) << 16 | @as(u32, c[1]) << 8 | c[0];
+    }
+
+    // ---- 入力 ----
+
+    fn handle(self: *App, chord: Chord) void {
+        if (self.notices.items.len > 0) {
+            self.notices.clearRetainingCapacity();
+            self.dirty = true;
+        }
+        const scrolled = if (self.pane) |pane| pane.top != null else false;
+        // SKK、1行入力、確認の文脈は、それぞれを作るときに足す
+        for ([_]@import("action.zig").Context{ .scrollback, .global }) |context| {
+            if (context == .scrollback and !scrolled) continue;
+            switch (self.config.keymap.get(context, chord) orelse continue) {
+                .action => |action| return self.perform(action),
+                .send_text => |text| return if (self.pane) |pane| pane.send(text),
+                .none => return,
+                .pass => break,
+            }
+        }
+        if (self.pane) |pane| pane.sendKey(chord);
+    }
+
+    fn perform(self: *App, action: Action) void {
+        const pane = self.pane orelse return;
+        const page: i64 = @max(1, @as(i64, pane.grid.size.rows) - 1);
+        switch (action) {
+            .paste => {
+                const text = glfw.glfwGetClipboardString(self.window) orelse return;
+                pane.paste(std.mem.span(text));
+            },
+            .@"font.increase" => self.setFontSize(self.font_size + 1),
+            .@"font.decrease" => self.setFontSize(self.font_size - 1),
+            .@"font.reset" => self.setFontSize(@floatCast(self.config.font.size)),
+            .@"scroll.line_up" => pane.scroll(-1),
+            .@"scroll.line_down" => pane.scroll(1),
+            .@"scroll.page_up" => pane.scroll(-page),
+            .@"scroll.page_down" => pane.scroll(page),
+            .@"scroll.top" => pane.scrollTo(0),
+            .@"scroll.bottom" => pane.scrollTo(null),
+            else => self.notice("まだ使えない操作です: {s}", .{@tagName(action)}),
+        }
+    }
+
+    // ---- GLFW からの通知 ----
+
+    fn from(window: *glfw.Window) *App {
+        return @ptrCast(@alignCast(glfw.glfwGetWindowUserPointer(window).?));
+    }
+
+    fn onKey(window: *glfw.Window, key: c_int, scancode: c_int, action: c_int, mods: c_int) callconv(.c) void {
+        if (action == glfw.release) return;
+        const self = from(window);
+        self.router.key(self.gpa, glfw.keyOf(key, scancode, mods), glfw.modsOf(mods));
+    }
+
+    fn onChar(window: *glfw.Window, c: c_uint) callconv(.c) void {
+        const self = from(window);
+        self.router.char(self.gpa, std.math.cast(u21, c) orelse return);
+    }
+
+    fn onScroll(window: *glfw.Window, _: f64, y: f64) callconv(.c) void {
+        const self = from(window);
+        const pane = self.pane orelse return;
+        // タッチパッドは1行に満たない量で届く
+        self.wheel_rest = std.math.clamp(self.wheel_rest + y * wheel_lines, -1000, 1000);
+        const lines = @trunc(self.wheel_rest);
+        self.wheel_rest -= lines;
+        if (lines != 0) pane.wheel(@intFromFloat(lines));
+    }
+
+    fn onFocus(window: *glfw.Window, value: c_int) callconv(.c) void {
+        const self = from(window);
+        self.focused = value != 0;
+        self.dirty = true;
+        if (self.pane) |pane| pane.setFocus(self.focused);
+    }
+
+    fn onSize(window: *glfw.Window, _: c_int, _: c_int) callconv(.c) void {
+        from(window).dirty = true;
+    }
+
+    fn onScale(window: *glfw.Window, _: f32, _: f32) callconv(.c) void {
+        from(window).applyFontSize();
+    }
+
+    /// 枠をつかんでいる間、OS はイベント待ちから戻らない。その間もここで描く
+    fn onRefresh(window: *glfw.Window) callconv(.c) void {
+        const self = from(window);
+        self.dirty = true;
+        if (self.pane) |pane| _ = pane.pump(pump_limit);
+        self.frame();
+    }
+};
+
+extern fn glfwGetWin32Window(window: *glfw.Window) ?*anyopaque;
+extern "imm32" fn ImmAssociateContext(window: ?*anyopaque, context: ?*anyopaque) callconv(.winapi) ?*anyopaque;

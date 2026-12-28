@@ -1,7 +1,8 @@
 # 外部依存の監査記録
 
 監査日: 2026-12-28。実施: Claude Code。規則は `CLAUDE.md` の4章。
-この文書は記録だけで、ソースはまだ `third_party/` に入れていない。
+`third_party/glfw`（33件）と `third_party/imgui`（16件）は、監査したコミットのファイルをそのまま入れたもの。
+全件の git blob ハッシュが一致することを確かめた。今あるのは Windows 用と共通のファイルだけで、Wayland 用は Linux 対応のときに足す。
 
 | 対象 | 判定 |
 |---|---|
@@ -59,7 +60,7 @@
 | 中 | `imgui_widgets.cpp` | `Text()` などは書式文字列を取る。`##` 以降は表示されない | 外から来た文字は `TextUnformatted`。タブ名は制御文字と `##` を除き、`###tab<番号>` を付ける |
 | 低 | `imgui.cpp:2798` | 終端を渡さないと、壊れた UTF-8 で NUL を越えて読みうる | 文字列は必ず終端を渡す |
 
-`imconfig.h` で定義するもの:
+ImGui の設定で定義するもの（`src/ui/imconfig_oretty.h`）:
 `IMGUI_USE_WCHAR32` `IMGUI_DISABLE_DEFAULT_SHELL_FUNCTIONS` `IMGUI_DISABLE_WIN32_DEFAULT_IME_FUNCTIONS`
 `IMGUI_DISABLE_OBSOLETE_FUNCTIONS` `IMGUI_DISABLE_DEMO_WINDOWS`。
 実行時は `io.LogFilename = NULL` とし、`NavEnableGamepad` は立てない（立てなければ GLFW のジョイスティック処理を呼ばない。確認済み）。

@@ -1,0 +1,64 @@
+//! フォントファイルから、大きさを決めるのに必要な値だけを読む。
+
+const std = @import("std");
+
+pub const Metrics = struct {
+    /// em に対する、行の高さ（アセントとディセントの合計）の割合
+    height_per_em: f32,
+};
+
+/// 読めない形式なら null。TrueType の輪郭を持つものだけを受け付ける
+/// （ImGui の読み取り部は CFF2 と、可変フォントの太さ指定を扱えない）
+pub fn metrics(data: []const u8, index: u32) ?Metrics {
+    var base: usize = 0;
+    if (std.mem.startsWith(u8, data, "ttcf")) {
+        if (index >= (int(u32, data, 8) orelse return null)) return null;
+        base = int(u32, data, 12 + 4 * @as(usize, index)) orelse return null;
+    } else if (index != 0) return null;
+
+    const count = int(u16, data, base + 4) orelse return null;
+    const head = table(data, base, count, "head") orelse return null;
+    const hhea = table(data, base, count, "hhea") orelse return null;
+    if (table(data, base, count, "glyf") == null and table(data, base, count, "CFF ") == null) return null;
+    if (table(data, base, count, "cmap") == null) return null;
+    const em = int(u16, head, 18) orelse return null;
+    const ascent = int(i16, hhea, 4) orelse return null;
+    const descent = int(i16, hhea, 6) orelse return null;
+    const height = @as(i32, ascent) - descent;
+    if (em == 0 or height <= 0) return null;
+    return .{ .height_per_em = @as(f32, @floatFromInt(height)) / @as(f32, @floatFromInt(em)) };
+}
+
+fn int(comptime T: type, data: []const u8, offset: usize) ?T {
+    if (offset > data.len or data.len - offset < @sizeOf(T)) return null;
+    return std.mem.readInt(T, data[offset..][0..@sizeOf(T)], .big);
+}
+
+fn table(data: []const u8, base: usize, count: u16, tag: *const [4]u8) ?[]const u8 {
+    for (0..count) |i| {
+        const entry = base + 12 + 16 * i;
+        if (entry + 16 > data.len) return null;
+        if (!std.mem.eql(u8, data[entry..][0..4], tag)) continue;
+        const offset = int(u32, data, entry + 8).?;
+        const len = int(u32, data, entry + 12).?;
+        if (offset > data.len or data.len - offset < len) return null;
+        return data[offset..][0..len];
+    }
+    return null;
+}
+
+test "壊れたデータで落ちない" {
+    try std.testing.expectEqual(null, metrics("", 0));
+    try std.testing.expectEqual(null, metrics("ttcf", 0));
+    var random: std.Random.DefaultPrng = .init(1);
+    var buf: [256]u8 = undefined;
+    for (0..2000) |i| {
+        random.random().bytes(&buf);
+        if (i % 2 == 0) buf[0..4].* = "ttcf".*;
+        // 小さい値を混ぜて、奥まで進ませる
+        for (0..64) |k| if (random.random().boolean()) {
+            buf[k * 4 ..][0..3].* = @splat(0);
+        };
+        _ = metrics(buf[0..random.random().uintAtMost(usize, buf.len)], random.random().uintLessThan(u32, 3));
+    }
+}

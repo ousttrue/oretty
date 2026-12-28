@@ -8,7 +8,7 @@ oretty（オレッティ）は、Linux（Wayland）と Windows で動く自作�
 名前は「俺の tty」から。私用なので、自分の使い方に合うことを汎用性より優先する。
 この文書が設計の正とする。実装と食い違ったら、先にここを直す。
 
-**現状（2026-12-28）**: あるのは `app/` の `toml` `action` `keymap` `config` `problems` と、`skk/` の `engine` `romaji` `kana` `dict` `user_dict` `dictionaries` `encoding`、`vt/` の `core` `parser` `state` `grid` `line` `width`（仮の判定）、`pty/` の `pty` `command` `posix` `conpty`（今は OS 標準の ConPTY）、それらのテストだけ。実行ファイルはまだない。3章の構成は予定の形。
+**現状（2026-12-28）**: Windows で、1つのウィンドウに1つのシェルが動く（`zig build run`）。3章の構成は予定の形で、まだないのは `tabs` `line_edit` `splitter` `gfx/` `embedded` `locate_linux` `skk_view`。SKK（`skk/`）は単体では動くが、画面にはつないでいない。文字の選択とコピー、マウスの通知、設定の再読み込み、`--dump-config`、罫線の自前描画もこれから。文字幅は仮の判定、ConPTY は OS 標準のもの。Linux の実行ファイルはまだない。
 
 ## 1. 目標
 
@@ -77,16 +77,16 @@ XDG の変数が未設定なら `~/.config`、`~/.local/share` を使う。
 build.zig / build.zig.zon
 src/
   main.zig            起動、イベントループ
-  app/                window, tabs, input_router, action, keymap, default_keys.toml,
+  app/                app.zig（ウィンドウとループ）, pane.zig（シェル1つ分）, tabs, input_router, action, keymap, default_keys.toml,
                       config, toml, problems, line_edit
   pty/                pty.zig（待ち行列とスレッド）, command.zig（シェルと環境変数）, posix.zig, conpty.zig
   vt/                 core.zig（境界）, parser.zig, state.zig, width.zig, splitter.zig, grid.zig,
                       line.zig（1行分のセル）, key_encoder.zig
-  font/               locate_linux.zig, locate_windows.zig, embedded.zig
+  font/               font_file.zig（寸法の読み取り）, locate_linux.zig, locate_windows.zig, embedded.zig
   gfx/                kitty.zig, png.zig, image_layer.zig
   skk/                engine.zig, romaji.zig, kana.zig, dict.zig, user_dict.zig,
                       dictionaries.zig（個人とシステムをまとめる）, encoding.zig
-  ui/                 imshim.cpp / imshim.h, grid_view.zig, skk_view.zig
+  ui/                 imshim.cpp / .h / .zig, imconfig_oretty.h, glfw.zig（使う API の宣言）, grid_view.zig, skk_view.zig
 third_party/          バージョン固定したソース。監査記録は third_party/AUDIT.md
 ```
 
@@ -122,7 +122,7 @@ third_party/          バージョン固定したソース。監査記録は thi
 ### 採用の条件
 
 - **配布は `ReleaseSafe` でビルドする**。ImGui は検査を assert に頼り、`ReleaseFast` と `ReleaseSmall` では assert が消える。
-- `imconfig.h` で `IMGUI_USE_WCHAR32` `IMGUI_DISABLE_DEFAULT_SHELL_FUNCTIONS` `IMGUI_DISABLE_WIN32_DEFAULT_IME_FUNCTIONS` `IMGUI_DISABLE_OBSOLETE_FUNCTIONS` `IMGUI_DISABLE_DEMO_WINDOWS` を定義する。
+- `src/ui/imconfig_oretty.h`（`IMGUI_USER_CONFIG` で読ませ、本家の `imconfig.h` は変えない）で `IMGUI_USE_WCHAR32` `IMGUI_DISABLE_DEFAULT_SHELL_FUNCTIONS` `IMGUI_DISABLE_WIN32_DEFAULT_IME_FUNCTIONS` `IMGUI_DISABLE_OBSOLETE_FUNCTIONS` `IMGUI_DISABLE_DEMO_WINDOWS` を定義する。
 - `io.IniFilename` と `io.LogFilename` は `NULL`。既定では作業フォルダの `imgui.ini` を読み書きする。
 - Windows では `glfwInit` より前に `SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_DEFAULT_DIRS)` を呼ぶ。
 - GLFW のジョイスティックとゲームパッドの API を呼ばない。ImGui の `NavEnableGamepad` も立てない。
@@ -222,8 +222,8 @@ Windows では ConPTY 側の幅計算とも揃える必要がある（`PSEUDOCON
 | Linux | fontconfig の `monospace` | fontconfig の `monospace:lang=ja` |
 | Windows | Cascadia Mono → Consolas → 列挙した最初の等幅 | BIZ UDゴシック → MS ゴシック |
 
-- Windows には「既定の等幅」という指定がないので、DirectWrite で導入済みフォントを調べる。
-- `imconfig.h` で **`IMGUI_USE_WCHAR32` を必ず有効にする**。Nerd Font の一部と絵文字は U+FFFF より上にある。
+- Windows には「既定の等幅」という指定がないので、表の順に探す。導入済みの一覧はレジストリ（`HKCU` と `HKLM` の `Fonts`）から読む。名前は英語の家族名で書く（例: `HackGen Console NF`）。
+- ImGui の設定で **`IMGUI_USE_WCHAR32` を必ず有効にする**。Nerd Font の一部と絵文字は U+FFFF より上にある。
 - セルの寸法は 1 のフォントで決める。2 と 3 の字形はセル（全角は2セル）に収まるように拡大縮小する。
 - **リスク**: ImGui 標準の stb_truetype は、可変フォントの太さ指定と CFF2 形式を扱えない。可変版の Noto Sans CJK が該当しうる。読めなければ次の候補へ進み、ログに出す。困るようなら FreeType を監査して採用する。
 
@@ -494,13 +494,14 @@ zig build test -Dtest-filter="テーブルの配列"   # 名前に一致する�
 zig build test --fuzz=200K                      # Linux のみ。Zig 0.17.1 は Windows 未対応
 zig fmt --check build.zig build.zig.zon src
 
-# main.zig ができてから
+# 実行ファイルは、今は Windows 向けだけ
 zig build run
+zig build -Doptimize=ReleaseSafe               # 配布用。zig-out/bin/oretty.exe
 zig build -Dtarget=x86_64-windows-gnu
 ```
 
 - テストを持つファイルを足したら `src/tests.zig` に並べる。並べないとテストは動かない。
-- 確認済み: Zig 0.17.1 で GLFW 3.5.1 と ImGui（OpenGL3）を Linux から Windows 向けにコンパイルし、exe までリンクできた。**実行はしていない**。
+- `third_party/` のファイルは書き換えない。監査したコミットと同じ内容であることを保つ。
 - Windows から Linux 向けのテストを動かす: `zig test --test-no-exec -target x86_64-linux-gnu -lc src/tests.zig -femit-bin=<出力先>` で作り、WSL で実行する。
 - 未確認: Linux（Wayland）向けのビルド。`wayland-scanner` と Wayland、xkbcommon の開発ファイルが必要。
 - 依存はソースを `third_party/` に固定し、ビルド中にダウンロードしない。

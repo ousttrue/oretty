@@ -102,6 +102,37 @@ ImGui の設定で定義するもの（`src/ui/imconfig_oretty.h`）:
 
 **決定（2026-12-28）**: 採用せず、VT コアは Zig で自作する。
 
-## 未監査
+## ConPTY パッケージ 1.25.261221001
 
-ConPTY パッケージ（P0 の残り）。
+`Microsoft.Windows.Console.ConPTY`。中身は `conpty.dll`、`OpenConsole.exe`（各 CPU 用）、ヘッダ、MSBuild 用の設定。MIT。
+**判定（2026-12-28）: 監査では採用を妨げる問題なし。2026-12-28 に利用者が採用を承認した。**
+
+- 入手元: GitHub の microsoft/terminal、`v1.25.3551.0`（2026-12-22 公開）。NuGet にはまだない。
+  パッケージの SHA-256 `96fed34f…77dcff237` は、GitHub の公表値と一致。
+  直前の 1.25.261218001 は、AVX 命令の不具合で Microsoft Store から取り下げられたので避ける。
+- 署名: x64 と arm64 の DLL と EXE を `signtool verify /pa`、パッケージを `dotnet nuget verify` で確かめ、どれも Microsoft Corporation の有効な署名。
+- 実績: NuGet の所有者は Microsoft.Terminal（確認済みの印あり）、累計約58万回。Windows Terminal と同じソース。公開されたセキュリティ勧告は0件。
+
+| ファイル（x64） | SHA-256 |
+|---|---|
+| `runtimes/win-x64/native/conpty.dll` | `e8df1f6736d612ce87e98f297df525886cd2e084c63957fef9788c514e3b4eed` |
+| `build/native/runtimes/x64/OpenConsole.exe` | `2e5cc8d417a065b55815b5ad8e9ade134a7fe6f964025f4ca7a81f32fd67d952` |
+
+調べたこと（ソースは同じタグの `b0ed9a1e`）:
+
+- `src/winconpty/winconpty.cpp`（`conpty.dll` の本体、632行）は通読した。パイプを作り、同じフォルダの `OpenConsole.exe` を絶対パスで起動するだけ。
+  見つからなければ `<CPU 名>\OpenConsole.exe`、それもなければ OS の `conhost.exe` に黙って切り替わる。
+- 両方の EXE と DLL の取り込み関数を一覧した。通信の API はない。`OpenConsole.exe` は窓、描画、レジストリ、クリップボードの API を使うが、コンソール本体として説明がつく。
+- ソース全体（文字ファイル 2,567 件）を検索し、AI への指示文はない。見えない文字は絵文字をつなぐものだけ。
+
+確かめられていないこと:
+
+- **配布された実行ファイルが、公開ソースから作られたものか**。手元で同じものを作って比べることはしていない。Microsoft の署名を信用する。
+- `OpenConsole.exe` のソース（`host` `server` `terminal` など）は、入出力の経路だけを読み、全部は通読していない。
+- 起動などの記録を ETW（Windows の記録の仕組み）へ出す。診断用のものがあり、送信するかどうかは Windows の診断データの設定による。
+
+画像の通り道（ソースで確認。実機は未確認）:
+
+- アプリ → 端末: 受け取った列をそのまま転送する。画像データは通る。
+- 端末 → アプリ: **APC は捨てられる**。直した #20953 は 2026-11-30 に main に入ったが、`v1.25.3551.0` にも `v1.26.3552.0`（preview）にも入っていない。
+- 画像で進んだカーソルの位置を `OpenConsole.exe` は知らない。PowerShell のように位置を問い合わせるアプリで、ずれる可能性がある。

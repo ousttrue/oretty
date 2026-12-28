@@ -58,8 +58,39 @@ pub const State = struct {
     cluster_width: u2 = 0,
 
     cell_pixels: ?[2]u16 = null,
+    /// 画面ごとに持つので、代替画面のまま落ちたアプリの設定は、通常画面に残らない
+    kitty_primary: KittyStack = .{},
+    kitty_alternate: KittyStack = .{},
     default_fg: [3]u8 = @splat(0xFF),
     default_bg: [3]u8 = @splat(0),
+
+    /// アプリが重ねた設定。対応するフラグは1つだけなので、ビットの並びで持つ。一番下のビットが今の設定
+    const KittyStack = struct {
+        bits: u16 = 0,
+        len: u8 = 0,
+
+        fn current(self: KittyStack) bool {
+            return self.bits & 1 != 0;
+        }
+
+        /// あふれたら一番古いものを捨てる
+        fn push(self: *KittyStack, on: bool) void {
+            self.bits = self.bits << 1 | @intFromBool(on);
+            self.len = @min(self.len + 1, 16);
+        }
+
+        fn pop(self: *KittyStack, n: u16) void {
+            if (n >= self.len) self.* = .{} else {
+                self.bits >>= @intCast(n);
+                self.len -= @intCast(n);
+            }
+        }
+
+        fn set(self: *KittyStack, on: bool) void {
+            if (self.len == 0) return self.push(on);
+            self.bits = self.bits & ~@as(u16, 1) | @intFromBool(on);
+        }
+    };
 
     const Tabs = std.StaticBitSet(core.max_size);
     const default_tabs: Tabs = blk: {
@@ -220,15 +251,19 @@ pub const State = struct {
                 },
                 'J' => return self.eraseDisplay(s.arg(0, 0), true),
                 'K' => return self.eraseLine(s.arg(0, 0), true),
+                'u' => {},
                 else => return,
             },
+            '<', '=' => if (s.final != 'u') return,
             '>' => switch (s.final) {
                 'c' => return self.reply("\x1b[>1;400;0c", .{}),
                 'q' => return self.reply("\x1bP>|oretty\x1b\\", .{}),
+                'u' => {},
                 else => return,
             },
             else => return,
         };
+        if (s.intermediates.len == 0 and s.final == 'u' and s.marker != 0) return self.kittyKeys(s);
         if (s.intermediates.len == 1) return self.csiIntermediate(s);
         if (s.intermediates.len != 0 or s.marker != 0) return;
         self.cluster_len = 0;
@@ -597,8 +632,34 @@ pub const State = struct {
     fn setAltScreen(self: *State, on: bool) void {
         if (on == self.modes.alt_screen) return;
         self.modes.alt_screen = on;
+        self.modes.kitty_keys = self.kittyStack().current();
         self.emit(.{ .prop = .{ .alt_screen = on } });
         if (on) self.eraseRows(0, self.size.rows, false);
+    }
+
+    // ---- Kitty キーボード ----
+
+    fn kittyStack(self: *State) *KittyStack {
+        return if (self.modes.alt_screen) &self.kitty_alternate else &self.kitty_primary;
+    }
+
+    fn kittyKeys(self: *State, s: Csi) void {
+        const stack = self.kittyStack();
+        // 知らないフラグは落とす。アプリは `?` で尋ねて、使えるものを知る
+        const on = s.arg(0, 0) & 1 != 0;
+        switch (s.marker) {
+            '?' => return self.reply("\x1b[?{d}u", .{@intFromBool(stack.current())}),
+            '>' => stack.push(on),
+            '<' => stack.pop(s.count(0)),
+            '=' => switch (s.arg(1, 1)) {
+                1 => stack.set(on),
+                2 => if (on) stack.set(true),
+                3 => if (on) stack.set(false),
+                else => return,
+            },
+            else => return,
+        }
+        self.modes.kitty_keys = stack.current();
     }
 
     fn privateMode(self: *const State, mode: u16) ?bool {
@@ -699,6 +760,9 @@ pub const State = struct {
         self.modes.app_cursor = false;
         self.modes.app_keypad = false;
         self.modes.cursor_visible = true;
+        self.kitty_primary = .{};
+        self.kitty_alternate = .{};
+        self.modes.kitty_keys = false;
         self.emit(.{ .prop = .{ .cursor_visible = true } });
         self.setPen(.{});
     }

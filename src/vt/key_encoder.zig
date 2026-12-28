@@ -1,4 +1,5 @@
-//! キーと貼り付けを、シェルへ送るバイト列に変える（xterm の既定の形式）。
+//! キーと貼り付けを、シェルへ送るバイト列に変える。
+//! 既定は xterm の形式で、アプリが頼めば Kitty キーボードの形式（あいまいさをなくす段階だけ）にする。
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -10,9 +11,12 @@ pub const max_len = 16;
 
 /// 送るものがなければ空
 pub fn encode(chord: Chord, modes: Modes, buf: *[max_len]u8) []const u8 {
-    if (chord.mods.super) return "";
     var w: std.Io.Writer = .fixed(buf);
-    write(chord, modes, &w) catch unreachable; // 最長でも ESC [ 24 ; 8 ~ の7バイト
+    // 最長でも ESC [ 1114111 ; 16 u の13バイト
+    if (modes.kitty_keys) {
+        if (writeKitty(chord, &w) catch unreachable) return w.buffered();
+    } else if (chord.mods.super) return "";
+    write(chord, modes, &w) catch unreachable;
     return w.buffered();
 }
 
@@ -74,8 +78,52 @@ fn write(chord: Chord, modes: Modes, w: *std.Io.Writer) !void {
     }
 }
 
+/// 従来の形式のままでよいキーなら false。
+/// 修飾のない Enter、Tab、Backspace は変えない。アプリが設定を戻さずに落ちても、シェルで命令を打てる
+fn writeKitty(chord: Chord, w: *std.Io.Writer) !bool {
+    const m = modifier(chord.mods);
+    const code: u21 = switch (chord.key) {
+        .char => |c| if (m == 1) return false else c,
+        .named => |named| switch (named) {
+            .space => if (m == 1) return false else ' ',
+            .enter => if (m == 1) return false else 13,
+            .tab => if (m == 1) return false else 9,
+            .backspace => if (m == 1) return false else 127,
+            .escape => 27,
+            .printscreen => 57361,
+            .pause => 57362,
+            .menu => 57363,
+            // カーソルキーの設定にかかわらず、CSI の形にそろえる
+            .up, .down, .right, .left, .home, .end => {
+                try letter(w, switch (named) {
+                    .up => 'A',
+                    .down => 'B',
+                    .right => 'C',
+                    .left => 'D',
+                    .home => 'H',
+                    else => 'F',
+                }, chord.mods, false);
+                return true;
+            },
+            .f1, .f2, .f4 => {
+                try letter(w, 'P' + @as(u8, @backingInt(named) - @backingInt(keymap.Named.f1)), chord.mods, false);
+                return true;
+            },
+            // CSI R はカーソル位置の返事と区別できない
+            .f3 => {
+                try tilde(w, 13, chord.mods);
+                return true;
+            },
+            .insert, .delete, .pageup, .pagedown, .f5, .f6, .f7, .f8, .f9, .f10, .f11, .f12 => return false,
+            else => 57376 + @as(u21, @backingInt(named) - @backingInt(keymap.Named.f13)),
+        },
+    };
+    if (m > 1) try w.print("\x1b[{d};{d}u", .{ code, m }) else try w.print("\x1b[{d}u", .{code});
+    return true;
+}
+
 fn modifier(mods: keymap.Mods) u8 {
-    return 1 + @as(u8, @intFromBool(mods.shift)) + 2 * @as(u8, @intFromBool(mods.alt)) + 4 * @as(u8, @intFromBool(mods.ctrl));
+    return 1 + 8 * @as(u8, @intFromBool(mods.super)) + @as(u8, @intFromBool(mods.shift)) + 2 * @as(u8, @intFromBool(mods.alt)) + 4 * @as(u8, @intFromBool(mods.ctrl));
 }
 
 fn letter(w: *std.Io.Writer, final: u8, mods: keymap.Mods, ss3: bool) !void {
@@ -183,13 +231,57 @@ test encode {
     try testing.expectEqualStrings("\r\n", encode(try .parse("enter"), .{ .newline = true }, &buf));
 }
 
+test "Kitty キーボードの形式" {
+    const Case = struct { []const u8, []const u8 };
+    var buf: [max_len]u8 = undefined;
+    for ([_]Case{
+        // 文字と、修飾のない Enter などは変わらない
+        .{ "a", "a" },
+        .{ "A", "A" },
+        .{ "あ", "あ" },
+        .{ "space", " " },
+        .{ "enter", "\r" },
+        .{ "tab", "\t" },
+        .{ "backspace", "\x7f" },
+        .{ "delete", "\x1b[3~" },
+        .{ "ctrl+f5", "\x1b[15;5~" },
+        .{ "super+delete", "\x1b[3;9~" },
+        // 従来は区別できなかったもの
+        .{ "escape", "\x1b[27u" },
+        .{ "ctrl+i", "\x1b[105;5u" },
+        .{ "ctrl+m", "\x1b[109;5u" },
+        .{ "ctrl+[", "\x1b[91;5u" },
+        .{ "ctrl+shift+a", "\x1b[97;6u" },
+        .{ "alt+a", "\x1b[97;3u" },
+        .{ "super+a", "\x1b[97;9u" },
+        .{ "ctrl+space", "\x1b[32;5u" },
+        .{ "shift+enter", "\x1b[13;2u" },
+        .{ "ctrl+enter", "\x1b[13;5u" },
+        .{ "shift+tab", "\x1b[9;2u" },
+        .{ "ctrl+backspace", "\x1b[127;5u" },
+        .{ "up", "\x1b[A" },
+        .{ "ctrl+left", "\x1b[1;5D" },
+        .{ "f1", "\x1b[P" },
+        .{ "f3", "\x1b[13~" },
+        .{ "shift+f4", "\x1b[1;2S" },
+        .{ "f13", "\x1b[57376u" },
+        .{ "ctrl+f24", "\x1b[57387;5u" },
+        .{ "menu", "\x1b[57363u" },
+    }) |c| {
+        errdefer std.debug.print("{s}\n", .{c[0]});
+        try testing.expectEqualStrings(c[1], encode(try .parse(c[0]), .{ .kitty_keys = true, .app_cursor = true }, &buf));
+    }
+    const longest: Chord = .{ .mods = .{ .ctrl = true, .alt = true, .shift = true, .super = true }, .key = .{ .char = 0x10FFFF } };
+    try testing.expectEqualStrings("\x1b[1114111;16u", encode(longest, .{ .kitty_keys = true }, &buf));
+}
+
 test "すべてのキーと修飾の組が、決めた長さに収まる" {
     var buf: [max_len]u8 = undefined;
-    for (std.enums.values(keymap.Named)) |named| for (0..8) |m| {
+    for (std.enums.values(keymap.Named)) |named| for (0..32) |m| {
         _ = encode(.{
-            .mods = .{ .ctrl = m & 1 != 0, .alt = m & 2 != 0, .shift = m & 4 != 0 },
+            .mods = .{ .ctrl = m & 1 != 0, .alt = m & 2 != 0, .shift = m & 4 != 0, .super = m & 8 != 0 },
             .key = .{ .named = named },
-        }, .{ .newline = true }, &buf);
+        }, .{ .newline = true, .kitty_keys = m & 16 != 0 }, &buf);
     };
 }
 

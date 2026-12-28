@@ -113,6 +113,8 @@ pub const Modes = struct {
     autowrap: bool = true,
     origin: bool = false,
     alt_screen: bool = false,
+    /// Kitty キーボードの「あいまいさをなくす」形式で送る
+    kitty_keys: bool = false,
     reverse: bool = false,
     cursor_visible: bool = true,
     cursor_blink: bool = true,

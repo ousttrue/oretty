@@ -342,6 +342,29 @@ test "SGR" {
     }
 }
 
+test "Kitty キーボードの設定を、画面ごとに重ねる" {
+    const s = try Screen.create(10, 5);
+    defer s.destroy();
+    s.write("\x1b[?u\x1b[>1u\x1b[?u\x1b[>0u\x1b[?u\x1b[<u\x1b[?u");
+    try s.expectReply("\x1b[?0u\x1b[?1u\x1b[?0u\x1b[?1u");
+    try testing.expect(s.vt.modes().kitty_keys);
+    s.write("\x1b[?1049h\x1b[?u\x1b[=31u\x1b[?u"); // 使えるフラグだけが残る
+    try s.expectReply("\x1b[?0u\x1b[?1u");
+    s.write("\x1b[=1;3u\x1b[?u\x1b[=1;2u\x1b[?u\x1b[=8;2u\x1b[?u");
+    try s.expectReply("\x1b[?0u\x1b[?1u\x1b[?1u");
+    s.write("\x1b[<99u\x1b[?u\x1b[<u\x1b[?u\x1b[?1049l\x1b[?u");
+    try s.expectReply("\x1b[?0u\x1b[?0u\x1b[?1u");
+    try testing.expect(s.vt.modes().kitty_keys);
+    for (0..40) |_| s.write("\x1b[>1u");
+    s.write("\x1b[<15u\x1b[?u\x1b[<u\x1b[?u");
+    try s.expectReply("\x1b[?1u\x1b[?0u");
+    s.write("\x1b[>1u\x1bc\x1b[?u");
+    try s.expectReply("\x1b[?0u");
+    // 印のない u は、カーソルを戻す命令のまま
+    s.write("\x1b[2;3H\x1b[s\x1b[H\x1b[u");
+    try s.expectCursor(1, 2);
+}
+
 test "問い合わせへの返事" {
     const s = try Screen.create(10, 5);
     defer s.destroy();

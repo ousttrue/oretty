@@ -8,7 +8,7 @@ oretty（オレッティ）は、Linux（Wayland）と Windows で動く自作�
 名前は「俺の tty」から。私用なので、自分の使い方に合うことを汎用性より優先する。
 この文書が設計の正とする。実装と食い違ったら、先にここを直す。
 
-**現状（2026-12-28）**: あるのは `app/` の `toml` `action` `keymap` `config` `problems` と、`skk/` の `engine` `romaji` `kana` `dict` `user_dict` `dictionaries` `encoding`、`vt/` の `core` `parser` `state` `width`（仮の判定）、それらのテストだけ。実行ファイルはまだない。3章の構成は予定の形。
+**現状（2026-12-28）**: あるのは `app/` の `toml` `action` `keymap` `config` `problems` と、`skk/` の `engine` `romaji` `kana` `dict` `user_dict` `dictionaries` `encoding`、`vt/` の `core` `parser` `state` `grid` `line` `width`（仮の判定）、それらのテストだけ。実行ファイルはまだない。3章の構成は予定の形。
 
 ## 1. 目標
 
@@ -81,7 +81,7 @@ src/
                       config, toml, problems, line_edit
   pty/                pty.zig（共通IF）, posix.zig, conpty.zig
   vt/                 core.zig（境界）, parser.zig, state.zig, width.zig, splitter.zig, grid.zig,
-                      key_encoder.zig
+                      line.zig（1行分のセル）, key_encoder.zig
   font/               locate_linux.zig, locate_windows.zig, embedded.zig
   gfx/                kitty.zig, png.zig, image_layer.zig
   skk/                engine.zig, romaji.zig, kana.zig, dict.zig, user_dict.zig,
@@ -180,9 +180,11 @@ Grid の責務:
 
 - 行ごとに、増え続ける**通し行番号**を付ける。画像、選択範囲、検索結果はすべてこの番号で位置を持つ。
 - 画面の最上行からのスクロールだけをスクロールバックに積む。領域内のスクロールと代替画面では積まない。
+- 範囲内のスクロールなどで中身の番号が変わるときは、`Mark`（目印）を一緒に動かす。画像と選択範囲の端は `Mark` で持つ。行がなくなれば失効する。
 - 通常画面と代替画面を別々に持ち、画像もそれぞれに持つ。
 - 行に「次の行へ折り返した」印を付ける。
-- `scroll` と `erase` を画像にも伝える。画面全体の消去で画像を消し、行の一部の消去では消さない。
+- メモリが足りないときは、履歴や属性を諦めて動き続ける。
+- `erase` を画像にも伝える（P3）。画面全体の消去で画像を消し、行の一部の消去では消さない。
 
 **幅の変更**: 最初（P1）は折り返し直しをせず、はみ出した分を隠す。P5 で、折り返しの印を使って並べ直す。
 そのとき画像は「論理行の何文字目か」で位置を引き継ぐ。

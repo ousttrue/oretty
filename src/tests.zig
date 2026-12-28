@@ -12,6 +12,7 @@ test {
     _ = @import("skk/kana.zig");
     _ = @import("skk/romaji.zig");
     _ = @import("skk/user_dict.zig");
+    _ = @import("vt/grid_test.zig");
     _ = @import("vt/parser.zig");
     _ = @import("vt/state_test.zig");
     _ = @import("vt/width.zig");

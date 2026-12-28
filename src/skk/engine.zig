@@ -90,7 +90,7 @@ pub const View = struct {
     notice: Notice,
     /// まだかなになっていないローマ字
     pending: []const u8,
-    /// ▽の見出し。▼では使わない
+    /// ▽と `list` の見出し。▼では使わない
     midashi: []const u8 = "",
     /// 送り仮名の入力に入ったか（`▽か*k` の `*` を出すか）
     okuri_started: bool = false,
@@ -101,6 +101,8 @@ pub const View = struct {
     candidate: ?dict.Candidate = null,
     /// `list` で今のページに出す候補。選択キーは `Options.candidate_keys` の同じ番目
     page: []const dict.Candidate = &.{},
+    /// `list` で、今のページより後にある候補の数
+    remaining: usize = 0,
     show_annotation: bool = false,
 };
 
@@ -208,6 +210,8 @@ pub const Engine = struct {
             .list => {
                 const rest = self.candidates.items()[self.index..];
                 v.page = rest[0..@min(rest.len, self.pageSize())];
+                v.remaining = rest.len - v.page.len;
+                v.midashi = self.midashi.items;
             },
         }
         return v;

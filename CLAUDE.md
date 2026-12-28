@@ -8,7 +8,7 @@ oretty（オレッティ）は、Linux（Wayland）と Windows で動く自作�
 名前は「俺の tty」から。私用なので、自分の使い方に合うことを汎用性より優先する。
 この文書が設計の正とする。実装と食い違ったら、先にここを直す。
 
-**現状（2026-12-28）**: Windows で、1つのウィンドウに1つのシェルが動く（`zig build run`）。3章の構成は予定の形で、まだないのは `tabs` `line_edit` `splitter` `gfx/` `locate_linux` `skk_view`。SKK（`skk/`）は単体では動くが、画面にはつないでいない。設定の再読み込みと `--dump-config` もこれから。文字幅は仮の判定、ConPTY は OS 標準のもの。Linux の実行ファイルはまだない。
+**現状（2026-12-28）**: Windows で、1つのウィンドウに1つのシェルが動く（`zig build run`）。3章の構成は予定の形で、まだないのは `tabs` `line_edit` `splitter` `gfx/` `locate_linux`。SKK は P2 の範囲が画面で使える。設定の再読み込みと `--dump-config` もこれから。文字幅は仮の判定、ConPTY は OS 標準のもの。Linux の実行ファイルはまだない。
 
 ## 1. 目標
 
@@ -78,7 +78,7 @@ build.zig / build.zig.zon
 src/
   main.zig            起動、イベントループ
   app/                app.zig（ウィンドウとループ）, pane.zig（シェル1つ分）, selection.zig, tabs, input_router, action, keymap, default_keys.toml,
-                      config, toml, problems, line_edit
+                      config, toml, problems, skk.zig（キーの受け渡し、辞書の読み込みと保存）, line_edit
   pty/                pty.zig（待ち行列とスレッド）, command.zig（シェルと環境変数）, posix.zig, conpty.zig
   vt/                 core.zig（境界）, parser.zig, state.zig, width.zig, splitter.zig, grid.zig,
                       line.zig（1行分のセル）, key_encoder.zig, mouse_encoder.zig
@@ -342,8 +342,9 @@ pub fn view(self: *const SkkEngine) SkkView; // モード、未確定文字列�
   EUC-JP は OS から文字の対応表だけを取り（Windows は `MultiByteToWideChar`、Linux は `iconv`）、バイト列は自前で読む。壊れた入力でも両 OS で同じ結果になる。
 - 候補の `(concat "...")` だけを評価し、ほかの Lisp の式は捨てる。**制御文字を含む候補も捨てる**。確定するとシェルに送られ、改行なら実行されるため。
 - 送りありは、送り仮名が合う `[く/書/]` の候補を先に、残りを後に出す。
-- システム辞書は複数指定でき、起動後に読み込む。読み込み中も ascii 入力は使える。
+- システム辞書は複数指定でき、最初の画面を出した後にメインスレッドで読む（SKK-JISYO.L で約40ミリ秒。`ReleaseSafe`）。
 - 検索順は、個人辞書、システム辞書（設定順）。重複候補は除く。
+- 個人辞書は、確定から5秒以内と終了時に保存する。失敗したら画面に出し、30秒ごとに試す。
 - 個人辞書は UTF-8。一時ファイルに書いてから置き換え、書き込み途中の終了で壊さない。
 - 複数プロセスで使う場合は、保存の直前に読み直して統合する。前回の保存より後の操作（学習と削除）だけを覚えておき、読み直した内容にやり直す。
   保存中は `skk-user.dict.lock` をロックする。ほかのプロセスが保存中なら待たず、後でもう一度保存する。
@@ -353,7 +354,8 @@ pub fn view(self: *const SkkEngine) SkkView; // モード、未確定文字列�
 ### 表示
 
 未確定文字列はカーソル位置に重ねて描く。**グリッドには書き込まない**（シェルから見えない）。
-行末ではみ出すときは折り返して描く。モードはカーソルの色と、ペイン下端の `[かな]` で示す。
+行末ではみ出すときは折り返して描く。モードはカーソルの色と、ペイン右下の `[かな]` で示す（ascii では何も出さない）。打っている所に重なるときは上へ逃げる。
+候補一覧はカーソルの下の行に出し、入らなければ上に出す。履歴を見ているときに▽などを始めたら、最新の画面へ戻る。
 
 ## 8. 設定とキー割り当て
 

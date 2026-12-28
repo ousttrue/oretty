@@ -8,7 +8,7 @@ const im = @import("../ui/imshim.zig");
 const grid_view = @import("../ui/grid_view.zig");
 const pty = @import("../pty/pty.zig");
 const max_size = @import("../vt/core.zig").max_size;
-const Config = @import("config.zig").Config;
+const Config = config_mod.Config;
 const Action = @import("action.zig").Action;
 const Chord = @import("keymap.zig").Chord;
 const Router = @import("input_router.zig").Router;
@@ -18,6 +18,9 @@ const font_file = @import("../font/font_file.zig");
 const mouse_encoder = @import("../vt/mouse_encoder.zig");
 const Place = @import("../vt/grid.zig").Place;
 const Unit = @import("selection.zig").Unit;
+const config_mod = @import("config.zig");
+const skk_mod = @import("skk.zig");
+const skk_view = @import("../ui/skk_view.zig");
 
 /// 1回の描画までに反映する出力の上限。大量の出力の最中でも、入力と描画を止めない
 const pump_limit = 128 * 1024;
@@ -41,7 +44,10 @@ pub const App = struct {
     fonts: grid_view.Fonts,
     font_size: f32,
     router: Router = .{},
+    skk: skk_mod.Skk,
     pane: ?*Pane = null,
+    /// SKK の候補を消してよいか尋ねている
+    confirming: bool = false,
     focused: bool = true,
     dirty: bool = true,
     wheel_rest: f64 = 0,
@@ -85,12 +91,16 @@ pub const App = struct {
             .config = config,
             .arena = .init(gpa),
             .fonts = .{ .gpa = gpa },
+            .skk = undefined,
             .font_size = @floatCast(std.math.clamp(config.font.size, min_font_size, max_font_size)),
         };
         errdefer self.arena.deinit();
         errdefer self.fonts.deinit();
         try self.loadFonts();
         self.applyFontSize();
+
+        const dict_path = try config_mod.userDictPath(self.arena.allocator(), builtin.os.tag, env);
+        try self.skk.init(gpa, &config.skk, dict_path);
 
         glfw.glfwSetWindowUserPointer(window, self);
         glfw.glfwSetInputMode(window, glfw.lock_key_mods, 1);
@@ -108,7 +118,10 @@ pub const App = struct {
     }
 
     pub fn deinit(self: *App) void {
+        // 閉じるのを待たされても、覚えたことは先に残す
+        self.skk.saveNow(self.io);
         if (self.pane) |pane| pane.destroy();
+        self.skk.deinit();
         im.im_shutdown();
         glfw.glfwDestroyWindow(self.window);
         glfw.glfwTerminate();
@@ -193,6 +206,7 @@ pub const App = struct {
             .wake = .{ .func = wake },
             .fg = grid_view.default_fg,
             .bg = grid_view.default_bg,
+            .skk = &self.skk.env,
         });
     }
 
@@ -220,11 +234,17 @@ pub const App = struct {
 
     pub fn run(self: *App) void {
         var more = false;
+        // 辞書が大きいと少しかかるので、先に画面を出す
+        self.frame();
+        self.loadDictionaries();
         while (glfw.glfwWindowShouldClose(self.window) == 0) {
-            if (more or self.dirty) glfw.glfwPollEvents() else glfw.glfwWaitEventsTimeout(if (self.selecting) autoscroll else 10);
+            if (more or self.dirty) glfw.glfwPollEvents() else glfw.glfwWaitEventsTimeout(self.waitTime());
             if (self.selecting) self.dragSelection();
             for (self.router.queue.items) |chord| self.handle(chord);
             self.router.clear();
+            self.skk.saveIfDue(self.io, glfw.glfwGetTime()) catch |err| {
+                self.notice("SKK の個人辞書を保存できません: {s}", .{@errorName(err)});
+            };
             if (self.pane) |pane| {
                 more = pane.pump(pump_limit);
                 self.afterOutput(pane);
@@ -232,6 +252,28 @@ pub const App = struct {
             }
             self.frame();
         }
+    }
+
+    /// 何も起きないときに眠る長さ（秒）
+    fn waitTime(self: *const App) f64 {
+        if (self.selecting) return autoscroll;
+        const at = self.skk.save_at orelse return 10;
+        return std.math.clamp(at - glfw.glfwGetTime(), 0.01, 10);
+    }
+
+    fn loadDictionaries(self: *App) void {
+        self.skk.loadUser(self.io) catch |err| {
+            self.notice("SKK の個人辞書を読めません。上書きもしません: {s}", .{@errorName(err)});
+        };
+        const home = self.env.get(if (builtin.os.tag == .windows) "USERPROFILE" else "HOME") orelse "";
+        for (self.config.skk.dictionaries) |written| {
+            const path = config_mod.expandHome(self.arena.allocator(), written, home) catch return;
+            self.skk.dictionaries.addSystemFile(self.io, path) catch |err| switch (err) {
+                error.FileNotFound => self.notice("SKK の辞書がありません: {s}", .{written}),
+                else => self.notice("SKK の辞書を読めません: {s}: {s}", .{ written, @errorName(err) }),
+            };
+        }
+        if (self.config.skk.jisx0201) self.notice("skk.jisx0201 はまだ使えません", .{});
     }
 
     fn afterOutput(self: *App, pane: *Pane) void {
@@ -272,17 +314,43 @@ pub const App = struct {
         im.im_rect(0, 0, width, height, color(if (reverse) grid_view.default_fg else grid_view.default_bg));
         if (self.pane) |pane| {
             const pos = pane.vt.cursor();
-            const cursor: ?grid_view.Cursor = if (pane.vt.modes().cursor_visible) .{
+            const skk = pane.skk.view();
+            const typing = pane.skk.enabled and skk_view.active(&skk);
+            const cursor: ?grid_view.Cursor = if (pane.vt.modes().cursor_visible and !typing) .{
                 .line = pane.grid.firstVisible() + pos.row,
                 .col = @min(pos.col, pane.grid.size.cols - 1),
                 .shape = pane.cursor_shape orelse .block,
                 .focused = self.focused,
+                .color = if (pane.skk.enabled) skk_view.cursorColor(&skk) else null,
             } else null;
             grid_view.draw(&self.fonts, &pane.grid, pane.visibleTop(), padding, padding, reverse, cursor, pane.selectedRange());
+            if (pane.skk.enabled) skk_view.draw(&self.fonts, &skk, self.config.skk.candidate_keys, .{
+                .x = padding,
+                .y = padding,
+                .cols = pane.grid.size.cols,
+                .rows = pane.grid.size.rows,
+                // 履歴を見ている間は、カーソルは画面の外にある
+                .cursor = if (pane.top == null) .{ .row = pos.row, .col = @min(pos.col, pane.grid.size.cols - 1) } else null,
+                .status = !self.confirming,
+            });
+            if (self.confirming) if (skk.candidate) |c| self.drawConfirm(c.word, width, height);
         }
         self.drawNotices(width, height);
         im.im_render();
         glfw.glfwSwapBuffers(self.window);
+    }
+
+    fn drawConfirm(self: *App, word: []const u8, width: f32, height: f32) void {
+        var buf: [512]u8 = undefined;
+        // キーは設定で変えられるので、今の割り当てを出す
+        const text = std.fmt.bufPrint(&buf, "個人辞書から消しますか？ はい: {f}  いいえ: {f}  「{s}」", .{
+            self.config.keymap.find(.confirm, .@"confirm.yes") orelse Chord.fromChar('-'),
+            self.config.keymap.find(.confirm, .@"confirm.no") orelse Chord.fromChar('-'),
+            word,
+        }) catch "個人辞書から消しますか？";
+        const y = height - self.fonts.cell_height - 2 * padding;
+        im.im_rect(0, y, width, height, color(.{ 0x60, 0x48, 0x18 }));
+        self.fonts.drawText(text, padding, y + padding, width, color(.{ 0xFF, 0xFF, 0xFF }));
     }
 
     fn drawNotices(self: *App, width: f32, height: f32) void {
@@ -308,8 +376,10 @@ pub const App = struct {
             self.notices.clearRetainingCapacity();
             self.dirty = true;
         }
+        if (self.confirming) return self.confirm(chord);
+        if (self.pane) |pane| if (self.pressSkk(pane, chord)) return;
         const scrolled = if (self.pane) |pane| pane.top != null else false;
-        // SKK、1行入力、確認の文脈は、それぞれを作るときに足す
+        // 1行入力の文脈は、それを作るときに足す
         for ([_]@import("action.zig").Context{ .scrollback, .global }) |context| {
             if (context == .scrollback and !scrolled) continue;
             switch (self.config.keymap.get(context, chord) orelse continue) {
@@ -320,6 +390,42 @@ pub const App = struct {
             }
         }
         if (self.pane) |pane| pane.sendKey(chord);
+    }
+
+    /// SKK がキーを使ったら true
+    fn pressSkk(self: *App, pane: *Pane, chord: Chord) bool {
+        // メモリが足りなければ、そのキーはなかったことにする
+        const step = skk_mod.press(&pane.skk, &self.config.keymap, chord) catch return true;
+        self.dirty = true;
+        self.skk.schedule(glfw.glfwGetTime());
+        if (step.commit.len > 0) pane.send(step.commit);
+        switch (step.next) {
+            .pass => return false,
+            .shell => pane.sendKey(chord),
+            .text => |text| pane.send(text),
+            .done => {
+                if (step.request == .confirm_delete) self.confirming = true;
+                // 未確定文字列はカーソルの位置に出るので、履歴から戻る
+                if (pane.top != null and skk_view.active(&pane.skk.view())) pane.scrollTo(null);
+            },
+        }
+        return true;
+    }
+
+    /// 答えるまで、ほかのキーは受けない
+    fn confirm(self: *App, chord: Chord) void {
+        const binding = self.config.keymap.get(.confirm, chord) orelse return;
+        if (binding != .action) return;
+        switch (binding.action) {
+            .@"confirm.yes" => if (self.pane) |pane| {
+                pane.skk.deleteCandidate() catch {};
+                self.skk.schedule(glfw.glfwGetTime());
+            },
+            .@"confirm.no" => {},
+            else => return,
+        }
+        self.confirming = false;
+        self.dirty = true;
     }
 
     fn perform(self: *App, action: Action) void {

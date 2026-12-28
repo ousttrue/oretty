@@ -168,6 +168,16 @@ pub const Keymap = struct {
         return self.tables.getPtrConst(context).get(chord);
     }
 
+    /// 画面に出すために、操作に割り当てたキーを1つ探す
+    pub fn find(self: *const Keymap, context: Context, action: Action) ?Chord {
+        var it = self.tables.getPtrConst(context).iterator();
+        while (it.next()) |entry| switch (entry.value_ptr.*) {
+            .action => |a| if (a == action) return entry.key_ptr.*,
+            else => {},
+        };
+        return null;
+    }
+
     /// 全文脈の割り当てを `[keys.*]` として書く。読み直すと同じ表になる。
     pub fn writeToml(self: *const Keymap, writer: *Writer) Writer.Error!void {
         try writer.writeAll("# 使える Action\n");

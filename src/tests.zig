@@ -6,6 +6,7 @@ test {
     _ = @import("app/input_router.zig");
     _ = @import("app/keymap.zig");
     _ = @import("app/selection.zig");
+    _ = @import("app/skk.zig");
     _ = @import("app/toml.zig");
     _ = @import("font/font_file.zig");
     if (@import("builtin").os.tag == .windows) _ = @import("font/locate_windows.zig");
@@ -19,6 +20,7 @@ test {
     _ = @import("skk/romaji.zig");
     _ = @import("skk/user_dict.zig");
     _ = @import("ui/box_drawing.zig");
+    _ = @import("ui/skk_view.zig");
     _ = @import("vt/grid_test.zig");
     _ = @import("vt/key_encoder.zig");
     _ = @import("vt/mouse_encoder.zig");

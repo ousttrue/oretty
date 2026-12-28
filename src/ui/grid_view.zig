@@ -169,6 +169,8 @@ pub const Cursor = struct {
     col: u16,
     shape: core.CursorShape,
     focused: bool,
+    /// null なら文字の色
+    color: ?Rgb = null,
 };
 
 const Look = struct {
@@ -218,7 +220,7 @@ pub fn draw(fonts: *Fonts, grid: *const Grid, top: u64, x: f32, y: f32, reverse:
                 color = look.bg;
             };
             if (cursor) |cur| if (cur.line == number and (cur.col == col or cur.col + 1 == col + view.width)) {
-                const c = pack(if (reverse) default_bg else default_fg);
+                const c = pack(cur.color orelse if (reverse) default_bg else default_fg);
                 const x1 = x0 + cells * cw;
                 if (!cur.focused) {
                     im.im_rect(x0, y0, x1, y0 + 1, c);

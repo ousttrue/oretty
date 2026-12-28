@@ -11,6 +11,7 @@ const Engine = engine.Engine;
 const Keymap = @import("../app/keymap.zig").Keymap;
 const Chord = @import("../app/keymap.zig").Chord;
 const Problems = @import("../app/problems.zig").Problems;
+const skk_app = @import("../app/skk.zig");
 
 const dictionary_text =
     \\;; okuri-ari entries.
@@ -99,23 +100,19 @@ const Fixture = struct {
     }
 
     fn pressChord(self: *Fixture, chord: Chord) !void {
+        const step = try skk_app.press(&self.engine, &self.keymap, chord);
+        try self.shell.appendSlice(testing.allocator, step.commit);
+        if (step.request == .confirm_delete) try self.engine.deleteCandidate();
+        switch (step.next) {
+            .done => return,
+            .pass => {},
+            .shell, .text => unreachable, // 既定値の SKK の文脈にはない
+        }
         const plain = std.meta.eql(chord.mods, .{});
         const char: ?u21 = switch (chord.key) {
             .char => |c| if (plain) c else null,
             .named => |named| if (plain and named == .space) ' ' else null,
         };
-        var input: engine.Input = .{ .char = char };
-        if (self.engine.context()) |context| {
-            if (self.keymap.get(context, chord)) |binding| switch (binding) {
-                .action => |action| input.action = action,
-                .none => return,
-                .send_text, .pass => unreachable, // 既定値の SKK の文脈にはない
-            };
-        }
-        const result = try self.engine.feed(input);
-        try self.shell.appendSlice(testing.allocator, result.commit);
-        if (result.request == .confirm_delete) try self.engine.deleteCandidate();
-        if (result.consumed) return;
         if (char) |c| {
             try self.shell.print(testing.allocator, "{u}", .{c});
         } else try self.shell.print(testing.allocator, "<{f}>", .{chord});

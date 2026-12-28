@@ -10,6 +10,8 @@ const mouse_encoder = @import("../vt/mouse_encoder.zig");
 const Chord = @import("keymap.zig").Chord;
 const selection_mod = @import("selection.zig");
 const Selection = selection_mod.Selection;
+const skk_engine = @import("../skk/engine.zig");
+const Engine = skk_engine.Engine;
 const Place = @import("../vt/grid.zig").Place;
 
 pub const Options = struct {
@@ -20,6 +22,8 @@ pub const Options = struct {
     wake: pty.Wake,
     fg: [3]u8,
     bg: [3]u8,
+    /// Pane より長く、同じ場所に置いておくこと
+    skk: *const skk_engine.Env,
 };
 
 pub const Pane = struct {
@@ -28,6 +32,7 @@ pub const Pane = struct {
     vt: core.VtCore,
     grid: Grid,
     size: pty.Size,
+    skk: Engine,
     /// 履歴を見ているとき、一番上に見せる行の番号。null なら最新に追従する
     top: ?u64 = null,
     cursor_shape: ?core.CursorShape = null,
@@ -53,6 +58,7 @@ pub const Pane = struct {
             .vt = .init(gpa, .{ .size = size }, .{ .context = self, .send = receive }),
             .grid = undefined,
             .size = options.size,
+            .skk = .init(gpa, options.skk),
         };
         errdefer self.vt.deinit();
         self.vt.setCellPixels(options.size.cell_width, options.size.cell_height);
@@ -65,6 +71,7 @@ pub const Pane = struct {
 
     pub fn destroy(self: *Pane) void {
         self.shell.destroy();
+        self.skk.deinit();
         self.vt.deinit();
         self.grid.deinit();
         self.title.deinit(self.gpa);

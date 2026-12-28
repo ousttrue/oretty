@@ -1,0 +1,15 @@
+//! 単体テストの入口。テストを持つファイルを足したら、ここに並べる。
+
+test {
+    _ = @import("app/action.zig");
+    _ = @import("app/config.zig");
+    _ = @import("app/keymap.zig");
+    _ = @import("app/toml.zig");
+    _ = @import("skk/dict.zig");
+    _ = @import("skk/dictionaries.zig");
+    _ = @import("skk/encoding.zig");
+    _ = @import("skk/engine.zig");
+    _ = @import("skk/kana.zig");
+    _ = @import("skk/romaji.zig");
+    _ = @import("skk/user_dict.zig");
+}

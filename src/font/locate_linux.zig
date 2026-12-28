@@ -12,8 +12,7 @@ pub const Found = struct {
 pub const default_families = [_][]const u8{ "monospace", "DejaVu Sans Mono" };
 /// 等幅の指定で、日本語のないものが返ることがある
 pub const japanese_families = [_][]const u8{ "monospace:lang=ja", "sans-serif:lang=ja" };
-/// 色付きの絵文字フォントは読めない
-pub const symbol_families = [_][]const u8{ "Noto Emoji", "Symbola", "Noto Sans Symbols 2", "Noto Sans Symbols", "Noto Sans Math", "DejaVu Sans" };
+pub const symbol_families = [_][]const u8{ "Noto Color Emoji", "Noto Emoji", "Symbola", "Noto Sans Symbols 2", "Noto Sans Symbols", "Noto Sans Math", "DejaVu Sans" };
 
 /// 標準の太さのものを探す。結果は arena に置く
 pub fn find(arena: Allocator, env: *const std.process.Environ.Map, family: []const u8) ?Found {

@@ -13,6 +13,8 @@ test {
     _ = @import("app/tabs.zig");
     _ = @import("app/toml.zig");
     _ = @import("app/watcher.zig");
+    _ = @import("font/bitmap_glyphs.zig");
+    _ = @import("font/color_glyphs.zig");
     _ = @import("font/font_file.zig");
     if (@import("builtin").os.tag == .windows) _ = @import("font/locate_windows.zig");
     if (@import("builtin").os.tag == .linux) _ = @import("font/locate_linux.zig");

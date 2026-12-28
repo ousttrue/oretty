@@ -131,7 +131,7 @@ fn addExe(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin
         },
         .flags = &imgui_flags,
     });
-    mod.addCSourceFiles(.{ .root = b.path("src/ui"), .files = &.{"imshim.cpp"}, .flags = &imgui_flags });
+    mod.addCSourceFiles(.{ .root = b.path("src/ui"), .files = &.{ "imshim.cpp", "color_font.cpp" }, .flags = &imgui_flags });
     if (!linux) for ([_][]const u8{ "gdi32", "user32", "shell32", "imm32", "advapi32", "opengl32" }) |name| mod.linkSystemLibrary(name, .{ .use_pkg_config = .no });
 
     const exe = b.addExecutable(.{ .name = "oretty", .root_module = mod });

@@ -20,6 +20,7 @@ const locate = if (builtin.os.tag == .windows) @import("../font/locate_windows.z
 
 const wayland = builtin.os.tag == .linux;
 const font_file = @import("../font/font_file.zig");
+const bitmap_glyphs = @import("../font/bitmap_glyphs.zig");
 const mouse_encoder = @import("../vt/mouse_encoder.zig");
 const Place = @import("../vt/grid.zig").Place;
 const Unit = @import("selection.zig").Unit;
@@ -224,8 +225,9 @@ pub const App = struct {
         const symbols = @import("symbols").symbols;
         const m = font_file.metrics(symbols, 0) orelse return error.NoFont;
         try fonts.add(symbols, 0, m.height_per_em);
-        for (locate.symbol_families) |family| _ = self.addFont(a, &fonts, family);
         fonts.symbols = @intCast(fonts.list.items.len - 1);
+        for (locate.symbol_families) |family| _ = self.addFont(a, &fonts, family);
+        fonts.color_emoji = font.color_emoji;
         return .{ arena, fonts };
     }
 
@@ -236,7 +238,9 @@ pub const App = struct {
         for (fonts.sources.items) |s| if (std.mem.eql(u8, s, added)) return true;
         fonts.sources.append(self.gpa, added) catch return false;
         const data = std.Io.Dir.cwd().readFileAlloc(self.io, found.path, a, .limited(128 * 1024 * 1024)) catch return false;
-        const m = font_file.metrics(data, found.index) orelse return false;
+        const m = font_file.metrics(data, found.index) orelse
+            // 輪郭がなくても、絵があれば絵文字に使える
+            return fonts.addColor(data, found.index, bitmap_glyphs.heightPerEm(data, found.index) orelse return false);
         fonts.add(data, found.index, m.height_per_em) catch return false;
         return true;
     }
@@ -298,6 +302,7 @@ pub const App = struct {
                 self.applyFontSize();
             } else |_| self.configNotice("使えるフォントがないので、前のフォントのままです", .{});
         }
+        self.fonts.color_emoji = new.font.color_emoji;
         // 書き換えていなければ、キーで変えた大きさを保つ
         if (old.font.size != new.font.size) self.setFontSize(@floatCast(new.font.size));
         if (!eql(old.skk.dictionaries, new.skk.dictionaries)) {

@@ -86,14 +86,14 @@ src/
   pty/                pty.zig（待ち行列とスレッド）, command.zig（シェルと環境変数）, posix.zig, conpty.zig
   vt/                 core.zig（境界）, parser.zig, state.zig, width.zig, width_table.zig（生成物）, splitter.zig, grid.zig,
                       line.zig（1行分のセル）, reflow.zig（幅に合わせた並べ直し）, key_encoder.zig, mouse_encoder.zig
-  font/               font_file.zig（寸法の読み取り）, locate_linux.zig, locate_windows.zig
+  font/               font_file.zig（寸法の読み取り）, color_glyphs.zig（絵文字の色と重ね順）, bitmap_glyphs.zig（絵文字の絵）, locate_linux.zig, locate_windows.zig
   gfx/                images.zig（ペイン1つ分の画像。文字との順序をそろえる）, kitty.zig（命令の解釈）, png.zig,
                       image_layer.zig（置き場所と追従）, placeholder.zig（文字を目印にした画像）
   skk/                engine.zig, romaji.zig, kana.zig, number.zig（数値変換）, date.zig（日付の候補）,
                       char_code.zig（文字コードの読み取り）, dict.zig, user_dict.zig,
                       dictionaries.zig（個人とシステムをまとめる）, encoding.zig
   ui/                 imshim.cpp / .h / .zig, imconfig_oretty.h, glfw.zig（使う API の宣言）, grid_view.zig,
-                      box_drawing.zig（罫線とブロック要素）, image_view.zig（テクスチャ）, skk_view.zig,
+                      color_font.cpp（色付きの絵文字）, box_drawing.zig（罫線とブロック要素）, image_view.zig（テクスチャ）, skk_view.zig,
                       wayland/（wayland-scanner が作ったヘッダーと、xkbcommon の必要な分だけの宣言）
 tools/                width_table.zig（文字幅の表を作る）, wayland_protocols.sh（src/ui/wayland を作る）
 third_party/          バージョン固定したソース。監査記録は third_party/AUDIT.md
@@ -244,7 +244,7 @@ ConPTY も自分の画面を並べ直すので、**同じ結果にしないと�
 1. 設定の `font.family`。なければ環境の既定の等幅フォント
 2. 日本語用の等幅フォント（`font.fallback`、なければ環境から探す）
 3. 内蔵の **Symbols Nerd Font Mono**（`third_party/nerd-fonts/`、`@embedFile`、約2.6MB）
-4. 絵文字と記号用のフォント（Windows は Segoe UI Emoji → Segoe UI Symbol）。絵文字は白黒で出る
+4. 絵文字と記号用のフォント（Windows は Segoe UI Emoji → Segoe UI Symbol）
 5. なければ □
 
 ただし Nerd Font の私用領域の文字は 3 を最優先にし、環境による見た目の差をなくす。
@@ -258,6 +258,10 @@ ConPTY も自分の画面を並べ直すので、**同じ結果にしないと�
 - Windows には「既定の等幅」という指定がないので、表の順に探す。導入済みの一覧はレジストリ（`HKCU` と `HKLM` の `Fonts`）から読む。名前は英語の家族名で書く（例: `HackGen Console NF`）。
 - ImGui の設定で **`IMGUI_USE_WCHAR32` を必ず有効にする**。Nerd Font の一部と絵文字は U+FFFF より上にある。
 - セルの寸法は 1 のフォントで決める。2 から 4 の字形はセル（全角は2セル）に収まるように拡大縮小する。
+- **色付きの絵文字**: `color_font.cpp` が、次の2つの形式を ImGui のアトラスに載せる。グラデーションを使う形式（COLR 版 1）だけのフォントには対応しない。
+  - 単色の図形を重ねる形式（COLR 版 0。Windows の Segoe UI Emoji）。`color_glyphs.zig` が表を読む。
+  - 絵を PNG で持つ形式（CBDT。Ubuntu の Noto Color Emoji）。`bitmap_glyphs.zig` が読んで縮める。輪郭がないので、白黒では出せない。
+  全角の絵文字だけを色付きにする。`❤` のような半角の記号は文字の色で出し、U+FE0F が付けば色付きにする。U+FE0E が付くか `font.color_emoji = false` なら白黒で出し、白黒の字形がなければ色付きにする。タブ名は白黒。
 - 1文字ずつ描くので、ZWJ でつないだ絵文字（家族など）と国旗は部品が並び、肌の色は別の四角になる。`1️⃣` などの囲みは描かない。幅も部品の合計なので、位置はずれない。
 - **リスク**: ImGui 標準の stb_truetype は、可変フォントの太さ指定と CFF2 形式を扱えない。可変版の Noto Sans CJK が該当しうる。読めなければ次の候補へ進み、ログに出す。困るようなら FreeType を監査して採用する。
 
@@ -420,6 +424,7 @@ pub fn view(self: *const SkkEngine) SkkView; // モード、未確定文字列�
 family = ""                 # 空なら環境の既定の等幅
 fallback = []
 size = 12.0
+color_emoji = true          # false なら絵文字も白黒
 
 [terminal]
 shell = ""                  # 空なら $SHELL / PowerShell
@@ -565,7 +570,7 @@ APC より前のバイトを VtCore に渡し切ってから画像を処理し�
 | **P2** | SKK の基本 | ローマ字かな、▽▼、送りあり、候補一覧、個人辞書。7章の表のうち辞書登録、補完、接頭辞・接尾辞、`@`、`\` を除く全キー。両 OS でこの文書の1段落を打てる |
 | **P3** | Kitty 画像 | 両 OS のローカルシェルで PNG が出る。スクロールと消去に追従する |
 | **P4** | タブと分割、SKK の残り | 分割の配置が次回起動時に戻る。辞書登録、補完、接頭辞・接尾辞、数値変換、`@`、`\` |
-| **P5** | 仕上げ | プレースホルダ（済み）、Kitty キーボード（済み）、色付き絵文字の要否を判断 |
+| **P5** | 仕上げ | プレースホルダ（済み）、Kitty キーボード（済み）、色付き絵文字（済み） |
 
 GLFW、ImGui、Nerd Fonts の監査は済み。P1 はすべて始められる。P2 の画面への組み込みは P1 の後になる。`skk/`、`vt/`、`gfx/png.zig`、`app/toml.zig`、`app/keymap.zig` は外部依存がないので、**P0 と並行して着手できる**。
 

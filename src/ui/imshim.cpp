@@ -1,4 +1,5 @@
 #include "imshim.h"
+#include "color_font.h"
 #include "imgui.h"
 #include "imgui_internal.h" // DockBuilder は、まだここにしかない
 #include <stdio.h>
@@ -72,8 +73,9 @@ void im_mouse_wheel(GLFWwindow *window, double x, double y) { ImGui_ImplGlfw_Scr
 void im_window_focus(GLFWwindow *window, int focused) { ImGui_ImplGlfw_WindowFocusCallback(window, focused); }
 bool im_mouse_taken(void) { return GImGui->HoveredId != 0 || GImGui->MovingWindow != nullptr; }
 
-int im_font_add(const void *data, int size, uint32_t index, int into) {
+static int font_add(const void *data, int size, uint32_t index, int into, const ImFontLoader *loader) {
     ImFontConfig config;
+    config.FontLoader = loader;
     config.FontDataOwnedByAtlas = false;
     config.FontNo = index;
     config.MergeMode = into >= 0;
@@ -84,6 +86,9 @@ int im_font_add(const void *data, int size, uint32_t index, int into) {
     fonts.push_back(font);
     return fonts.Size - 1;
 }
+
+int im_font_add(const void *data, int size, uint32_t index, int into) { return font_add(data, size, index, into, nullptr); }
+int im_font_add_color(const void *data, int size, uint32_t index) { return font_add(data, size, index, -1, color_font_loader()); }
 
 void im_font_remove(int font) {
     if (ImGui::GetIO().FontDefault == fonts[font]) ImGui::GetIO().FontDefault = nullptr;

@@ -371,7 +371,7 @@ fn drawItems(fonts: *Fonts, flow: *Flow, place: Place, background: bool) void {
                 .mark, .key, .prompt => key_fg,
                 .text, .word, .plain => text_fg,
                 .note => note_fg,
-            }), false);
+            }), .{});
         }
     }
 }

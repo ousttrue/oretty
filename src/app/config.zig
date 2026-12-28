@@ -22,6 +22,8 @@ pub const Font = struct {
     family: []const u8 = "",
     fallback: []const []const u8 = &.{},
     size: f64 = 12.0,
+    /// 絵文字を色付きで出す。フォントに色のデータがなければ白黒になる
+    color_emoji: bool = true,
 };
 
 pub const Terminal = struct {

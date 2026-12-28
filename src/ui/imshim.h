@@ -27,6 +27,8 @@ bool im_mouse_taken(void);
 // data は im_font_remove まで残すこと。失敗したら -1
 // into が 0 以上なら、そのフォントにない字形を補う
 int im_font_add(const void *data, int size, uint32_t index, int into);
+// 同じデータから、色付きの字形だけを使う
+int im_font_add_color(const void *data, int size, uint32_t index);
 // im_new_frame から im_render の間に呼ばないこと。番号は使い回さない
 void im_font_remove(int font);
 bool im_font_has(int font, uint32_t c);

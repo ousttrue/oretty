@@ -10,12 +10,7 @@ pub const Metrics = struct {
 /// 読めない形式なら null。TrueType の輪郭を持つものだけを受け付ける
 /// （ImGui の読み取り部は CFF2 と、可変フォントの太さ指定を扱えない）
 pub fn metrics(data: []const u8, index: u32) ?Metrics {
-    var base: usize = 0;
-    if (std.mem.startsWith(u8, data, "ttcf")) {
-        if (index >= (int(u32, data, 8) orelse return null)) return null;
-        base = int(u32, data, 12 + 4 * @as(usize, index)) orelse return null;
-    } else if (index != 0) return null;
-
+    const base = start(data, index) orelse return null;
     const count = int(u16, data, base + 4) orelse return null;
     const head = table(data, base, count, "head") orelse return null;
     const hhea = table(data, base, count, "hhea") orelse return null;
@@ -29,7 +24,19 @@ pub fn metrics(data: []const u8, index: u32) ?Metrics {
     return .{ .height_per_em = @as(f32, @floatFromInt(height)) / @as(f32, @floatFromInt(em)) };
 }
 
-fn int(comptime T: type, data: []const u8, offset: usize) ?T {
+fn start(data: []const u8, index: u32) ?usize {
+    if (!std.mem.startsWith(u8, data, "ttcf")) return if (index == 0) 0 else null;
+    if (index >= (int(u32, data, 8) orelse return null)) return null;
+    return int(u32, data, 12 + 4 * @as(usize, index)) orelse return null;
+}
+
+/// 名前の付いた表の中身。なければ null
+pub fn tableOf(data: []const u8, index: u32, tag: *const [4]u8) ?[]const u8 {
+    const base = start(data, index) orelse return null;
+    return table(data, base, int(u16, data, base + 4) orelse return null, tag);
+}
+
+pub fn int(comptime T: type, data: []const u8, offset: usize) ?T {
     if (offset > data.len or data.len - offset < @sizeOf(T)) return null;
     return std.mem.readInt(T, data[offset..][0..@sizeOf(T)], .big);
 }

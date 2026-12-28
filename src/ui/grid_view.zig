@@ -8,6 +8,17 @@ const Grid = @import("../vt/grid.zig").Grid;
 const width_of = @import("../vt/width.zig").narrow;
 const selection = @import("../app/selection.zig");
 const box_drawing = @import("box_drawing.zig");
+const color_glyphs = @import("../font/color_glyphs.zig");
+
+comptime {
+    @export(&color_glyphs.colorLayers, .{ .name = "oretty_color_layers" });
+    const bitmap_glyphs = @import("../font/bitmap_glyphs.zig");
+    @export(&bitmap_glyphs.bitmapGlyph, .{ .name = "oretty_bitmap_glyph" });
+    @export(&bitmap_glyphs.bitmapAdvance, .{ .name = "oretty_bitmap_advance" });
+    @export(&bitmap_glyphs.bitmapMetrics, .{ .name = "oretty_bitmap_metrics" });
+    @export(&bitmap_glyphs.bitmapLoad, .{ .name = "oretty_bitmap_load" });
+    @export(&bitmap_glyphs.bitmapFree, .{ .name = "oretty_bitmap_free" });
+}
 const image_view = @import("image_view.zig");
 const ImageView = image_view.ImageView;
 
@@ -62,8 +73,13 @@ pub const Fonts = struct {
     ui: c_int = -1,
     /// 内蔵のアイコン用フォント。私用領域では、ほかのフォントより優先する
     symbols: ?u8 = null,
+    /// 絵文字の色付きの字形だけを持つもの
+    color: ?Font = null,
+    color_emoji: bool = true,
     /// どのフォントに字形があるか。none はどれにもない
     chosen: std.AutoHashMapUnmanaged(u21, u8) = .empty,
+    /// 色付きの字形があるか
+    colored: std.AutoHashMapUnmanaged(u21, bool) = .empty,
     cell_width: f32 = 8,
     cell_height: f32 = 16,
     ascent: f32 = 12,
@@ -75,12 +91,14 @@ pub const Fonts = struct {
         self.list.deinit(self.gpa);
         self.sources.deinit(self.gpa);
         self.chosen.deinit(self.gpa);
+        self.colored.deinit(self.gpa);
     }
 
     /// ImGui からも外す。渡したデータは、この後で解放してよい
     pub fn removeAll(self: *Fonts) void {
         for (self.list.items) |font| im.im_font_remove(font.id);
         if (self.ui >= 0) im.im_font_remove(self.ui);
+        if (self.color) |font| im.im_font_remove(font.id);
         self.deinit();
     }
 
@@ -94,12 +112,26 @@ pub const Fonts = struct {
         const ui = im.im_font_add(data.ptr, size, index, self.ui);
         if (ui >= 0) self.ui = ui;
         self.list.appendAssumeCapacity(.{ .id = id, .height_per_em = height_per_em });
+        if (self.color == null and color_glyphs.Colors.open(data, index) != null) {
+            _ = self.addColor(data, index, height_per_em);
+        }
+    }
+
+    /// 色付きの字形だけを使う。先に足したものを優先する
+    pub fn addColor(self: *Fonts, data: []const u8, index: u32, height_per_em: f32) bool {
+        if (self.color != null) return true;
+        const size = std.math.cast(c_int, data.len) orelse return false;
+        const id = im.im_font_add_color(data.ptr, size, index);
+        if (id < 0) return false;
+        self.color = .{ .id = id, .height_per_em = height_per_em };
+        return true;
     }
 
     /// em は画素数
     pub fn setSize(self: *Fonts, em: f32) void {
         // ImGui の大きさは行の高さなので、em から直す。そろえないと、フォントごとに字の大きさが変わる
         for (self.list.items) |*font| font.size = @round(em * font.height_per_em);
+        if (self.color) |*font| font.size = @round(em * font.height_per_em);
         const first = self.list.items[0];
         self.ascent = @round(im.im_font_ascent(first.id, first.size));
         self.cell_height = @max(1, self.ascent + @ceil(-im.im_font_descent(first.id, first.size)));
@@ -119,18 +151,32 @@ pub const Fonts = struct {
         return found;
     }
 
+    fn hasColor(self: *Fonts, c: u21) bool {
+        const font = self.color orelse return false;
+        if (self.colored.get(c)) |found| return found;
+        const found = im.im_font_has(font.id, c);
+        self.colored.put(self.gpa, c, found) catch {};
+        return found;
+    }
+
     fn has(self: *Fonts, c: u21) bool {
         return self.choose(c) != none;
     }
 
+    pub const Style = struct { bold: bool = false, faint: bool = false, look: EmojiLook = .auto };
+
     /// (x, y) はセルの左上。セル cells 個分に収める
-    pub fn draw(self: *Fonts, c: u21, x: f32, y: f32, cells: f32, color: u32, bold: bool) void {
+    pub fn draw(self: *Fonts, c: u21, x: f32, y: f32, cells: f32, color: u32, style: Style) void {
         const available = self.cell_width * cells;
         if (box_drawing.covers(c)) {
             return box_drawing.draw(c, x, y, available, self.cell_height, Ink{ .color = color });
         }
+        const tint = if (style.faint) color & 0x00FFFFFF | 0x80 << 24 else color;
+        if (self.color_emoji and inColor(c, style.look) and self.hasColor(c)) return self.place(c, x, y, available, tint);
         const i = self.choose(c);
         if (i == none) {
+            // 白黒の字形がなければ、色付きでも四角よりはよい
+            if (c >= 0x80 and self.hasColor(c)) return self.place(c, x, y, available, tint);
             // 字形がないことを示す四角
             const x0 = x + 1;
             const y0 = y + @round(self.cell_height * 0.2);
@@ -158,7 +204,18 @@ pub const Fonts = struct {
         else
             y + self.ascent - @round(ascent);
         im.im_glyph(font.id, size, left, top, color, c);
-        if (bold) im.im_glyph(font.id, size, left + 1, top, color, c);
+        if (style.bold) im.im_glyph(font.id, size, left + 1, top, color, c);
+    }
+
+    /// セルの中央に、はみ出さない大きさで置く
+    fn place(self: *Fonts, c: u21, x: f32, y: f32, available: f32, color: u32) void {
+        const font = self.color.?;
+        var size = font.size;
+        const advance = im.im_font_advance(font.id, size, c);
+        if (advance > available) size = @max(1, @floor(size * available / advance));
+        const left = x + @round(@max(0, (available - im.im_font_advance(font.id, size, c)) / 2));
+        const height = im.im_font_ascent(font.id, size) - im.im_font_descent(font.id, size);
+        im.im_glyph(font.id, size, left, y + @round((self.cell_height - height) / 2), color, c);
     }
 
     /// 1行の文字列。右の端 limit を越えたら切る
@@ -170,11 +227,55 @@ pub const Fonts = struct {
             const cells: f32 = @floatFromInt(width_of(c));
             if (cells == 0) continue;
             if (left + cells * self.cell_width > limit) return;
-            if (c != ' ') self.draw(c, left, y, cells, color, false);
+            if (c != ' ') self.draw(c, left, y, cells, color, .{});
             left += cells * self.cell_width;
         }
     }
 };
+
+/// 絵文字の見た目の指定。後ろに付く、見えない文字で決まる
+pub const EmojiLook = enum {
+    auto,
+    text,
+    emoji,
+
+    fn of(rest: []const u21) EmojiLook {
+        for (rest) |c| switch (c) {
+            0xFE0E => return .text,
+            0xFE0F => return .emoji,
+            else => {},
+        };
+        return .auto;
+    }
+};
+
+/// 色付きで出すか。指定がなければ、全角の絵文字だけを色付きにする
+fn inColor(c: u21, look: EmojiLook) bool {
+    // 数字と記号は、囲みを付けて絵文字にするためのもの
+    if (c < 0x80) return false;
+    return switch (look) {
+        .text => false,
+        .emoji => true,
+        .auto => switch (c) {
+            // 全角だが、指定がなければ文字として扱う決まりのもの
+            0x3030, 0x303D, 0x3297, 0x3299, 0x1F202, 0x1F237 => false,
+            else => width_of(c) == 2,
+        },
+    };
+}
+
+test inColor {
+    const testing = std.testing;
+    for ([_]u21{ '😀', '✅', '🚀', 0x1F3FB }) |c| {
+        try testing.expect(inColor(c, .auto));
+        try testing.expect(!inColor(c, .of(&.{0xFE0E})));
+    }
+    for ([_]u21{ '❤', '⚠', '☀', '©', 0x3297 }) |c| {
+        try testing.expect(!inColor(c, .of(&.{})));
+        try testing.expect(inColor(c, .of(&.{0xFE0F})));
+    }
+    try testing.expect(!inColor('1', .of(&.{ 0xFE0F, 0x20E3 })));
+}
 
 /// かなと、重ねる濁点か半濁点を1文字にしたもの。描くときだけ使い、中身は変えない
 fn voicedKana(base: u21, mark: u21) ?u21 {
@@ -325,8 +426,8 @@ pub fn draw(fonts: *Fonts, grid: *const Grid, top: u64, x: f32, y: f32, reverse:
                 char = kana;
                 rest = rest[1..];
             };
-            fonts.draw(char, x0, y0, cells, pack(color), view.pen.bold);
-            for (rest) |c| if (drawsOver(c) and fonts.has(c)) fonts.draw(c, x0, y0, cells, pack(color), view.pen.bold);
+            fonts.draw(char, x0, y0, cells, pack(color), .{ .bold = view.pen.bold, .faint = view.pen.faint, .look = .of(view.rest) });
+            for (rest) |c| if (drawsOver(c) and fonts.has(c)) fonts.draw(c, x0, y0, cells, pack(color), .{ .bold = view.pen.bold, .look = .text });
         }
     }
 }

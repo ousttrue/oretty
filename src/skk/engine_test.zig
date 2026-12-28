@@ -26,6 +26,12 @@ const dictionary_text =
     \\ね /根/
     \\あ /亜/
     \\file /ファイル/
+    \\ちょう> /超/
+    \\>てき /的/
+    \\だい#かい /第#1回/第#3回/第#0回/第#6回/
+    \\# /#4/#2/
+    \\3 /参/山/
+    \\today /本日/
     \\
 ;
 
@@ -35,10 +41,17 @@ const FakeDictionary = struct {
     log: std.ArrayList(u8) = .empty,
 
     fn interface(self: *FakeDictionary) engine.Dictionary {
-        return .{ .ptr = self, .vtable = &.{ .search = search, .learn = learn, .purge = purge } };
+        return .{ .ptr = self, .vtable = &.{ .search = search, .complete = complete, .learn = learn, .purge = purge } };
     }
 
-    fn search(ptr: *anyopaque, query: dict.Query, out: *dict.Candidates) Allocator.Error!void {
+    fn complete(_: *anyopaque, arena: Allocator, prefix: []const u8, out: *std.ArrayList([]const u8)) Allocator.Error!void {
+        for ([_][]const u8{ "かんじ", "かんどう", "だい#かい", "だい#かい#ばん", "file", "fileめい" }) |midashi| {
+            if (midashi.len > prefix.len and std.mem.startsWith(u8, midashi, prefix)) try out.append(arena, midashi);
+        }
+    }
+
+    fn search(ptr: *anyopaque, tier: engine.Tier, query: dict.Query, out: *dict.Candidates) Allocator.Error!void {
+        if (tier == .user) return;
         const self: *FakeDictionary = @ptrCast(@alignCast(ptr));
         try self.dict.search(query, out);
     }
@@ -53,6 +66,10 @@ const FakeDictionary = struct {
         try self.log.print(testing.allocator, "-{s}/{s} ", .{ query.midashi, candidate.word });
     }
 };
+
+fn fixedDate() ?@import("date.zig").Date {
+    return .{ .year = 2026, .month = 12, .day = 29 };
+}
 
 const Fixture = struct {
     problems: Problems,
@@ -71,6 +88,7 @@ const Fixture = struct {
             .table = try .init(testing.allocator, .jp, &.{}),
             .options = options,
             .dictionary = self.dictionary.interface(),
+            .today = fixedDate,
         };
         self.composer = .init(testing.allocator, &self.env);
         self.composer.root.mode = .hiragana;
@@ -223,8 +241,6 @@ test "▽" {
         .{ "KanjiLa", "かんじａ", "" },
         .{ "Ka/", "", "▽か" },
         .{ "KaQ", "か", "▽" },
-        .{ "Ka tab", "", "▽か" },
-        .{ "Ka alt+space", "", "▽か" },
         .{ "Ka left", "<left>", "▽か" },
         .{ "Azl", "", "▽あ→" },
     });
@@ -341,7 +357,8 @@ test "abbrev" {
         .{ "/ab ctrl+q", "ａｂ", "" },
         .{ "/ab enter", "ab<enter>", "" },
         .{ "/ab ctrl+g ka", "か", "" },
-        .{ "/ab tab", "", "▽ab" },
+        .{ "/fi tab", "", "▽file" },
+        .{ "/fi tab tab", "", "▽file" },
         .{ "q/file ctrl+j ka", "fileカ", "" },
     });
 }
@@ -440,6 +457,122 @@ test "辞書登録" {
     }
 }
 
+test "接頭辞と接尾辞" {
+    try runCases(.{}, &.{
+        .{ "Tyou>", "", "▼超" },
+        .{ "Tyou<", "", "▼超" },
+        .{ "Tyou?", "", "▼超" },
+        .{ "Tyou> ctrl+g", "", "▽ちょう>" },
+        .{ "Kan>", "", "▽かん> [辞書登録] かん>: " },
+        .{ "Kanji space >", "漢字", "▽>" },
+        .{ "Kanji space ?teki space", "漢字", "▼的" },
+        .{ "Kanji space >teki space ctrl+j", "漢字的", "" },
+        // ▽の直後では、変換を始めない
+        .{ "Q>", "", "▽>" },
+        .{ "Q<teki space", "", "▼的" },
+        .{ "TaS> ctrl+g", "", "▽た>" },
+        .{ "/a>", "", "▽a>" },
+    });
+}
+
+test "補完" {
+    try runCases(.{}, &.{
+        .{ "Ka tab", "", "▽かんじ" },
+        .{ "Ka tab tab", "", "▽かんどう" },
+        .{ "Ka tab tab tab", "", "▽かんどう" },
+        .{ "Ka tab .", "", "▽かんどう" },
+        .{ "Ka tab . ,", "", "▽かんじ" },
+        .{ "Ka tab , ,", "", "▽かんじ" },
+        .{ "Ka tab tab shift+tab", "", "▽かんじ" },
+        .{ "Kan tab", "", "▽かんじ" },
+        .{ "qKa tab", "", "▽カンジ" },
+        .{ "Ka tab space", "", "▼漢字" },
+        .{ "Ka alt+space", "", "▼漢字" },
+        // 補完の直後でなければ、文字として扱う
+        .{ "Ka tab ctrl+q", "<ctrl+q>", "▽かんじ" },
+        .{ "Kanji.", "", "▼漢字。" },
+        .{ "Kanji tab left .", "<left>", "▼漢字。" },
+        .{ "Ka shift+tab", "", "▽か" },
+        .{ "Ro tab", "", "▽ろ" },
+        .{ "Ro alt+space", "", "▽ろ [辞書登録] ろ: " },
+        .{ "KaK tab", "", "▽か*k" },
+        // 数字は、打ったものを残す
+        .{ "Dai3 tab", "", "▽だい3かい" },
+        .{ "Dai3 tab tab", "", "▽だい3かい" },
+        .{ "Q tab", "", "▽かんじ" },
+    });
+}
+
+test "数値変換" {
+    try runCases(.{}, &.{
+        .{ "Dai3kai space", "", "▼第３回" },
+        .{ "Dai12kai space space", "", "▼第十二回" },
+        .{ "Dai12kai space space space ctrl+j", "第12回", "" },
+        .{ "Dai3kai space ctrl+g", "", "▽だい3かい" },
+        // そのままの見出しが先。同じ語になる候補は1つにする
+        .{ "Q3 space", "", "▼参" },
+        .{ "Q3 space space space", "", "▼三" },
+        .{ "Q3 space space space space", "", "▼三 [辞書登録] #: " },
+        .{ "Q12 space", "", "▼12" },
+        .{ "Q3en space", "", "▽3えん [辞書登録] #えん: " },
+        .{ "Q12en space l#3 ctrl+j Kanji space enter", "十二漢字", "" },
+        .{ "Q3en space l#7 enter", "#7", "" },
+    });
+    for ([_][2][]const u8{
+        .{ "Dai3kai space ctrl+j", "+だい#かい//第#1回 " },
+        .{ "Dai3kai space X", "-だい#かい/第#1回 " },
+        .{ "Q3 space space ctrl+j", "+3//山 " },
+        .{ "Q3en space l#1x enter", "+#えん//#1x " },
+    }) |case| {
+        var f: Fixture = undefined;
+        try f.init(.{});
+        defer f.deinit();
+        try f.press(case[0]);
+        try testing.expectEqualStrings(case[1], f.dictionary.log.items);
+    }
+}
+
+test "日付" {
+    try runCases(.{}, &.{
+        .{ "@", "", "▼令和８年１２月２９日(火)" },
+        .{ "@ space ctrl+j", "2026-12-29", "" },
+        .{ "n@ space enter", "ん2026-12-29<enter>", "" },
+        .{ "Q@", "", "▼令和８年１２月２９日(火)" },
+        .{ "Ka@", "", "▽か@" },
+        .{ "Kanji space @", "漢字", "▼令和８年１２月２９日(火)" },
+        .{ "@ ctrl+g", "", "▽today" },
+        .{ "/today space", "", "▼本日" },
+        .{ "l@", "@", "" },
+    });
+    var f: Fixture = undefined;
+    try f.init(.{});
+    defer f.deinit();
+    try f.press("@ ctrl+j");
+    try testing.expectEqualStrings("", f.dictionary.log.items); // 明日には古くなる
+}
+
+test "文字コード" {
+    const ask = "文字コード (16-1 / 3021 / U+4E9C): ";
+    try runCases(.{}, &.{
+        .{ "\\", "", " " ++ ask },
+        .{ "\\16-1 enter ka", "亜か", "" },
+        .{ "n\\3021 enter", "ん亜", "" },
+        .{ "\\U+3042 enter", "あ", "" },
+        .{ "\\U+0A enter", "", "" },
+        .{ "\\99-99 enter", "", "" },
+        .{ "\\ ctrl+g", "", "" },
+        .{ "\\ enter", "", "" },
+        .{ "Ka\\16-1 enter", "", "▽か亜" },
+        .{ "Kanji space \\16-1 enter", "漢字亜", "" },
+        .{ "Mi space \\16-1 enter enter", "亜", "" },
+    });
+    var f: Fixture = undefined;
+    try f.init(.{});
+    defer f.deinit();
+    try f.press("\\zz enter");
+    try testing.expectEqual(engine.Notice.invalid_code, f.composer.top().view().notice);
+}
+
 test "登録は重ねすぎると断る" {
     var f: Fixture = undefined;
     try f.init(.{});
@@ -483,7 +616,7 @@ test "どんなキー列でも落ちず、UTF-8 が壊れない" {
         "ctrl+j",    "enter",     "ctrl+g", "backspace", "space", "space", "space", "ctrl+p", "ctrl+q", "tab",
         "shift+tab", "alt+space", "left",   "K",         "A",     "a",     "i",
         "あ",
-        "q",         "/",
+        "q",         "/",         "@",      "\\",        "3",     ">",
     };
     var f: Fixture = undefined;
     try f.init(.{});
@@ -513,19 +646,31 @@ fn feedAndDiscard(gpa: Allocator, env: *const engine.Env) !void {
     _ = try e.feed(.{ .action = .@"skk.toggle_kana" });
     for ("Kanjiwo") |c| _ = try e.feed(.{ .char = c });
     _ = try e.feed(.{ .action = .@"skk.kakutei" });
+    for ("Kan") |c| _ = try e.feed(.{ .char = c });
+    _ = try e.feed(.{ .action = .@"skk.complete" });
+    for ("3") |c| _ = try e.feed(.{ .char = c });
+    _ = try e.feed(.{ .action = .@"skk.affix" });
+    _ = try e.feed(.{ .action = .@"skk.insert_date" });
+    _ = try e.feed(.{ .action = .@"skk.input_by_code" });
+    _ = try e.answer("U+3042");
 }
 
 test "メモリ確保に失敗しても漏れない" {
     const nothing: engine.Dictionary = .{ .ptr = undefined, .vtable = &.{
         .search = struct {
-            fn search(_: *anyopaque, _: dict.Query, out: *dict.Candidates) Allocator.Error!void {
-                try out.addBody("/候補/", .{ .section = .okuri_nasi, .midashi = "" });
+            fn search(_: *anyopaque, _: engine.Tier, _: dict.Query, out: *dict.Candidates) Allocator.Error!void {
+                try out.addBody("/候補/#4#3/", .{ .section = .okuri_nasi, .midashi = "" });
             }
         }.search,
+        .complete = struct {
+            fn complete(_: *anyopaque, arena: Allocator, _: []const u8, out: *std.ArrayList([]const u8)) Allocator.Error!void {
+                try out.append(arena, "かんじ");
+            }
+        }.complete,
         .learn = ignore,
         .purge = ignore,
     } };
-    var env: engine.Env = .{ .table = try .init(testing.allocator, .jp, &.{}), .options = .{}, .dictionary = nothing };
+    var env: engine.Env = .{ .table = try .init(testing.allocator, .jp, &.{}), .options = .{}, .dictionary = nothing, .today = fixedDate };
     defer env.table.deinit();
     try testing.checkAllAllocationFailures(testing.allocator, feedAndDiscard, .{&env});
 }

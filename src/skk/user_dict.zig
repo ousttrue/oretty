@@ -54,6 +54,23 @@ pub const UserDict = struct {
         for (words) |word| if (!word.isOpaque()) try out.add(word.candidate);
     }
 
+    /// 送りなしの見出しのうち、prefix で始まり、それより長いものを、新しい順に足す。
+    pub fn complete(self: *const UserDict, arena: Allocator, prefix: []const u8, out: *std.ArrayList([]const u8)) Allocator.Error!void {
+        const entries = self.state.sections.getPtrConst(.okuri_nasi);
+        const Found = struct { midashi: []const u8, used: i64 };
+        var found: std.ArrayList(Found) = .empty;
+        for (entries.keys(), entries.values()) |midashi, entry| {
+            if (midashi.len <= prefix.len or !std.mem.startsWith(u8, midashi, prefix)) continue;
+            if (std.unicode.utf8ValidateSlice(midashi)) try found.append(arena, .{ .midashi = midashi, .used = entry.used });
+        }
+        std.mem.sortUnstable(Found, found.items, {}, struct {
+            fn newerFirst(_: void, a: Found, b: Found) bool {
+                return a.used > b.used;
+            }
+        }.newerFirst);
+        for (found.items) |item| try out.append(arena, try arena.dupe(u8, item.midashi));
+    }
+
     /// 候補を先頭に置く。辞書の形で書けない見出しや語は覚えない。
     pub fn learn(self: *UserDict, query: Query, candidate: Candidate) Allocator.Error!void {
         if (!isStorable(query, candidate)) return;
@@ -408,6 +425,28 @@ fn expectSearch(user: *const UserDict, query: Query, expected: []const []const u
     try user.search(query, &out);
     try testing.expectEqual(expected.len, out.items().len);
     for (expected, out.items()) |word, candidate| try testing.expectEqualStrings(word, candidate.word);
+}
+
+test "見出しの続きを、新しい順に出す" {
+    var file: TestFile = undefined;
+    try file.init("user.dict");
+    defer file.tmp.cleanup();
+    try file.put(";; okuri-ari entries.\nかk /書/\n;; okuri-nasi entries.\nかんじ /漢字/\nか /蚊/\nかい /貝/\nき /木/\n");
+    var user = try file.open();
+    defer user.deinit();
+    try user.learn(nasi("かお"), plain("顔"));
+    try user.learn(nasi("かい"), plain("貝"));
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    for ([_][2][]const u8{
+        .{ "か", "かい かお かんじ" },
+        .{ "", "かい かお かんじ か き" },
+        .{ "かんじ", "" },
+    }) |case| {
+        var out: std.ArrayList([]const u8) = .empty;
+        try user.complete(arena.allocator(), case[0], &out);
+        try testing.expectEqualStrings(case[1], try std.mem.join(arena.allocator(), " ", out.items));
+    }
 }
 
 test "学習した候補が先頭に来て、保存して読み直せる" {

@@ -107,7 +107,9 @@ pub fn noticeText(notice: engine.Notice) []const u8 {
         .too_deep => "これ以上、辞書登録を重ねられません",
         .already_preedit => "すでに▽モードです",
         .invalid_key => "一覧にないキーです",
-        .unsupported => "まだ使えない機能です",
+        .no_completion => "ほかに補完できる見出しはありません",
+        .invalid_code => "文字コードが正しくありません",
+        .number_kinds => "#0 12 #1 １２ #2 一二 #3 十二 #4 再変換 #5 拾弐 #8 1,200 #9 １二",
     };
 }
 

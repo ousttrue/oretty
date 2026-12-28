@@ -38,13 +38,20 @@ pub const Dictionaries = struct {
 
     /// `self` は結果より長く、同じ場所に置いておくこと。
     pub fn interface(self: *Dictionaries) engine.Dictionary {
-        return .{ .ptr = self, .vtable = &.{ .search = search, .learn = learn, .purge = purge } };
+        return .{ .ptr = self, .vtable = &.{ .search = search, .complete = complete, .learn = learn, .purge = purge } };
     }
 
-    fn search(ptr: *anyopaque, query: dict.Query, out: *dict.Candidates) Allocator.Error!void {
+    fn search(ptr: *anyopaque, tier: engine.Tier, query: dict.Query, out: *dict.Candidates) Allocator.Error!void {
         const self: *Dictionaries = @ptrCast(@alignCast(ptr));
-        try self.user.search(query, out);
-        for (self.system.items) |*d| try d.search(query, out);
+        switch (tier) {
+            .user => try self.user.search(query, out),
+            .system => for (self.system.items) |*d| try d.search(query, out),
+        }
+    }
+
+    fn complete(ptr: *anyopaque, arena: Allocator, prefix: []const u8, out: *std.ArrayList([]const u8)) Allocator.Error!void {
+        const self: *Dictionaries = @ptrCast(@alignCast(ptr));
+        try self.user.complete(arena, prefix, out);
     }
 
     fn learn(ptr: *anyopaque, query: dict.Query, candidate: dict.Candidate) Allocator.Error!void {

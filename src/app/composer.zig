@@ -1,6 +1,6 @@
 //! キー入力を文字にするところ。SKK と1行入力を重ねて持つ。
 //!
-//! 確定した文字の行き先は、シェルか、1行入力の欄になる。SKK が辞書登録を求めると、
+//! 確定した文字の行き先は、シェルか、1行入力の欄になる。SKK が登録する語や文字コードを尋ねると、
 //! 新しい SKK と欄を1段重ね、終わると元の SKK に結果を渡す。登録の途中でまた登録に入れる。
 
 const std = @import("std");
@@ -106,11 +106,11 @@ pub const Composer = struct {
         switch (step.request) {
             .none => {},
             .confirm_delete => return .{ .next = .confirm_delete },
-            .register => {
-                errdefer e.cancelRegistration();
+            .ask => {
+                errdefer e.cancelQuestion();
                 // 確定した文字は、今の欄に入れてから重ねる
                 try self.deliver(step.commit);
-                try self.beginRegistration(e);
+                try self.ask(e);
                 return .{ .commit = self.out.items };
             },
         }
@@ -164,30 +164,39 @@ pub const Composer = struct {
         if (self.topLine()) |line| try line.insert(self.gpa, text) else try self.out.appendSlice(self.gpa, text);
     }
 
-    fn beginRegistration(self: *Composer, e: *Engine) Allocator.Error!void {
+    fn ask(self: *Composer, e: *Engine) Allocator.Error!void {
         const depth = self.levels.items.len + 1;
         if (depth > max_levels) {
-            e.cancelRegistration();
+            e.cancelQuestion();
             e.notice = .too_deep;
             return;
         }
         var text: std.ArrayList(u8) = .empty;
         defer text.deinit(self.gpa);
-        try text.appendNTimes(self.gpa, '[', depth);
-        try text.appendSlice(self.gpa, "辞書登録");
-        try text.appendNTimes(self.gpa, ']', depth);
-        const query = e.registration();
-        // 送りありは「か*く」と見せる。見出しの最後は子音
-        try text.print(self.gpa, " {s}{s}{s}: ", if (query.okuri) |okuri|
-            .{ query.midashi[0 .. query.midashi.len - 1], "*", okuri }
-        else
-            .{ query.midashi, "", "" });
+        const question = e.question();
+        switch (question) {
+            .char_code => try text.appendSlice(self.gpa, "文字コード (16-1 / 3021 / U+4E9C): "),
+            .word => |word| {
+                try text.appendNTimes(self.gpa, '[', depth);
+                try text.appendSlice(self.gpa, "辞書登録");
+                try text.appendNTimes(self.gpa, ']', depth);
+                // 送りありは「か*く」と見せる。見出しの最後は子音
+                const midashi = word.query.midashi;
+                try text.print(self.gpa, " {s}{s}{s}: ", if (word.query.okuri) |okuri|
+                    .{ midashi[0 .. midashi.len - 1], "*", okuri }
+                else
+                    .{ midashi, "", "" });
+            },
+        }
 
         try self.levels.ensureUnusedCapacity(self.gpa, 1);
         const level = try self.gpa.create(Level);
         errdefer self.gpa.destroy(level);
         level.* = .{ .engine = .init(self.gpa, self.env), .prompt = try text.toOwnedSlice(self.gpa) };
-        level.engine.mode = .hiragana;
+        if (question == .word) {
+            level.engine.mode = .hiragana;
+            if (question.word.numeric) level.engine.notice = .number_kinds;
+        }
         self.levels.appendAssumeCapacity(level);
     }
 
@@ -195,18 +204,9 @@ pub const Composer = struct {
         const level = self.levels.pop() orelse return .{ .next = if (accepted) .accept else .cancel };
         defer self.destroyLevel(level);
         const parent = self.top();
-        var word: []const u8 = if (accepted) level.line.text.items else "";
-        while (true) {
-            const before = word.len;
-            word = std.mem.trimEnd(u8, word, " ");
-            if (std.mem.endsWith(u8, word, "\u{3000}")) word = word[0 .. word.len - "\u{3000}".len];
-            if (word.len == before) break;
-        }
-        if (word.len == 0) {
-            parent.cancelRegistration();
-            return .{};
-        }
-        try self.deliver(try parent.finishRegistration(word));
+        if (accepted) {
+            try self.deliver(try parent.answer(level.line.text.items));
+        } else parent.cancelQuestion();
         return .{ .commit = self.out.items };
     }
 };
@@ -282,13 +282,14 @@ test "登録の途中でメモリ確保に失敗しても漏れない" {
     var keymap: Keymap = try .load(testing.allocator, null, &problems);
     defer keymap.deinit();
     const ignore = struct {
-        fn search(_: *anyopaque, _: @import("../skk/dict.zig").Query, _: *@import("../skk/dict.zig").Candidates) Allocator.Error!void {}
+        fn search(_: *anyopaque, _: engine.Tier, _: @import("../skk/dict.zig").Query, _: *@import("../skk/dict.zig").Candidates) Allocator.Error!void {}
+        fn complete(_: *anyopaque, _: Allocator, _: []const u8, _: *std.ArrayList([]const u8)) Allocator.Error!void {}
         fn change(_: *anyopaque, _: @import("../skk/dict.zig").Query, _: @import("../skk/dict.zig").Candidate) Allocator.Error!void {}
     };
     var env: engine.Env = .{
         .table = try .init(testing.allocator, .jp, &.{}),
         .options = .{},
-        .dictionary = .{ .ptr = undefined, .vtable = &.{ .search = ignore.search, .learn = ignore.change, .purge = ignore.change } },
+        .dictionary = .{ .ptr = undefined, .vtable = &.{ .search = ignore.search, .complete = ignore.complete, .learn = ignore.change, .purge = ignore.change } },
     };
     defer env.table.deinit();
     try testing.checkAllAllocationFailures(testing.allocator, registerAndDiscard, .{ &env, &keymap });

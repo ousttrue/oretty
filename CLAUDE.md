@@ -8,7 +8,7 @@ oretty（オレッティ）は、Linux（Wayland）と Windows で動く自作�
 名前は「俺の tty」から。私用なので、自分の使い方に合うことを汎用性より優先する。
 この文書が設計の正とする。実装と食い違ったら、先にここを直す。
 
-**現状（2026-12-29）**: Windows で、タブと画面分割を使って複数のシェルが動く（`zig build run`）。3章の構成は予定の形で、まだないのは `locate_linux`。SKK は P2 の範囲と辞書登録が使える。Kitty 画像は P3 の範囲を、Windows のシェルから出せる。文字幅は仮の判定。Linux の実行ファイルはまだない。
+**現状（2026-12-29）**: Windows で、タブと画面分割を使って複数のシェルが動く（`zig build run`）。3章の構成は予定の形で、まだないのは `locate_linux`。SKK は P4 の範囲まで使える。Kitty 画像は P3 の範囲を、Windows のシェルから出せる。文字幅は仮の判定。Linux の実行ファイルはまだない。
 
 ## 1. 目標
 
@@ -82,14 +82,15 @@ src/
                       tabs.zig（タブの一覧、移動先の選び方、配置の保存）, input_router, action, keymap, default_keys.toml,
                       config, toml, problems, watcher.zig（設定ファイルの変化を知る）,
                       console.zig（コマンドとしての出力）, skk.zig（キーの受け渡し、辞書の読み込みと保存）,
-                      composer.zig（SKK と1行入力を重ねる。辞書登録もここ）, line_edit.zig（欄の中身）
+                      clock.zig（今日の日付）, composer.zig（SKK と1行入力を重ねる。辞書登録もここ）, line_edit.zig（欄の中身）
   pty/                pty.zig（待ち行列とスレッド）, command.zig（シェルと環境変数）, posix.zig, conpty.zig
   vt/                 core.zig（境界）, parser.zig, state.zig, width.zig, splitter.zig, grid.zig,
                       line.zig（1行分のセル）, reflow.zig（幅に合わせた並べ直し）, key_encoder.zig, mouse_encoder.zig
   font/               font_file.zig（寸法の読み取り）, locate_linux.zig, locate_windows.zig
   gfx/                images.zig（ペイン1つ分の画像。文字との順序をそろえる）, kitty.zig（命令の解釈）, png.zig,
                       image_layer.zig（置き場所と追従）
-  skk/                engine.zig, romaji.zig, kana.zig, dict.zig, user_dict.zig,
+  skk/                engine.zig, romaji.zig, kana.zig, number.zig（数値変換）, date.zig（日付の候補）,
+                      char_code.zig（文字コードの読み取り）, dict.zig, user_dict.zig,
                       dictionaries.zig（個人とシステムをまとめる）, encoding.zig
   ui/                 imshim.cpp / .h / .zig, imconfig_oretty.h, glfw.zig（使う API の宣言）, grid_view.zig,
                       box_drawing.zig（罫線とブロック要素）, image_view.zig（テクスチャ）, skk_view.zig
@@ -293,8 +294,8 @@ pub fn view(self: *const SkkEngine) SkkView; // モード、未確定文字列�
 | `Tab` | シェルへ | 見出しを補完 | シェルへ |
 | `.` / `,`、`Shift+Tab` | 文字 | 補完の直後だけ 次 / 前 | 文字（確定してから） |
 | `Alt+Space` | シェルへ | 補完して変換 | シェルへ |
-| `@` | 今日の日付 | 同左 | 確定して日付 |
-| `\` | 文字コード入力 | 同左 | 同左 |
+| `@` | 今日の日付を候補に出す | 見出しが空なら■と同じ。あれば文字 | 確定して日付 |
+| `\` | 文字コード入力 | 見出しに入れる | 確定して文字コード入力 |
 
 表にない細かい動作（DDSKK に合わせたもの）:
 
@@ -318,6 +319,17 @@ pub fn view(self: *const SkkEngine) SkkView; // モード、未確定文字列�
 - `Space` 次ページ、`x` `Ctrl+P` `Backspace` 前ページ、`.` 辞書登録、`^` 注釈の表示切り替え、`Ctrl+G` ▽へ。
 - 最後のページで `Space` を押すと辞書登録に入る。
 - 一覧にない文字、`Enter`、`Ctrl+J` は無視する。
+
+**補完、接頭辞、数値、日付、文字コード**
+
+- 補完は個人辞書の送りなしの見出しから、新しい順に出す。打った字が空なら、全体が対象になる。端では止まり、回らない。
+  続きに `#` がある見出し（`だい` に対する `だい#かい`）は、そのままでは変換できないので出さない。数字まで打てば出る。
+- 接頭辞と接尾辞の見出しは、どのキーで打っても `>` で書く（`ちょう>`、`>てき`）。▽の直後の `>` では変換を始めない。
+- 見出しに数字があれば、数字を `#` に置き換えた見出しでも探す（`だい3かい` → `だい#かい`）。そのままの見出しの候補が先。
+  候補の `#0` はそのまま、`#1` 全角、`#2` 一〇二四、`#3` 千二十四、`#4` 数字で引き直す、`#5` 壱阡弐拾四、`#8` 1,024、`#9` ３四。辞書には置き換える前の形で覚える。
+  登録のときも `第#1回` のように書ける。書き方の一覧を右下に出す（最初のキーで消える）。
+- 日付の候補は、`令和８年１２月２９日(火)`、`2026-12-29`、`2026/12/29`、`2026年12月29日(火)` の順。辞書には覚えない。
+- 文字コードは、区点（`16-1`、`1-16-1`）、JIS か EUC-JP の16進4桁（`3021`）、`U+4E9C`。JIS X 0213 だけにある文字は `U+` で入れる。制御文字は受けない。文字の一覧表は作らない。
 
 **辞書登録**
 
@@ -373,7 +385,7 @@ pub fn view(self: *const SkkEngine) SkkView; // モード、未確定文字列�
 - 複数プロセスで使う場合は、保存の直前に読み直して統合する。前回の保存より後の操作（学習と削除）だけを覚えておき、読み直した内容にやり直す。
   保存中は `skk-user.dict.lock` をロックする。ほかのプロセスが保存中なら待たず、後でもう一度保存する。
 - 個人辞書のうち解釈できない候補や行は、消さずに書き戻す。コメントは残らない。読めないファイルは上書きしない。
-- 数値変換（`#`）は P4。skkserv は後回し。
+- skkserv は後回し。
 
 ### 表示
 

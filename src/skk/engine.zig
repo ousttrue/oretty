@@ -1,15 +1,17 @@
 //! SKK の状態機械。キー入力を受け取り、シェルへ送る文字列と画面に出す内容を返す。
 //!
 //! OS、ウィンドウ、時刻、ファイルに依存しない。基準は DDSKK の既定の動作（CLAUDE.md 7章）。
-//! 辞書登録の入力は受けず、始めてほしいと頼むだけ。登録する語は `finishRegistration` で受け取る。
-//! 補完、接頭辞・接尾辞、`@`、`\` は P4 で作る。それまでの扱いは `unsupported` を参照。
+//! 辞書登録と文字コードの入力は受けず、尋ねてほしいと頼むだけ。答えは `answer` で受け取る。
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Action = @import("../app/action.zig").Action;
 const Context = @import("../app/action.zig").Context;
 const dict = @import("dict.zig");
+const char_code = @import("char_code.zig");
+const date = @import("date.zig");
 const kana = @import("kana.zig");
+const number = @import("number.zig");
 const romaji = @import("romaji.zig");
 
 pub const Mode = enum { ascii, hiragana, katakana, zenkaku };
@@ -25,13 +27,18 @@ pub const Options = struct {
     henkan_point_keys: []const u8 = "ABCDEFGHIJKMNOPRSTUVWYZ",
 };
 
+/// 個人辞書の候補を、すべて先に出す
+pub const Tier = enum { user, system };
+
 /// 個人辞書とシステム辞書をまとめたもの。渡す文字列は呼び出しの間だけ有効。
 pub const Dictionary = struct {
     ptr: *anyopaque,
     vtable: *const VTable,
 
     pub const VTable = struct {
-        search: *const fn (*anyopaque, dict.Query, *dict.Candidates) Allocator.Error!void,
+        search: *const fn (*anyopaque, Tier, dict.Query, *dict.Candidates) Allocator.Error!void,
+        /// 使ったことのある見出しのうち、続きがあるものを新しい順に足す。文字列は arena に置く
+        complete: *const fn (*anyopaque, arena: Allocator, prefix: []const u8, *std.ArrayList([]const u8)) Allocator.Error!void,
         /// 確定した候補を個人辞書の先頭に置く
         learn: *const fn (*anyopaque, dict.Query, dict.Candidate) Allocator.Error!void,
         /// 候補を個人辞書から消す
@@ -44,6 +51,11 @@ pub const Env = struct {
     table: romaji.Table,
     options: Options,
     dictionary: Dictionary,
+    today: *const fn () ?date.Date = unknownDate,
+
+    fn unknownDate() ?date.Date {
+        return null;
+    }
 };
 
 /// 1回のキー入力。`Engine.context()` の文脈で keymap を引いた結果を入れる。
@@ -65,9 +77,9 @@ pub const Result = struct {
         none,
         /// 候補を消してよいか利用者に確かめ、よければ `deleteCandidate` を呼ぶ
         confirm_delete,
-        /// 辞書に登録する語を尋ね、`finishRegistration` か `cancelRegistration` を呼ぶ。
-        /// それまで `feed` は呼ばない。見出しは `registration`
-        register,
+        /// `question` の答えを利用者に尋ね、`answer` か `cancelQuestion` を呼ぶ。
+        /// それまで `feed` は呼ばない
+        ask,
     };
 };
 
@@ -80,8 +92,19 @@ pub const Notice = enum {
     already_preedit,
     /// 一覧にないキー
     invalid_key,
-    /// まだ作っていない機能
-    unsupported,
+    /// 補完できる見出しがない
+    no_completion,
+    /// 文字コードとして読めない
+    invalid_code,
+    /// 数値の候補の書き方（`#1` など）
+    number_kinds,
+};
+
+/// 利用者に尋ねること。文字列は次の `feed` まで有効。
+pub const Question = union(enum) {
+    /// 辞書に登録する語
+    word: struct { query: dict.Query, numeric: bool },
+    char_code,
 };
 
 /// 画面に出す内容。文字列は次の `feed` まで有効。
@@ -145,12 +168,33 @@ pub const Engine = struct {
     candidates: dict.Candidates,
     /// 今の候補。`list` ではページの先頭
     index: usize = 0,
-    /// 辞書登録の答えを待っている
-    registering: bool = false,
+    /// `candidates` と同じ番目に、その候補の出どころを置く。中身は `candidates` の arena にある
+    origins: std.ArrayList(Origin) = .empty,
+    /// 見出しに数字があるときの、`#` に置き換えたもの。置き場所は同じ arena
+    numeric: ?number.Key = null,
+    asking: ?std.meta.Tag(Question) = null,
+
+    /// 直前の操作が補完か
+    completing: bool = false,
+    completions: std.heap.ArenaAllocator,
+    completion_list: []const []const u8 = &.{},
+    completion_index: usize = 0,
 
     out: std.ArrayList(u8) = .empty,
     /// ローマ字変換の出力を一時的に受ける
     scratch: std.ArrayList(u8) = .empty,
+
+    const Origin = struct {
+        /// 辞書に書かれたままの候補
+        raw: dict.Candidate,
+        kind: enum {
+            plain,
+            /// `#` を使った見出しにあったもの
+            numeric,
+            /// 日付。辞書には残さない
+            generated,
+        } = .plain,
+    };
 
     const Outcome = enum {
         consumed,
@@ -166,11 +210,13 @@ pub const Engine = struct {
             .env = env,
             .converter = .{ .table = &env.table },
             .candidates = .init(gpa),
+            .completions = .init(gpa),
         };
     }
 
     pub fn deinit(self: *Engine) void {
         self.candidates.deinit();
+        self.completions.deinit();
         inline for (.{ "midashi", "okuri", "suffix", "query_midashi", "query_okuri", "out", "scratch" }) |name| {
             @field(self, name).deinit(self.gpa);
         }
@@ -228,9 +274,11 @@ pub const Engine = struct {
 
     /// 割り当てのないキーも渡すこと。矢印キーなどを打つと、■で溜まっている `n` を `ん` にする。
     pub fn feed(self: *Engine, input: Input) Allocator.Error!Result {
-        std.debug.assert(!self.registering);
+        std.debug.assert(self.asking == null);
         self.out.clearRetainingCapacity();
         self.notice = .none;
+        const completing = self.completing;
+        self.completing = false;
         if (!self.enabled) {
             if (input.action != .@"skk.toggle") return self.result(.pass);
             self.enabled = true;
@@ -243,7 +291,7 @@ pub const Engine = struct {
             if (action == .@"skk.delete_candidate" and self.state == .select) {
                 return .{ .consumed = true, .commit = "", .request = .confirm_delete };
             }
-            const outcome = try self.perform(action, input.char != null);
+            const outcome = try self.perform(action, input.char != null, completing);
             if (outcome != .as_char) return self.result(outcome);
         };
         if (input.char) |c| return self.result(try self.typeChar(c));
@@ -256,47 +304,76 @@ pub const Engine = struct {
     /// `Request.confirm_delete` に「はい」と答えたときに呼ぶ。
     pub fn deleteCandidate(self: *Engine) Allocator.Error!void {
         if (self.state != .select) return;
-        try self.dictionary().vtable.purge(self.dictionary().ptr, self.query(), self.candidates.items()[self.index]);
+        const origin = self.origins.items[self.index];
+        try self.dictionary().vtable.purge(self.dictionary().ptr, self.query(origin.kind == .numeric), origin.raw);
         self.reset();
     }
 
-    /// 登録する語の見出し。次の `feed` まで有効。
-    pub fn registration(self: *const Engine) dict.Query {
-        std.debug.assert(self.registering);
-        return self.query();
+    pub fn question(self: *const Engine) Question {
+        return switch (self.asking.?) {
+            .word => .{ .word = .{ .query = self.query(self.numeric != null), .numeric = self.numeric != null } },
+            .char_code => .char_code,
+        };
     }
 
-    /// 語を登録して確定する。シェルへ送る文字列を返す。
-    pub fn finishRegistration(self: *Engine, word: []const u8) Allocator.Error![]const u8 {
-        std.debug.assert(self.registering and word.len > 0);
+    /// 答えを受け取り、シェルへ送る文字列を返す。空の答えは `cancelQuestion` と同じ。
+    pub fn answer(self: *Engine, text: []const u8) Allocator.Error![]const u8 {
         self.out.clearRetainingCapacity();
-        // 失敗しても、登録の前に戻って続けられるようにする
-        errdefer self.cancelRegistration();
-        try self.dictionary().vtable.learn(self.dictionary().ptr, self.query(), .{ .word = word, .annotation = "" });
-        for ([_][]const u8{ word, self.okuri.items, self.suffix.items }) |text| try self.out.appendSlice(self.gpa, text);
-        self.registering = false;
-        self.reset();
+        const trimmed = trimSpaces(text);
+        const asked = self.asking.?;
+        // 失敗しても、尋ねる前に戻って続けられるようにする
+        errdefer if (self.asking != null) self.cancelQuestion();
+        if (trimmed.len == 0) {
+            self.cancelQuestion();
+            return "";
+        }
+        switch (asked) {
+            .word => try self.registerWord(trimmed),
+            .char_code => {
+                self.cancelQuestion();
+                const c = char_code.parse(trimmed) orelse {
+                    self.notice = .invalid_code;
+                    return "";
+                };
+                try kana.appendCodepoint(self.gpa, if (self.state == .preedit) &self.midashi else &self.out, c);
+            },
+        }
         return self.out.items;
     }
 
-    /// 登録をやめる。候補があれば最後に見せていたものへ、なければ▽へ戻る。
-    pub fn cancelRegistration(self: *Engine) void {
-        self.registering = false;
+    fn registerWord(self: *Engine, word: []const u8) Allocator.Error!void {
+        const d = self.dictionary();
+        try d.vtable.learn(d.ptr, self.query(self.numeric != null), .{ .word = word, .annotation = "" });
+        var shown = word;
+        if (self.numeric) |key| {
+            // `#4` で複数の結果があれば、最初のものにする
+            const results = try number.expand(self.candidates.arena.allocator(), word, key.numbers, self.lookup());
+            if (results.len > 0) shown = results[0];
+        }
+        for ([_][]const u8{ shown, self.okuri.items, self.suffix.items }) |part| try self.out.appendSlice(self.gpa, part);
+        self.asking = null;
+        self.reset();
+    }
+
+    /// 尋ねるのをやめる。登録なら、候補があれば最後に見せていたものへ、なければ▽へ戻る。
+    pub fn cancelQuestion(self: *Engine) void {
+        const asked = self.asking orelse return;
+        self.asking = null;
         self.notice = .none;
-        if (self.state == .preedit) self.backToPreedit() catch self.reset();
+        if (asked == .word and self.state == .preedit) self.backToPreedit() catch self.reset();
     }
 
     fn result(self: *const Engine, outcome: Outcome) Result {
         return .{
             .consumed = outcome != .pass,
             .commit = self.out.items,
-            .request = if (self.registering) .register else .none,
+            .request = if (self.asking != null) .ask else .none,
         };
     }
 
     // ---- 操作 ----
 
-    fn perform(self: *Engine, action: Action, has_char: bool) Allocator.Error!Outcome {
+    fn perform(self: *Engine, action: Action, has_char: bool, completing: bool) Allocator.Error!Outcome {
         switch (action) {
             .@"skk.toggle" => {
                 try self.commit();
@@ -371,30 +448,58 @@ pub const Engine = struct {
             },
             .@"skk.register_word" => switch (self.state) {
                 .direct, .preedit => return .as_char,
-                .select, .list => self.registering = true,
+                .select, .list => self.asking = .word,
             },
             .@"skk.toggle_annotation" => self.show_annotation = !self.show_annotation,
             // jisx0201 はまだ作っていない。無効なときと同じく、シェルへ回す
             .@"skk.toggle_halfwidth_kana" => return .pass,
             .@"skk.delete_candidate" => return .as_char, // ▼では `feed` が処理した
-            .@"skk.affix",
-            .@"skk.complete",
-            .@"skk.complete_and_henkan",
-            .@"skk.next_completion",
-            .@"skk.previous_completion",
-            .@"skk.insert_date",
-            .@"skk.input_by_code",
-            => return self.unsupported(has_char),
+            .@"skk.affix" => switch (self.state) {
+                .direct => return .as_char,
+                .preedit => {
+                    try self.flushToPreedit();
+                    if (self.okuri_started) try self.backToPreedit();
+                    const first = self.midashi.items.len == 0;
+                    // 辞書では、接頭辞も接尾辞も `>` で書く
+                    try self.midashi.append(self.gpa, '>');
+                    if (!first) try self.startHenkan();
+                },
+                .select, .list => {
+                    try self.commit();
+                    self.state = .preedit;
+                    try self.midashi.append(self.gpa, '>');
+                },
+            },
+            .@"skk.complete" => {
+                if (self.state != .preedit) return .as_char;
+                try self.complete(if (completing) .next else .first);
+            },
+            .@"skk.next_completion", .@"skk.previous_completion" => {
+                if (self.state != .preedit or (!completing and has_char)) return .as_char;
+                if (!completing) {
+                    self.notice = .no_completion;
+                } else try self.complete(if (action == .@"skk.next_completion") .next else .previous);
+            },
+            .@"skk.complete_and_henkan" => {
+                if (self.state != .preedit) return .as_char;
+                try self.complete(if (completing) .next else .first);
+                self.completing = false;
+                self.notice = .none;
+                try self.startHenkan();
+            },
+            .@"skk.insert_date" => {
+                if (self.state == .preedit and (self.midashi.items.len > 0 or self.converter.len > 0)) return .as_char;
+                const today = self.env.today() orelse return .as_char;
+                try self.commit();
+                try self.startDate(today);
+            },
+            .@"skk.input_by_code" => {
+                if (self.okuri_started and self.state == .preedit) return .as_char;
+                if (self.state == .preedit) try self.flushToPreedit() else try self.commit();
+                self.asking = .char_code;
+            },
             else => return .as_char, // SKK の操作ではない。router が処理するはず
         }
-        return .consumed;
-    }
-
-    /// P4 で作る操作。`@` や `>` のように文字を打つキーなら、その文字を入れる。
-    /// `Tab` のようなキーは、変換中にシェルへ漏れないように何もしない。
-    fn unsupported(self: *Engine, has_char: bool) Outcome {
-        if (has_char and self.state != .list) return .as_char;
-        self.notice = .unsupported;
         return .consumed;
     }
 
@@ -522,21 +627,149 @@ pub const Engine = struct {
             try self.query_midashi.append(self.gpa, okuriConsonant(self.query_okuri.items) orelse self.okuri_key);
         }
 
-        self.candidates.deinit();
-        self.candidates = .init(self.gpa);
-        try self.dictionary().vtable.search(self.dictionary().ptr, self.query(), &self.candidates);
+        self.clearCandidates();
+        self.numeric = try number.parse(self.candidates.arena.allocator(), self.query_midashi.items);
+        for ([_]Tier{ .user, .system }) |tier| {
+            try self.search(tier, false);
+            if (self.numeric != null) try self.search(tier, true);
+        }
         if (self.candidates.items().len == 0) {
-            self.registering = true;
+            self.asking = .word;
             return;
         }
+        self.showFirst();
+    }
+
+    fn showFirst(self: *Engine) void {
         self.index = 0;
         self.state = if (self.listStart() == 0) .list else .select;
+    }
+
+    fn clearCandidates(self: *Engine) void {
+        self.origins = .empty;
+        self.numeric = null;
+        self.candidates.deinit();
+        self.candidates = .init(self.gpa);
+    }
+
+    fn search(self: *Engine, tier: Tier, numeric: bool) Allocator.Error!void {
+        const arena = self.candidates.arena.allocator();
+        var found: dict.Candidates = .init(self.gpa);
+        defer found.deinit();
+        try self.dictionary().vtable.search(self.dictionary().ptr, tier, self.query(numeric), &found);
+        for (found.items()) |c| {
+            const words: []const []const u8 = if (numeric)
+                try number.expand(arena, c.word, self.numeric.?.numbers, self.lookup())
+            else
+                &.{c.word};
+            for (words) |word| try self.addCandidate(word, c, if (numeric) .numeric else .plain);
+        }
+    }
+
+    fn addCandidate(self: *Engine, word: []const u8, raw: dict.Candidate, kind: @FieldType(Origin, "kind")) Allocator.Error!void {
+        const arena = self.candidates.arena.allocator();
+        const before = self.candidates.items().len;
+        // 先に足しておけば、途中で失敗しても数がずれない
+        try self.origins.append(arena, .{
+            .raw = .{ .word = try arena.dupe(u8, raw.word), .annotation = try arena.dupe(u8, raw.annotation) },
+            .kind = kind,
+        });
+        errdefer _ = self.origins.pop();
+        try self.candidates.add(.{ .word = word, .annotation = raw.annotation });
+        if (self.candidates.items().len == before) _ = self.origins.pop(); // 同じ語があった
+    }
+
+    fn lookup(self: *Engine) number.Lookup {
+        return .{ .context = self, .find = lookupNumber };
+    }
+
+    fn lookupNumber(ptr: *anyopaque, arena: Allocator, digits: []const u8) Allocator.Error![]const []const u8 {
+        const self: *Engine = @ptrCast(@alignCast(ptr));
+        var found: dict.Candidates = .init(arena);
+        for ([_]Tier{ .user, .system }) |tier| {
+            try self.dictionary().vtable.search(self.dictionary().ptr, tier, .{ .section = .okuri_nasi, .midashi = digits }, &found);
+        }
+        const words = try arena.alloc([]const u8, found.items().len);
+        for (words, found.items()) |*word, c| word.* = c.word;
+        return words;
+    }
+
+    fn learnCurrent(self: *Engine) Allocator.Error!void {
+        const d = self.dictionary();
+        const origin = self.origins.items[self.index];
+        if (origin.kind == .generated) return;
+        try d.vtable.learn(d.ptr, self.query(origin.kind == .numeric), origin.raw);
+    }
+
+    /// 今日の日付を候補にして▼に入る。■から呼ぶ
+    fn startDate(self: *Engine, today: date.Date) Allocator.Error!void {
+        self.clearCandidates();
+        for (try date.candidates(self.candidates.arena.allocator(), today)) |word| {
+            try self.addCandidate(word, .{ .word = word, .annotation = "" }, .generated);
+        }
+        if (self.candidates.items().len == 0) return;
+        // 候補を戻しきったら、打ったのと同じ▽になる
+        inline for (.{ "midashi", "query_midashi" }) |name| {
+            @field(self, name).clearRetainingCapacity();
+            try @field(self, name).appendSlice(self.gpa, "today");
+        }
+        self.query_okuri.clearRetainingCapacity();
+        self.showFirst();
+    }
+
+    /// ▽の見出しを、前に使った見出しで置き換える
+    fn complete(self: *Engine, step: enum { first, next, previous }) Allocator.Error!void {
+        self.completing = true;
+        if (step == .first) {
+            self.completion_list = &.{};
+            _ = self.completions.reset(.retain_capacity);
+            if (self.okuri_started) {
+                self.notice = .no_completion;
+                return;
+            }
+            try self.flushToPreedit();
+            self.completion_list = try self.findCompletions();
+        }
+        const index = switch (step) {
+            .first => 0,
+            .next => self.completion_index + 1,
+            .previous => if (self.completion_index > 0) self.completion_index - 1 else self.completion_list.len,
+        };
+        if (index >= self.completion_list.len) {
+            self.notice = .no_completion;
+            return;
+        }
+        self.completion_index = index;
+        self.midashi.clearRetainingCapacity();
+        try self.appendKana(&self.midashi, self.completion_list[index]);
+    }
+
+    fn findCompletions(self: *Engine) Allocator.Error![]const []const u8 {
+        const arena = self.completions.allocator();
+        var typed: std.ArrayList(u8) = .empty;
+        defer typed.deinit(self.gpa);
+        try self.appendSearchForm(&typed, self.midashi.items);
+        const key = try number.parse(arena, typed.items);
+        const prefix = if (key) |k| k.midashi else typed.items;
+        var found: std.ArrayList([]const u8) = .empty;
+        try self.dictionary().vtable.complete(self.dictionary().ptr, arena, prefix, &found);
+
+        var out: std.ArrayList([]const u8) = .empty;
+        for (found.items) |midashi| {
+            if (!std.mem.startsWith(u8, midashi, prefix)) continue;
+            const rest = midashi[prefix.len..];
+            // 続きに数が要るものは、このままでは変換できない
+            if (std.mem.indexOfScalar(u8, rest, '#') != null) continue;
+            if (self.abbrev and !isAscii(rest)) continue;
+            try out.append(arena, try std.mem.concat(arena, u8, &.{ typed.items, rest }));
+        }
+        return out.items;
     }
 
     fn next(self: *Engine) Allocator.Error!void {
         const step = if (self.state == .list) self.pageSize() else 1;
         if (self.index + step >= self.candidates.items().len) {
-            self.registering = true;
+            self.asking = .word;
             return;
         }
         self.index += step;
@@ -575,9 +808,8 @@ pub const Engine = struct {
                 try self.out.appendSlice(self.gpa, self.midashi.items);
             },
             .select, .list => {
-                const candidate = self.candidates.items()[self.index];
-                try self.dictionary().vtable.learn(self.dictionary().ptr, self.query(), candidate);
-                try self.out.appendSlice(self.gpa, candidate.word);
+                try self.learnCurrent();
+                try self.out.appendSlice(self.gpa, self.candidates.items()[self.index].word);
             },
         }
         try self.out.appendSlice(self.gpa, self.okuri.items);
@@ -618,11 +850,12 @@ pub const Engine = struct {
         return self.env.dictionary;
     }
 
-    fn query(self: *const Engine) dict.Query {
+    /// numeric なら、数字を `#` に置き換えた見出し
+    fn query(self: *const Engine, numeric: bool) dict.Query {
         const okuri = self.query_okuri.items;
         return .{
             .section = if (okuri.len > 0) .okuri_ari else .okuri_nasi,
-            .midashi = self.query_midashi.items,
+            .midashi = if (numeric) self.numeric.?.midashi else self.query_midashi.items,
             .okuri = if (okuri.len > 0) okuri else null,
         };
     }
@@ -738,6 +971,23 @@ fn toZenkaku(c: u21) u21 {
 fn appendZenkaku(gpa: Allocator, out: *std.ArrayList(u8), text: []const u8) Allocator.Error!void {
     var it = std.unicode.Utf8View.initUnchecked(text).iterator();
     while (it.nextCodepoint()) |c| try kana.appendCodepoint(gpa, out, toZenkaku(c));
+}
+
+fn isAscii(text: []const u8) bool {
+    for (text) |c| if (c >= 0x80) return false;
+    return true;
+}
+
+/// 末尾の空白を、全角も含めて除く
+fn trimSpaces(text: []const u8) []const u8 {
+    var rest = text;
+    while (true) {
+        if (std.mem.endsWith(u8, rest, " ")) {
+            rest.len -= 1;
+        } else if (std.mem.endsWith(u8, rest, "\u{3000}")) {
+            rest.len -= "\u{3000}".len;
+        } else return rest;
+    }
 }
 
 /// 最後の1文字の始まり。空なら 0。

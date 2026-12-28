@@ -29,6 +29,15 @@ pub fn toUtf8Alloc(gpa: Allocator, source: []const u8) Error![]u8 {
     return table.decodeAlloc(gpa, body);
 }
 
+/// 区と点から文字を得る。どちらも 1 から 94。なければ null
+pub fn jisx0208(row: u8, cell: u8) ?u21 {
+    if (row < 1 or row > 94 or cell < 1 or cell > 94) return null;
+    var source: Source = Source.open() catch return null;
+    defer source.close();
+    const c = EucJp.standard(source.jisx0208(0xA0 + row, 0xA0 + cell));
+    return if (c == 0) null else c;
+}
+
 /// JIS の区点から Unicode への対応表。どちらの文字集合も BMP に収まる。0 は未定義。
 const EucJp = struct {
     jisx0208: [94 * 94]u16,

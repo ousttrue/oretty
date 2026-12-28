@@ -79,6 +79,7 @@ pub const Skk = struct {
             .table = try .init(gpa, config.kutouten, config.romaji),
             .options = optionsOf(config),
             .dictionary = self.dictionaries.interface(),
+            .today = @import("clock.zig").today,
         };
     }
 

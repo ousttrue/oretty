@@ -42,6 +42,8 @@ const Command = struct {
     z: i32 = 0,
     keep_cursor: bool = false,
     virtual: bool = false,
+    /// 対応しているかを尋ねる操作。0 なら、ふつうの問い合わせ
+    feature: u8 = 0,
     /// ほかの画像を基準に置く指定
     relative: bool = false,
     /// 分割の続きとみなせない項目が書かれていた
@@ -68,13 +70,14 @@ const Command = struct {
                 else => self.fresh = true,
             }
             switch (item[0]) {
-                'a', 't', 'o', 'd' => |k| {
+                'a', 't', 'o', 'd', 'e' => |k| {
                     if (value.len != 1) return null;
                     switch (k) {
                         'a' => self.action = value[0],
                         't' => self.medium = value[0],
                         'o' => self.compression = value[0],
                         'd' => self.delete = value[0],
+                        'e' => self.feature = value[0],
                         else => unreachable,
                     }
                 },
@@ -149,7 +152,7 @@ pub const Kitty = struct {
     /// 分割して受け取っている途中のもの
     pending: ?struct { command: Command, failure: ?Failure = null } = null,
     data: std.ArrayList(u8) = .empty,
-    reply_buf: [160]u8 = undefined,
+    reply_buf: [320]u8 = undefined,
 
     pub fn deinit(self: *Kitty) void {
         self.data.deinit(self.gpa);
@@ -168,6 +171,7 @@ pub const Kitty = struct {
         }
         switch (command.action) {
             't', 'T', 'q' => {
+                if (command.action == 'q' and command.feature != 0) return self.describeFeature(command);
                 self.pending = .{ .command = command, .failure = check(command) };
                 self.pending.?.command.payload = "";
                 self.receive(command.payload);
@@ -308,28 +312,42 @@ pub const Kitty = struct {
     // ---- 置く ----
 
     fn put(self: *Kitty, c: Command, serial: u64, context: Context) Outcome {
-        const p = arrange(c, context.layer.bySerial(serial).?, context) catch |err| {
+        const image = context.layer.bySerial(serial).?;
+        const p = arrange(c, image, context) catch |err| {
             // 番号のない画像は、置けなければ残さない
             if (c.id == 0) context.layer.removeSerial(serial);
             return self.respond(c, err);
         };
-        context.layer.place(p) catch |err| return self.respond(c, err);
+        if (c.virtual) context.layer.placeVirtual(.{
+            .serial = serial,
+            .id = c.placement,
+            .rows = p.rows,
+            .cols = p.cols,
+            .uv0 = p.uv0,
+            .uv1 = p.uv1,
+            .size = .{
+                (p.uv1[0] - p.uv0[0]) * @as(f32, @floatFromInt(image.width)),
+                (p.uv1[1] - p.uv0[1]) * @as(f32, @floatFromInt(image.height)),
+            },
+        }) catch |err| return self.respond(c, err) else context.layer.place(p) catch |err| return self.respond(c, err);
         var outcome = self.respond(c, null);
         outcome.changed = true;
-        if (!c.keep_cursor) outcome.move = .{ .rows = @intCast(p.rows - 1), .cols = @intCast(p.cols) };
+        if (!c.keep_cursor and !c.virtual) outcome.move = .{ .rows = @intCast(p.rows - 1), .cols = @intCast(p.cols) };
         return outcome;
     }
 
     fn arrange(c: Command, image: *const image_layer.Image, context: Context) Failure!Placement {
-        // 文字を目印にする置き方と、ほかの画像を基準にする置き方は、まだない
-        if (c.virtual or c.relative) return error.Unsupported;
+        // ほかの画像を基準にする置き方は、まだない
+        if (c.relative) return error.Unsupported;
+        // 番号がなければ、文字から指せない
+        if (c.virtual and c.id == 0) return error.Invalid;
         if (c.x >= image.width or c.y >= image.height) return error.Invalid;
         const w = if (c.w == 0) image.width - c.x else @min(c.w, image.width - c.x);
         const h = if (c.h == 0) image.height - c.y else @min(c.h, image.height - c.y);
 
         const cell = [2]f64{ @floatFromInt(@max(1, context.cell[0])), @floatFromInt(@max(1, context.cell[1])) };
-        const dx = @min(@as(f64, @floatFromInt(c.cell_x)), cell[0] - 1) / cell[0];
-        const dy = @min(@as(f64, @floatFromInt(c.cell_y)), cell[1] - 1) / cell[1];
+        const dx = if (c.virtual) 0 else @min(@as(f64, @floatFromInt(c.cell_x)), cell[0] - 1) / cell[0];
+        const dy = if (c.virtual) 0 else @min(@as(f64, @floatFromInt(c.cell_y)), cell[1] - 1) / cell[1];
         const fw: f64 = @floatFromInt(w);
         const fh: f64 = @floatFromInt(h);
         // どちらもセル単位
@@ -410,6 +428,13 @@ pub const Kitty = struct {
         if ((kind == 'i' and c.id == 0) or (kind == 'n' and c.number == 0)) return;
         const layer = context.layer;
         const numbered: u32 = if (kind == 'n') (if (layer.findNumber(c.number)) |image| image.id else 0) else 0;
+        // 文字を目印にするものは画面に位置を持たないので、番号の指定でだけ消える
+        for (layer.images.items) |image| if (switch (kind) {
+            'i' => image.id == c.id,
+            'n' => image.id == numbered,
+            'r' => image.id >= c.x and image.id <= c.y,
+            else => false,
+        }) layer.removeVirtuals(image.serial, if (kind == 'r') 0 else c.placement);
         layer.removeWhere(Eraser{
             .c = c,
             .layer = layer,
@@ -428,16 +453,60 @@ pub const Kitty = struct {
 
     // ---- 返事 ----
 
+    /// `a=q,e=…` への返事。書かれた項目のうち、対応しているものだけを並べる。e がなければ、その操作に対応していない
+    fn describeFeature(self: *Kitty, c: Command) Outcome {
+        var buf: [200]u8 = undefined;
+        var w: std.Io.Writer = .fixed(&buf);
+        features(c, &w) catch unreachable; // 項目は16個まで、どれも14バイト以内
+        return self.reply(c, w.buffered(), "OK");
+    }
+
+    fn features(c: Command, w: *std.Io.Writer) !void {
+        const transmits = c.feature == 't' or c.feature == 'T' or c.feature == 'q';
+        const displays = c.feature == 'T' or c.feature == 'p';
+        const deletes = c.feature == 'd';
+        if (!transmits and !displays and !deletes) return;
+        try w.print(",e={c}", .{c.feature});
+        if (transmits) {
+            if (c.format == 24 or c.format == 100) try w.print(",f={d}", .{c.format});
+            if (c.compression == 'z') try w.writeAll(",o=z");
+            if (c.more) try w.writeAll(",m=1");
+            inline for (.{ .{ 's', "width" }, .{ 'v', "height" } }) |k| {
+                if (@field(c, k[1]) != 0) try w.print(",{c}={d}", .{ k[0], @field(c, k[1]) });
+            }
+        }
+        if (displays) {
+            if (c.virtual) try w.writeAll(",U=1");
+            if (c.keep_cursor) try w.writeAll(",C=1");
+            inline for (.{ .{ 'w', "w" }, .{ 'h', "h" }, .{ 'X', "cell_x" }, .{ 'Y', "cell_y" }, .{ 'c', "cols" }, .{ 'r', "rows" } }) |k| {
+                if (@field(c, k[1]) != 0) try w.print(",{c}={d}", .{ k[0], @field(c, k[1]) });
+            }
+        }
+        if (deletes and c.delete != 'a' and std.mem.indexOfScalar(u8, "aincpqrxyz", std.ascii.toLower(c.delete)) != null) {
+            try w.print(",d={c}", .{c.delete});
+        }
+        if (displays or deletes) {
+            if (c.x != 0) try w.print(",x={d}", .{c.x});
+            if (c.y != 0) try w.print(",y={d}", .{c.y});
+            if (c.z != 0) try w.print(",z={d}", .{c.z});
+        }
+    }
+
     fn respond(self: *Kitty, c: Command, failure: ?Failure) Outcome {
+        if (c.quiet == 1 and failure == null) return .{};
+        return self.reply(c, "", if (failure) |err| describe(err) else "OK");
+    }
+
+    fn reply(self: *Kitty, c: Command, extra: []const u8, message: []const u8) Outcome {
         // 番号のない命令には、返事をしない決まり
         if (c.id == 0 and c.number == 0) return .{};
-        if (c.quiet >= 2 or (c.quiet == 1 and failure == null)) return .{};
+        if (c.quiet >= 2) return .{};
         var w: std.Io.Writer = .fixed(&self.reply_buf);
         w.writeAll("\x1b_G") catch unreachable;
         if (c.id != 0) w.print("i={d}", .{c.id}) catch unreachable;
         if (c.number != 0) w.print("{s}I={d}", .{ if (c.id != 0) "," else "", c.number }) catch unreachable;
         if (c.placement != 0) w.print(",p={d}", .{c.placement}) catch unreachable;
-        w.print(";{s}\x1b\\", .{if (failure) |err| describe(err) else "OK"}) catch unreachable;
+        w.print("{s};{s}\x1b\\", .{ extra, message }) catch unreachable;
         return .{ .reply = w.buffered() };
     }
 };

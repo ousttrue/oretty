@@ -57,6 +57,49 @@ pub const Placement = struct {
     }
 };
 
+/// 文字を目印にして出す画像の、大きさの指定。それだけでは見えない（placeholder.zig）
+pub const Virtual = struct {
+    serial: u64,
+    id: u32,
+    rows: u32,
+    cols: u32,
+    /// 画像のどこを使うか。0 から 1
+    uv0: [2]f32,
+    uv1: [2]f32,
+    /// 使う部分の画素数
+    size: [2]f32,
+
+    /// 行 row の、列 col から続く count セルに見える部分。x と y は、その左上からのセル単位。
+    /// 縦横比を保って枠の中央に置くので、何も見えないセルもある
+    pub fn tile(self: Virtual, row: u32, col: u32, count: u32, cell: [2]f32) ?Quad {
+        const cols: f32 = @floatFromInt(self.cols);
+        const rows: f32 = @floatFromInt(self.rows);
+        if (row >= self.rows or col >= self.cols) return null;
+        const scale = @min(cols * cell[0] / self.size[0], rows * cell[1] / self.size[1]);
+        const w = self.size[0] * scale / cell[0];
+        const h = self.size[1] * scale / cell[1];
+        const left = (cols - w) / 2;
+        const top = (rows - h) / 2;
+        const x: f32 = @floatFromInt(col);
+        const y: f32 = @floatFromInt(row);
+        const x0 = @max(x, left);
+        const y0 = @max(y, top);
+        const x1 = @min(x + @as(f32, @floatFromInt(count)), left + w);
+        const y1 = @min(y + 1, top + h);
+        if (x1 <= x0 or y1 <= y0) return null;
+        const du = (self.uv1[0] - self.uv0[0]) / w;
+        const dv = (self.uv1[1] - self.uv0[1]) / h;
+        return .{
+            .x0 = x0 - x,
+            .y0 = y0 - y,
+            .x1 = x1 - x,
+            .y1 = y1 - y,
+            .uv0 = .{ self.uv0[0] + (x0 - left) * du, self.uv0[1] + (y0 - top) * dv },
+            .uv1 = .{ self.uv0[0] + (x1 - left) * du, self.uv0[1] + (y1 - top) * dv },
+        };
+    }
+};
+
 /// 描く四角。x と y は左上からのセル単位
 pub const Quad = struct { x0: f32, y0: f32, x1: f32, y1: f32, uv0: [2]f32, uv1: [2]f32 };
 
@@ -91,6 +134,8 @@ pub const Layer = struct {
     images: std.ArrayList(Image) = .empty,
     /// 重なる順。奥が先
     placements: std.ArrayList(Placement) = .empty,
+    /// 古い順
+    virtuals: std.ArrayList(Virtual) = .empty,
     bytes: usize = 0,
     limit: usize = max_bytes,
 
@@ -98,12 +143,14 @@ pub const Layer = struct {
         for (self.images.items) |image| self.gpa.free(image.pixels);
         self.images.deinit(self.gpa);
         self.placements.deinit(self.gpa);
+        self.virtuals.deinit(self.gpa);
     }
 
     pub fn clear(self: *Layer) void {
         for (self.images.items) |image| self.gpa.free(image.pixels);
         self.images.clearRetainingCapacity();
         self.placements.clearRetainingCapacity();
+        self.virtuals.clearRetainingCapacity();
         self.bytes = 0;
     }
 
@@ -164,6 +211,7 @@ pub const Layer = struct {
 
     fn isPlaced(self: *const Layer, serial: u64) bool {
         for (self.placements.items) |p| if (p.serial == serial) return true;
+        for (self.virtuals.items) |v| if (v.serial == serial) return true;
         return false;
     }
 
@@ -172,6 +220,7 @@ pub const Layer = struct {
         while (i < self.placements.items.len) {
             if (self.placements.items[i].serial == serial) _ = self.placements.orderedRemove(i) else i += 1;
         }
+        self.removeVirtuals(serial, 0);
         for (self.images.items, 0..) |image, k| if (image.serial == serial) {
             self.bytes -= image.pixels.len;
             self.gpa.free(image.pixels);
@@ -190,6 +239,36 @@ pub const Layer = struct {
         var i = self.placements.items.len;
         while (i > 0 and self.placements.items[i - 1].z > p.z) i -= 1;
         try self.placements.insert(self.gpa, i, p);
+    }
+
+    /// 同じ画像の同じ番号があれば置き換える
+    pub fn placeVirtual(self: *Layer, v: Virtual) Allocator.Error!void {
+        for (self.virtuals.items, 0..) |old, i| if (old.serial == v.serial and old.id == v.id) {
+            _ = self.virtuals.orderedRemove(i);
+            break;
+        };
+        if (self.virtuals.items.len >= max_placements) _ = self.virtuals.orderedRemove(0);
+        try self.virtuals.append(self.gpa, v);
+    }
+
+    /// placement が 0 なら、番号のないものを優先し、なければ一番新しいもの
+    pub fn findVirtual(self: *const Layer, image: u32, placement: u32) ?*const Virtual {
+        const serial = (self.find(image) orelse return null).serial;
+        var newest: ?*const Virtual = null;
+        for (self.virtuals.items) |*v| if (v.serial == serial) {
+            if (v.id == placement) return v;
+            newest = v;
+        };
+        return if (placement == 0) newest else null;
+    }
+
+    /// placement が 0 なら、その画像のすべて
+    pub fn removeVirtuals(self: *Layer, serial: u64, placement: u32) void {
+        var i: usize = 0;
+        while (i < self.virtuals.items.len) {
+            const v = self.virtuals.items[i];
+            if (v.serial == serial and (placement == 0 or v.id == placement)) _ = self.virtuals.orderedRemove(i) else i += 1;
+        }
     }
 
     /// 条件に合うものを消す。free なら、どこにも置かれなくなった画像も消す

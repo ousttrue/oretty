@@ -176,8 +176,9 @@ pub const Grid = struct {
             const start = out.items.len;
             var used = start;
             while (col < stop) : (col += 1) {
-                const view = l.get(col);
+                var view = l.get(col);
                 if (view.width == 0) continue;
+                if (view.char == core.image_placeholder) view = .{};
                 try appendChar(gpa, &out, if (view.char == 0) ' ' else view.char);
                 for (view.rest) |c| try appendChar(gpa, &out, c);
                 // 続く行では、入力された空白を残す。全角を次の行へ送って空いた桁は除く

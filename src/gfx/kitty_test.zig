@@ -153,6 +153,83 @@ test "分割した送信、圧縮、問い合わせ" {
     try testing.expect(f.active().find(5) == null);
 }
 
+test "文字を目印にする画像" {
+    var f: Fixture = undefined;
+    try f.init(0);
+    defer f.deinit();
+    f.write("\x1b[2;3H");
+    try f.send("a=T,U=1,i=42,c=4,r=2", 20, 20);
+    try f.expectReply("\x1b_Gi=42;OK\x1b\\");
+    // 見えるものは置かず、カーソルも動かない
+    try testing.expectEqual(core.Pos{ .row = 1, .col = 2 }, f.vt.cursor());
+    try testing.expectEqual(0, f.active().placements.items.len);
+    // 40x40 画素の枠に 20x20 が収まる
+    const cell = [2]f32{ 10, 20 };
+    const v = f.active().findVirtual(42, 0).?;
+    const q = v.tile(1, 0, 4, cell).?;
+    try testing.expectEqual(image_layer.Quad{ .x0 = 0, .y0 = 0, .x1 = 4, .y1 = 1, .uv0 = .{ 0, 0.5 }, .uv1 = .{ 1, 1 } }, q);
+    try testing.expectEqual(null, v.tile(2, 0, 1, cell));
+    try testing.expectEqual(null, v.tile(0, 4, 1, cell));
+
+    // 同じ番号は置き換わり、別の番号は並ぶ。横長の枠では左右が余る
+    f.write("\x1b_Ga=p,U=1,i=42,c=8,r=2\x1b\\\x1b_Ga=p,U=1,i=42,p=7,r=1\x1b\\");
+    try f.expectReply("\x1b_Gi=42;OK\x1b\\\x1b_Gi=42,p=7;OK\x1b\\");
+    try testing.expectEqual(2, f.active().virtuals.items.len);
+    try testing.expectEqual(2, f.active().findVirtual(42, 7).?.cols); // 列の数は縦横比から
+    try testing.expectEqual(8, f.active().findVirtual(42, 0).?.cols); // 番号のないものを優先する
+    try testing.expectEqual(null, f.active().findVirtual(42, 8));
+    const wide = f.active().virtuals.items[0];
+    try testing.expectEqual(null, wide.tile(0, 0, 2, cell));
+    const part = wide.tile(0, 1, 2, cell).?;
+    try testing.expectEqual(1, part.x0);
+    try testing.expectEqual(0.25, part.uv1[0]);
+
+    // 画面の消去や、位置による削除では消えない
+    f.write("\x1b[2J\x1b_Ga=d\x1b\\\x1b_Ga=d,d=A\x1b\\\x1b_Ga=d,d=C\x1b\\\x1b_Ga=d,d=Z\x1b\\");
+    try testing.expectEqual(2, f.active().virtuals.items.len);
+    f.write("\x1b_Ga=d,d=i,i=42,p=7\x1b\\");
+    try testing.expectEqual(1, f.active().virtuals.items.len);
+    f.write("\x1b_Ga=d,d=i,i=42\x1b\\\x1b_Ga=p,U=1,i=42,p=3,r=1\x1b\\");
+    try f.expectReply("\x1b_Gi=42,p=3;OK\x1b\\");
+    try testing.expectEqual(3, f.active().findVirtual(42, 0).?.id);
+    f.write("\x1b_Ga=d,d=R,x=40,y=50\x1b\\");
+    try f.expectCount(0, 0);
+    try testing.expectEqual(0, f.active().virtuals.items.len);
+
+    // 番号のない画像は、文字から指せない
+    try f.send("a=T,U=1", 1, 1);
+    try f.expectCount(0, 0);
+
+    // 画像を送り直すと、前の指定も消える
+    try f.send("a=T,U=1,i=1", 20, 20);
+    try f.send("a=t,i=1", 20, 20);
+    try testing.expectEqual(null, f.active().findVirtual(1, 0));
+}
+
+test "対応している機能を答える" {
+    var f: Fixture = undefined;
+    try f.init(0);
+    defer f.deinit();
+    for ([_][2][]const u8{
+        .{ "a=q,i=31,e=T,U=1,C=1", "i=31,e=T,U=1,C=1;OK" },
+        .{ "a=q,i=31,e=T,f=100,o=z,t=f,P=3,z=-5", "i=31,e=T,f=100,o=z,z=-5;OK" },
+        .{ "a=q,i=31,p=2,e=p,c=3", "i=31,p=2,e=p,c=3;OK" },
+        .{ "a=q,i=31,e=d,d=R", "i=31,e=d,d=R;OK" },
+        .{ "a=q,i=31,e=d,d=f", "i=31,e=d;OK" },
+        .{ "a=q,i=31,e=f,r=1,X=1", "i=31;OK" },
+    }) |case| {
+        f.write("\x1b_G");
+        f.write(case[0]);
+        f.write("\x1b\\");
+        var buf: [100]u8 = undefined;
+        try f.expectReply(try std.fmt.bufPrint(&buf, "\x1b_G{s}\x1b\\", .{case[1]}));
+    }
+    const big = "=4294967295,";
+    f.write("\x1b_Ga=q,e=T,f=100,o=z,m=1,U=1,C=1,z=-2147483648,i" ++ big ++ "I" ++ big ++ "p" ++ big ++ "s" ++ big ++ "v" ++ big ++
+        "w" ++ big ++ "h" ++ big ++ "X" ++ big ++ "Y" ++ big ++ "c" ++ big ++ "r" ++ big ++ "x" ++ big ++ "y=4294967295\x1b\\");
+    try testing.expect(f.out.items.len > 200);
+}
+
 test "受け付けないもの" {
     var f: Fixture = undefined;
     try f.init(0);

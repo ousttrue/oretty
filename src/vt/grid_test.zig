@@ -63,6 +63,13 @@ fn at(line: u64, col: u16) grid_mod.Place {
     return .{ .line = line, .col = col };
 }
 
+test "画像の目印は、空白としてコピーする" {
+    const t = try Term.create(testing.allocator, 6, 2, 10);
+    defer t.destroy();
+    t.vt.write("a\u{10EEEE}\u{305}\u{305}b\u{10EEEE}\u{305}");
+    try t.expectText("a b", at(0, 0), at(0, 5));
+}
+
 test "文字と属性" {
     const t = try Term.create(testing.allocator, 6, 2, 10);
     defer t.destroy();

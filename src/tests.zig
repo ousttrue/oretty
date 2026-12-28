@@ -17,6 +17,7 @@ test {
     if (@import("builtin").os.tag == .windows) _ = @import("font/locate_windows.zig");
     if (@import("builtin").os.tag == .linux) _ = @import("font/locate_linux.zig");
     _ = @import("gfx/kitty_test.zig");
+    _ = @import("gfx/placeholder.zig");
     _ = @import("gfx/png.zig");
     _ = @import("gfx/png_test.zig");
     _ = @import("pty/command.zig");

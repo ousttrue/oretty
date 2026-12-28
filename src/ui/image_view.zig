@@ -6,6 +6,8 @@ const im = @import("imshim.zig");
 const core = @import("../vt/core.zig");
 const image_layer = @import("../gfx/image_layer.zig");
 const Layer = image_layer.Layer;
+const placeholder = @import("../gfx/placeholder.zig");
+const Grid = @import("../vt/grid.zig").Grid;
 const Tab = @import("../app/tabs.zig").Tab;
 
 /// 重なりの順。kitty の仕様で決まっている
@@ -53,6 +55,49 @@ pub const ImageView = struct {
         }
     }
 };
+
+/// 文字を目印にした画像を描く。背景と文字の間に出す
+pub fn drawPlaceholders(self: ImageView, grid: *const Grid) void {
+    if (self.layer.virtuals.items.len == 0) return;
+    for (0..self.size.rows) |row| {
+        const line = grid.line(self.top + row) orelse continue;
+        var reader: placeholder.Reader = .{};
+        // 同じ画像の続きは、まとめて描く
+        var run: ?struct { ref: placeholder.Ref, start: usize, count: u32 } = null;
+        for (0..self.size.cols + 1) |col| {
+            const ref = if (col < self.size.cols) reader.next(line.get(col)) else null;
+            if (run) |*r| {
+                if (ref) |new| if (new.image == r.ref.image and new.placement == r.ref.placement and
+                    new.row == r.ref.row and new.col == r.ref.col + r.count)
+                {
+                    r.count += 1;
+                    continue;
+                };
+                drawRun(self, r.ref, row, r.start, r.count);
+            }
+            run = if (ref) |new| .{ .ref = new, .start = col, .count = 1 } else null;
+        }
+    }
+}
+
+fn drawRun(self: ImageView, ref: placeholder.Ref, row: usize, col: usize, count: u32) void {
+    const v = self.layer.findVirtual(ref.image, ref.placement) orelse return;
+    const q = v.tile(ref.row, ref.col, count, .{ self.cell_width, self.cell_height }) orelse return;
+    const texture = self.cache.get(self.layer.bySerial(v.serial) orelse return) orelse return;
+    const x = self.x + @as(f32, @floatFromInt(col)) * self.cell_width;
+    const y = self.y + @as(f32, @floatFromInt(row)) * self.cell_height;
+    im.im_image(
+        texture,
+        x + q.x0 * self.cell_width,
+        y + q.y0 * self.cell_height,
+        x + q.x1 * self.cell_width,
+        y + q.y1 * self.cell_height,
+        q.uv0[0],
+        q.uv0[1],
+        q.uv1[0],
+        q.uv1[1],
+    );
+}
 
 pub const Cache = struct {
     gpa: Allocator,

@@ -8,7 +8,8 @@ const Grid = @import("../vt/grid.zig").Grid;
 const width_of = @import("../vt/width.zig").narrow;
 const selection = @import("../app/selection.zig");
 const box_drawing = @import("box_drawing.zig");
-const ImageView = @import("image_view.zig").ImageView;
+const image_view = @import("image_view.zig");
+const ImageView = image_view.ImageView;
 
 pub const Rgb = [3]u8;
 
@@ -279,6 +280,7 @@ pub fn draw(fonts: *Fonts, grid: *const Grid, top: u64, x: f32, y: f32, reverse:
         }
     }
     images.draw(.behind_text);
+    image_view.drawPlaceholders(images, grid);
     defer images.draw(.front);
     for (0..grid.size.rows) |row| {
         const number = top + row;
@@ -314,7 +316,8 @@ pub fn draw(fonts: *Fonts, grid: *const Grid, top: u64, x: f32, y: f32, reverse:
                 }
             };
             drawDecoration(fonts, view.pen, x0, y0, cells * cw, color);
-            if (view.char <= ' ' or view.pen.conceal) continue;
+            // 画像の目印は、画像がなくても空白に見せる
+            if (view.char <= ' ' or view.pen.conceal or view.char == core.image_placeholder) continue;
             var rest = view.rest;
             var char = view.char;
             // 日本語のフォントの多くは、重ねるための濁点を持たない

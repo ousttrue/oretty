@@ -96,6 +96,9 @@ pub const Sink = struct {
     send: *const fn (context: *anyopaque, event: Event) void,
 };
 
+/// 画像を出す場所の目印に使う文字（gfx/placeholder.zig）
+pub const image_placeholder: u21 = 0x10EEEE;
+
 pub const Mouse = enum { none, click, drag, motion };
 
 /// キーやマウスの変換と表示が参照する

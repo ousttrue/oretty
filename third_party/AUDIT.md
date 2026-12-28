@@ -1,0 +1,104 @@
+# 外部依存の監査記録
+
+監査日: 2026-12-28。実施: Claude Code。規則は `CLAUDE.md` の4章。
+この文書は記録だけで、ソースはまだ `third_party/` に入れていない。
+
+| 対象 | 判定 |
+|---|---|
+| GLFW 3.5.1 | **採用可**（条件あり） |
+| Dear ImGui v1.93.1-docking | **採用可**（条件あり） |
+| Symbols Nerd Font Mono 3.5.1 | **採用可**（ライセンス表記が条件） |
+| libvterm（neovim fork） | **そのままでは採用不可**。端末の出力だけでメモリを壊せる |
+
+4件とも、悪意のあるコード、難読化、外部通信、AI への指示文は見つからなかった。
+
+## 調べ方と範囲
+
+1. 出所: タグとコミットの一致、配布物のハッシュ、運用状況、公開された脆弱性情報
+2. 機械検査（全ファイル）: 不可視文字、双方向制御文字、UTF-8 として不正なバイト、似た文字、長すぎる行、バイナリ、AI 向けの指示文
+3. 危険な API の検索: 通信、プロセス起動、動的読み込み、ファイル、環境変数、フック
+4. 通読: 下の表。libvterm は主担当が、GLFW と ImGui は7つの補助エージェントが分担した。
+   条件に関わる指摘のうち「確認済み」と書いたものは、主担当が原文でも確かめた
+
+| 対象 | 通読した | 通読していない |
+|---|---|---|
+| GLFW | `src/` の共通、Win32、WGL、EGL、OSMesa、Wayland、POSIX、Linux ジョイスティック、CMake | X11、Cocoa、`include/`、examples、tests、docs。`mappings.h`、`xkb_unicode.c` の表、`deps/wayland/*.xml` は機械検査と抜き取りだけ |
+| ImGui | `imgui.cpp` `imgui_draw.cpp` `imgui_widgets.cpp` `imgui_tables.cpp`、ヘッダ、`imstb_*`、`imgui_impl_glfw` `imgui_impl_opengl3` とローダー | `imgui_demo.cpp`、ほかのバックエンド、examples、misc |
+| libvterm | `src/` の C 全部 | `include/`、文字表、`bin/`、`t/`、Perl と Makefile |
+
+**通読していないものは `third_party/` に入れない**。例外は GLFW の `include/` と `deps/wayland/`、上の表に挙げた文字表。
+静的に読んだ結果であり、欠陥がないことの保証ではない。実行して試したのは libvterm だけ。
+
+## GLFW 3.5.1
+
+- コミット `d9d6f0f1f967807ffade6598ea9a631ebaf37a56`（署名なし）。2013年から続き、活動中。Zlib ライセンス。
+- 公式 `glfw-3.5.1.zip` の SHA-256 は `ea79bc5f…a611a0` で、API の値と一致。共通する158ファイルは git と同一。
+- `GLFW_PLATFORM_WAYLAND` を指定すれば X11 には落ちない。text-input プロトコルは使っていない（D7 の前提どおり）。
+
+| 重さ | 場所 | 内容 | 対策 |
+|---|---|---|---|
+| 中〜高 | `win32_joystick.c:463` `linux_joystick.c` | ジョイスティック名が ASCII でないと、33バイトの配列からあふれる（Win32 側は確認済み） | ジョイスティックとゲームパッドの API を呼ばない。初めて呼ぶまで動かない |
+| 中 | `init.c:202` | `file://host` のように `/` のない URI をドロップされると、文字列の外を読む。Wayland だけ（確認済み） | 直してから入れるか、ドロップを受けない |
+| 中 | `win32_module.c:37` | DLL を名前だけで読む。作業フォルダの DLL を拾いうる（呼び出しは確認済み） | 起動直後に `SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_DEFAULT_DIRS)` |
+| 低 | `init.c:214` | `%0A` などが制御文字に戻る | ドロップしたパスと貼り付けた文字は、送る前に検査する |
+| 低 | `wl_window.c` | クリップボードの相手が応答しないと固まる。書き込み中に相手が閉じると SIGPIPE で落ちうる | SIGPIPE を無視する |
+
+## Dear ImGui v1.93.1-docking
+
+- コミット `144727fad6ded3055d388dadc4072c9c25ee1891`（署名なし）。2014年から続き、活動中。MIT ライセンス。
+- `imstb_truetype.h` は 1.27 と名乗るが、複合字形の処理を含め、違いは表記とコメントだけで本家 1.28 と同じ（突き合わせ済み）。
+- 内蔵フォントのデータは2件とも通常の TrueType だった。
+- examples にはビルド済みの `glfw3.lib` があるので入れない。
+
+| 重さ | 場所 | 内容 | 対策 |
+|---|---|---|---|
+| 高 | `imstb_truetype.h` | フォントの範囲検査をしないと明記されている。壊れたフォントで範囲外を読む | OS に導入済みのフォントだけを読む。端末の出力で指定させない |
+| 中 | `imgui.cpp:22240` `:22257` | リンクを開くとプロセスを起動する（確認済み） | `IMGUI_DISABLE_DEFAULT_SHELL_FUNCTIONS`。定義すれば完全に消える |
+| 中 | `imgui.cpp:1763` | 作業フォルダの `imgui.ini` を読み書きする。壊れた ini で停止や不正アクセスがありうる | `io.IniFilename = NULL`。配置（P4）は設定フォルダの絶対パスで扱う |
+| 中 | 全体 | 大きさの検査を assert に頼っている | 配布は **`ReleaseSafe`**。`ReleaseFast` と `ReleaseSmall` では assert が消える（Zig 0.17.1 で確認） |
+| 中 | `imgui_widgets.cpp` | `Text()` などは書式文字列を取る。`##` 以降は表示されない | 外から来た文字は `TextUnformatted`。タブ名は制御文字と `##` を除き、`###tab<番号>` を付ける |
+| 低 | `imgui.cpp:2798` | 終端を渡さないと、壊れた UTF-8 で NUL を越えて読みうる | 文字列は必ず終端を渡す |
+
+`imconfig.h` で定義するもの:
+`IMGUI_USE_WCHAR32` `IMGUI_DISABLE_DEFAULT_SHELL_FUNCTIONS` `IMGUI_DISABLE_WIN32_DEFAULT_IME_FUNCTIONS`
+`IMGUI_DISABLE_OBSOLETE_FUNCTIONS` `IMGUI_DISABLE_DEMO_WINDOWS`。
+実行時は `io.LogFilename = NULL` とし、`NavEnableGamepad` は立てない（立てなければ GLFW のジョイスティック処理を呼ばない。確認済み）。
+
+## Symbols Nerd Font Mono 3.5.1
+
+- `NerdFontsSymbolsOnly.zip` の SHA-256 は `fdca3682534f6f65e1ccb2345b0362ccf67d9b8eca7c8025330946e93e2473bc`。API と `SHA-256.txt` の両方に一致。
+- `SymbolsNerdFontMono-Regular.ttf` は 2,610,012 バイト、SHA-256 は `fe471e538392f51910faab985fa8e192a39dd3426125edd15b71b3680df0e749`。
+- 全表のチェックサムが一致。隠れたデータなし。字形 10,627 個に範囲の異常なし。`fpgm` と `prep` の表はない。
+- 文字は 10,624 個で、私用領域以外は U+23FB–23FE、2630、2665、26A1、276C–2771、2B58。
+- 同梱の `LICENSE` は Nerd Fonts 自体の MIT だけ。元のアイコン集は CC BY 4.0（Codicons、Font Awesome）、
+  OFL 1.1（Pomicons、Weather Icons）、Apache 2.0（Material Design）、MIT、Unlicense。
+  **配布するなら、出典の一覧と各ライセンス文を添える**。README の表が元になる。
+
+## libvterm（neovim fork）
+
+- コミット `934bc2fbf21800ac3458a499df8820ca5fb45fd3`（署名は有効）。MIT ライセンス。
+- **リポジトリは凍結済み**（最終更新 2026-06-19）。README に「Neovim では使っていない。本体に取り込んだ」とある。
+- Neovim の開発版（2026-12-28 時点の master）は本体の libvterm もやめ、libghostty-vt 1.1.0 に移っている。
+- 原作 0.3.3 とは、`parser.c` `encoding.c` `vterm.c` `pen.c` `unicode.c` が同一。欠陥は原作から引き継いだもの。
+
+確保領域の前後に番兵を置いた試験プログラムで、次の8件を再現した（Windows、Zig 0.17.1）。
+1〜7 は Vim が同梱の libvterm で直して公開しているが、この版には入っていない。
+
+| | 種類 | Vim の修正 |
+|---|---|---|
+| 1 | 引数の多すぎる CSI で、配列の外に書く | 9.2.0279 |
+| 2 | 文字を出す前の REP で、止まらなくなる | 9.2.0989 |
+| 3 | C1 の文字で、幅が負になる | 番号は未確認（今のソースでは直っている） |
+| 4 | 途中で切れた UTF-8 で、確保領域の外に書く | 8.0.1467 |
+| 5 | スクロール範囲を残して縮めると、異常終了する | 9.2.0990 |
+| 6 | 縮めた後にカーソルを復元すると、画面の外に出る | 9.2.1393 |
+| 7 | 途中で切れた文字列の長さが、桁あふれする | 9.2.1541 |
+| 8 | `resize` の通知先を登録せずに広げると、確保領域の外に書く | なし（使う側で避けられる） |
+
+古くからある欠陥が、短時間の通読でこれだけ見つかった。ほかにも残っていると考えるべきである。
+
+**決定（2026-12-28）**: 採用せず、VT コアは Zig で自作する。
+
+## 未監査
+
+ConPTY パッケージ（P0 の残り）。

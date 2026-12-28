@@ -28,12 +28,12 @@ oretty（オレッティ）は、Linux（Wayland）と Windows で動く自作�
 | D2 | フロント | GLFW 3.5.1 + Dear ImGui 1.93.1（docking） | タブと分割は ImGui の DockSpace に任せる |
 | D3 | 描画 | OpenGL 3.3、`ImDrawList` で描く | 自前シェーダーなしで始められる。遅ければ D3 だけ差し替える |
 | D4 | フォント | 記号用の Nerd Font を内蔵し、文字は環境の等幅フォントを使う。描画は ImGui の動的アトラス | どの環境でもアイコンが出る。必要な字形だけ実行時に載る。6章 |
-| D5 | VT コア | `VtCore` 境界の裏に置く。第一候補は libvterm（neovim fork） | 4章を参照。libghostty-vt は保留 |
+| D5 | VT コア | **Zig で自作**し、`VtCore` 境界の裏に置く | libvterm は監査で不可、libghostty-vt は保留（4章）。境界検査が効き、文字幅も自分で決められる |
 | D6 | Kitty 画像 | VT コアの手前で APC を切り出し、自前で処理 | コアに依存しない。画像とカーソル移動の順序を保てる |
 | D7 | 日本語入力 | 自前 SKK。キーと動作は DDSKK の既定に準拠。OS の IME は無効化 | GLFW 3.5.1 に IME 用 API がないことが問題にならなくなる |
 | D8 | Windows PTY | Microsoft 配布の `conpty.dll` + `OpenConsole.exe` を同梱 | OS 標準の ConPTY は Kitty 画像の APC を捨てる |
 | D9 | PNG デコード | 自作（展開は `std.compress`） | 依存を増やさない。Kitty の `f=100` に必要 |
-| D10 | グリッド | 自前で持つ。libvterm は State 層だけを使い、Screen 層は使わない | スクロールと消去の通知は State 層にしかない。文字と画像を同じ行番号で管理できる |
+| D10 | グリッド | VT コアから分けて持つ。コアは変化を通知するだけ | 文字と画像を同じ行番号で管理できる。コアを差し替えても残る |
 | D11 | 設定 | TOML。読み取りは自作 | Lua は依存が増え、設定がコード実行になる。操作を Action として分けるので、後から足せる |
 
 ### 名前の使い方
@@ -80,7 +80,8 @@ src/
   app/                window, tabs, input_router, action, keymap, default_keys.toml,
                       config, toml, problems, line_edit
   pty/                pty.zig（共通IF）, posix.zig, conpty.zig
-  vt/                 core.zig（境界）, libvterm.zig, splitter.zig, grid.zig, key_encoder.zig
+  vt/                 core.zig（境界）, parser.zig, state.zig, width.zig, splitter.zig, grid.zig,
+                      key_encoder.zig
   font/               locate_linux.zig, locate_windows.zig, embedded.zig
   gfx/                kitty.zig, png.zig, image_layer.zig
   skk/                engine.zig, romaji.zig, kana.zig, dict.zig, user_dict.zig,
@@ -106,17 +107,28 @@ third_party/          バージョン固定したソース。監査記録は thi
 
 | 対象 | 固定する版 | 状態 | 分かっていること |
 |---|---|---|---|
-| GLFW | 3.5.1 `d9d6f0f1` | **一次確認済み・監査未完** | 不審語句なし。外部通信やプロセス起動は見当たらない |
-| Dear ImGui | v1.93.1-docking `144727fa` | **一次確認済み・監査未完** | MIT。不審語句なし。リンクを開く関数だけがプロセスを起動するので `IMGUI_DISABLE_DEFAULT_SHELL_FUNCTIONS` で無効にする |
-| libvterm（neovim fork） | `934bc2fb` | **一次確認済み・監査未完** | MIT、C 約6,600行。不審語句なし。動作は未検証 |
+| GLFW | 3.5.1 `d9d6f0f1` | **監査済み・採用可** | 条件は下の「採用の条件」 |
+| Dear ImGui | v1.93.1-docking `144727fa` | **監査済み・採用可** | MIT。条件は下の「採用の条件」 |
+| libvterm（neovim fork） | `934bc2fb` | **監査済み・不採用** | 端末の出力だけでメモリを壊せる欠陥を再現した。リポジトリは凍結済み。代わりに自作する（D5） |
 | libghostty-vt | vt-1.1.0 `58deb5fb` | **保留（現状は採用不可）** | 下記 |
 | ConPTY パッケージ | 1.25 系以降 | **未監査** | Microsoft 配布、MIT。入手できず中身は未確認 |
-| Nerd Fonts（Symbols Only、Mono） | 3.5.1 | **未監査** | 配布物は MIT 表記だが、元のアイコン集ごとに別ライセンスがある。`LICENSE` も同梱する。入手元のハッシュを照合する |
+| Nerd Fonts（Symbols Only、Mono） | 3.5.1 | **監査済み・採用可** | ハッシュ照合済み。元のアイコン集ごとに別ライセンスがあるので、出典の一覧と各ライセンス文を添える |
 | DDSKK | `e8bf68b2` | 組み込まない | 動作の確認にだけ使う資料。GPL なので、コードや表を写さず動作仕様から書く |
 | SKK 辞書 | — | 同梱しない | SKK-JISYO.L は GPL v2 以降。利用者が用意したファイルを読む |
 
-一次確認は語句と危険な関数の検索まで。**不可視文字（双方向制御文字など）の検査とコードの通読は未実施**。
-終わるまで `third_party/` に入れない。
+監査の範囲、見つかった問題、ハッシュは `third_party/AUDIT.md` にある。
+**通読していないファイル（X11、Cocoa、`imgui_demo.cpp`、examples など）は `third_party/` に入れない**。版を上げるときは差分を監査する。
+
+### 採用の条件
+
+- **配布は `ReleaseSafe` でビルドする**。ImGui は検査を assert に頼り、`ReleaseFast` と `ReleaseSmall` では assert が消える。
+- `imconfig.h` で `IMGUI_USE_WCHAR32` `IMGUI_DISABLE_DEFAULT_SHELL_FUNCTIONS` `IMGUI_DISABLE_WIN32_DEFAULT_IME_FUNCTIONS` `IMGUI_DISABLE_OBSOLETE_FUNCTIONS` `IMGUI_DISABLE_DEMO_WINDOWS` を定義する。
+- `io.IniFilename` と `io.LogFilename` は `NULL`。既定では作業フォルダの `imgui.ini` を読み書きする。
+- Windows では `glfwInit` より前に `SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_DEFAULT_DIRS)` を呼ぶ。
+- GLFW のジョイスティックとゲームパッドの API を呼ばない。ImGui の `NavEnableGamepad` も立てない。
+- Linux では SIGPIPE を無視する。ファイルのドロップは、GLFW の `init.c:202` を直すまで受けない。
+- 端末から来た文字は `TextUnformatted` に終端付きで渡す。タブ名は制御文字と `##` を除き、`###tab<番号>` を付ける。
+- 読むフォントは OS に導入済みのものだけ。端末の出力で指定させない。
 
 ### libghostty-vt を保留にした理由
 
@@ -125,6 +137,8 @@ third_party/          バージョン固定したソース。監査記録は thi
 AI エージェントに依頼とは別のこと（自嘲文を書いたファイルを差分に加える）をさせる記述がある。
 AI 製の投稿を防ぐ目的と思われ、ライブラリのコードに害があるという意味ではない。
 それでも利用者の依頼を AI に曲げさせる文なので、採用の方針の「痕跡」に当たると判断した。
+
+2026-12-28 時点の Neovim の開発版は、libvterm をやめて libghostty-vt 1.1.0 を使っている。実績は増えたが、上の判断は変わらない。
 
 この判断を見直すときは、D5 を libghostty-vt に変える。
 その場合、D6 と D10 の自前処理、キー変換の多くが不要になる。
@@ -140,7 +154,7 @@ VtCore はバイト列を解釈して「何が起きたか」を通知するだ�
 
 ```zig
 pub const VtCore = struct {
-    // 実体は libvterm.zig（State 層）。差し替えはこの型の裏だけで済ませる
+    // 実体は parser.zig と state.zig。差し替えはこの型の裏だけで済ませる
     pub fn write(self: *VtCore, bytes: []const u8) void;
     pub fn resize(self: *VtCore, cols: u16, rows: u16) void;
     pub fn modes(self: *const VtCore) Modes; // bracketed paste, mouse, alt screen ...
@@ -150,8 +164,8 @@ pub const VtCore = struct {
 pub const Event = union(enum) {
     put: struct { pos: Pos, text: []const u21, width: u2 },
     move_cursor: Pos,
-    scroll: struct { rect: Rect, down: i32, right: i32 }, // libvterm の scrollrect
-    erase: struct { rect: Rect, selective: bool },         // 同 erase
+    scroll: struct { rect: Rect, down: i32, right: i32 }, // 範囲内の移動
+    erase: struct { rect: Rect, selective: bool },         // selective は保護された文字を残す
     pen: PenAttr,
     prop: TermProp, // タイトル、カーソル形状、代替画面など
     bell,
@@ -172,7 +186,17 @@ Grid の責務:
 
 **文字幅**: 曖昧幅（`…` `○` など）は既定で1、設定で2にできる。
 Windows では ConPTY 側の幅計算とも揃える必要がある（`PSEUDOCONSOLE_GLYPH_WIDTH_*`、`PSEUDOCONSOLE_AMBIGUOUS_IS_WIDE`）。
-絵文字の結合など新しい Unicode の幅は、libvterm だけでは足りない見込み。
+幅の表は `width.zig` に置き、Unicode の公開データから作る。データを取り込む前に4章の表へ行を加える。
+
+### VT コアの作り方
+
+- `parser.zig` はバイト列を制御列に分けるだけ、`state.zig` はその意味（カーソル、範囲、モード、文字集合）を扱う。
+- ECMA-48 と xterm の制御列の文書から書く。libvterm などのコードは写さない。
+- **入力はすべて信用しない**。引数の数、数値、文字列の長さ、結合文字の数に上限を置き、超えた分は捨てる。桁あふれは飽和させる。
+- カーソルと範囲は、操作のたびに画面内へ収める。画面の大きさを変えたときは、保存済みカーソルとスクロール範囲も収める。
+- Grid に渡す位置と範囲は、必ず画面内にする。幅 0 や負の文字でカーソルを動かさない。
+- クリップボードの読み出し（OSC 52 の問い合わせ）には応えない。
+- `third_party/AUDIT.md` にある libvterm の欠陥8件を、最初の回帰テストにする。
 
 ## 6. フォント
 
@@ -437,7 +461,7 @@ APC より前のバイトを VtCore に渡し切ってから画像を処理し�
 | **P4** | タブと分割、SKK の残り | 分割の配置が次回起動時に戻る。辞書登録、補完、接頭辞・接尾辞、数値変換、`@`、`\` |
 | **P5** | 仕上げ | 幅変更時の折り返し直し、プレースホルダ、Kitty キーボード、色付き絵文字の要否を判断 |
 
-P1 は GLFW、ImGui、libvterm、Nerd Fonts の監査が終われば始められる。P2 の画面への組み込みは P1 の後になる。`skk/`、`gfx/png.zig`、`app/toml.zig`、`app/keymap.zig` は外部依存がないので、**P0 と並行して着手できる**。
+GLFW、ImGui、Nerd Fonts の監査は済み。P1 はすべて始められる。P2 の画面への組み込みは P1 の後になる。`skk/`、`vt/`、`gfx/png.zig`、`app/toml.zig`、`app/keymap.zig` は外部依存がないので、**P0 と並行して着手できる**。
 
 ## 12. テスト
 
@@ -446,7 +470,7 @@ P1 は GLFW、ImGui、libvterm、Nerd Fonts の監査が終われば始められ
 - `vt/grid`: スクロール、消去、代替画面の後も、画像と選択範囲が正しい行を指すこと
 - `vt/splitter`: 同じ入力をあらゆる位置で分割しても結果が同じ
 - `gfx/png`, `gfx/kitty`, 辞書の読み込み: 壊れた入力でも落ちないことをファズテストで確認
-- `vt/`: バイト列とグリッドの期待値を比べる
+- `vt/`: バイト列とグリッドの期待値を比べる。任意のバイト列と大きさの変更を混ぜたファズテストで、落ちず、止まらず、位置が画面内に収まること
 - 実機: 両 OS で `cat 巨大ファイル` 中の Ctrl+C、タブを閉じたとき子プロセスが残らないこと
 
 ## 13. ビルド

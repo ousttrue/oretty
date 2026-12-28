@@ -5,6 +5,8 @@ test {
     _ = @import("app/config.zig");
     _ = @import("app/keymap.zig");
     _ = @import("app/toml.zig");
+    _ = @import("pty/command.zig");
+    _ = @import("pty/pty_test.zig");
     _ = @import("skk/dict.zig");
     _ = @import("skk/dictionaries.zig");
     _ = @import("skk/encoding.zig");

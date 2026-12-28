@@ -8,7 +8,7 @@ oretty（オレッティ）は、Linux（Wayland）と Windows で動く自作�
 名前は「俺の tty」から。私用なので、自分の使い方に合うことを汎用性より優先する。
 この文書が設計の正とする。実装と食い違ったら、先にここを直す。
 
-**現状（2026-12-28）**: あるのは `app/` の `toml` `action` `keymap` `config` `problems` と、`skk/` の `engine` `romaji` `kana` `dict` `user_dict` `dictionaries` `encoding`、`vt/` の `core` `parser` `state` `grid` `line` `width`（仮の判定）、それらのテストだけ。実行ファイルはまだない。3章の構成は予定の形。
+**現状（2026-12-28）**: あるのは `app/` の `toml` `action` `keymap` `config` `problems` と、`skk/` の `engine` `romaji` `kana` `dict` `user_dict` `dictionaries` `encoding`、`vt/` の `core` `parser` `state` `grid` `line` `width`（仮の判定）、`pty/` の `pty` `command` `posix` `conpty`（今は OS 標準の ConPTY）、それらのテストだけ。実行ファイルはまだない。3章の構成は予定の形。
 
 ## 1. 目標
 
@@ -79,7 +79,7 @@ src/
   main.zig            起動、イベントループ
   app/                window, tabs, input_router, action, keymap, default_keys.toml,
                       config, toml, problems, line_edit
-  pty/                pty.zig（共通IF）, posix.zig, conpty.zig
+  pty/                pty.zig（待ち行列とスレッド）, command.zig（シェルと環境変数）, posix.zig, conpty.zig
   vt/                 core.zig（境界）, parser.zig, state.zig, width.zig, splitter.zig, grid.zig,
                       line.zig（1行分のセル）, key_encoder.zig
   font/               locate_linux.zig, locate_windows.zig, embedded.zig
@@ -92,7 +92,7 @@ third_party/          バージョン固定したソース。監査記録は thi
 
 ### 守ること
 
-- **スレッド**: VT コア、画像、SKK、ImGui に触るのはメインスレッドだけ。別スレッドは PTY の読み取りだけを行う。
+- **スレッド**: VT コア、画像、SKK、ImGui に触るのはメインスレッドだけ。別スレッドは PTY の読み取り、書き込み、子の終了待ちだけを行う。
 - **待機**: 何も起きていなければ `glfwWaitEventsTimeout` で眠る。毎フレーム描き続けない。
 - **1フレームの処理量に上限を置く**: `cat 巨大ファイル` の最中でも入力と描画が止まらないようにする。
 - **キーを直書きしない**: キー判定は必ず `keymap` を通して Action に変換する。`if (key == .j)` のような分岐を書かない。
@@ -453,6 +453,11 @@ APC より前のバイトを VtCore に渡し切ってから画像を処理し�
 
 - **Linux**: `posix_openpt` 系と `setsid`、`TIOCSCTTY`、`TIOCSWINSZ`。画素サイズも設定する（画像アプリが参照する）。
 - **Windows**: パイプ2本で同期読み取り。終了時は、読み取りを続けながら擬似コンソールを閉じる。先に読み取りを止めると固まることがある。
+  孫のプロセスが残ると読み書きが戻らないので、`CancelSynchronousIo` で中断する。起動前に「Ctrl+C を無視する」設定を戻す（子に引き継がれるため）。
+- 出力の待ち行列は 256 KiB。いっぱいなら読み取りを止め、シェルを待たせる。入力の書き込みではメインスレッドを待たせない。
+- シェルが終わったら、残りの出力を受け取ってから終了とする。裏のプロセスが端末を持ち続けても、待ち続けない。
+- 閉じるときは終わるよう伝え、0.5秒たっても残っていれば強制終了する。
+- `terminal.shell` のコマンドは、絶対パスか PATH の絶対パスからだけ探す。作業フォルダは探さない。
 - `TERM=xterm-256color`、`COLORTERM=truecolor`、`TERM_PROGRAM=oretty`。独自の terminfo は作らない。
 - リサイズは連続イベントをまとめてから送る。
 - GLFW は `GLFW_PLATFORM_WAYLAND` を明示する。XWayland に黙って落とさない。
@@ -477,6 +482,7 @@ GLFW、ImGui、Nerd Fonts の監査は済み。P1 はすべて始められる。
 - `vt/grid`: スクロール、消去、代替画面の後も、画像と選択範囲が正しい行を指すこと
 - `vt/splitter`: 同じ入力をあらゆる位置で分割しても結果が同じ
 - `gfx/png`, `gfx/kitty`, 辞書の読み込み: 壊れた入力でも落ちないことをファズテストで確認
+- `pty/`: 本物のシェルを動かす。閉じるときに待たされないこと、終わる直前の出力が欠けないこと
 - `vt/`: バイト列とグリッドの期待値を比べる。任意のバイト列と大きさの変更を混ぜたファズテストで、落ちず、止まらず、位置が画面内に収まること
 - 実機: 両 OS で `cat 巨大ファイル` 中の Ctrl+C、タブを閉じたとき子プロセスが残らないこと
 

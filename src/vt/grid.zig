@@ -11,6 +11,8 @@ const core = @import("core.zig");
 const line_mod = @import("line.zig");
 pub const Line = line_mod.Line;
 const Row = line_mod.Row;
+const reflow_mod = @import("reflow.zig");
+const Flow = reflow_mod.Flow;
 
 /// line は行の通し番号
 pub const Place = struct {
@@ -69,6 +71,10 @@ pub const Grid = struct {
     max_history: usize,
     pen: core.Pen = .{},
     marks: std.ArrayList(Mark) = .empty,
+    /// 直前の通知で並べ直したときの、通常画面の行の移り先
+    moved: std.ArrayList(reflow_mod.Piece) = .empty,
+    /// 並べ直した行より下の、空の行の移り先
+    moved_rest: struct { old: u64, new: u64 } = .{ .old = 0, .new = 0 },
     /// 中身が変わるたびに増える。描き直しの判断に使う
     revision: u64 = 0,
 
@@ -87,15 +93,17 @@ pub const Grid = struct {
         self.clearHistory();
         self.history.deinit(self.gpa);
         self.marks.deinit(self.gpa);
+        self.moved.deinit(self.gpa);
         self.* = undefined;
     }
 
     /// 画面に関わる通知を反映する。返事、ベル、タイトルなどは無視する
     pub fn apply(self: *Grid, event: core.Event) void {
+        if (self.moved.items.len > 0) self.moved.clearAndFree(self.gpa);
         switch (event) {
             .put => |p| self.put(p.pos, p.text, p.width),
-            .wrap => |row| if (row < self.size.rows) {
-                self.active().rows[row].wrapped = true;
+            .wrap => |w| if (w.row < self.size.rows) {
+                self.active().rows[w.row].wrapped = w.on;
             },
             .scroll => |s| self.scroll(s.rect, s.up, s.left),
             .erase => |e| self.erase(e.rect, e.selective),
@@ -112,7 +120,7 @@ pub const Grid = struct {
                 },
                 else => return,
             },
-            .resize => |r| self.resize(r.size, r.up_primary, r.up_alternate),
+            .resize => |r| self.resize(r.size, r.up_primary, r.up_alternate, r.cursor),
             .bell, .reply => return,
         }
         self.revision +%= 1;
@@ -230,7 +238,6 @@ pub const Grid = struct {
         if (pos.row >= self.size.rows or @as(u32, pos.col) + width > self.size.cols) return;
         const row = &self.active().rows[pos.row];
         row.put(self.gpa, pos.col, text, width, self.pen);
-        if (pos.col + width == self.size.cols) row.wrapped = false;
     }
 
     fn valid(self: *const Grid, r: core.Rect) bool {
@@ -346,17 +353,211 @@ pub const Grid = struct {
         while (self.history.popFront()) |l| l.free(self.gpa);
     }
 
-    fn resize(self: *Grid, size: core.Size, up_primary: u16, up_alternate: u16) void {
+    fn resize(self: *Grid, size: core.Size, up_primary: u16, up_alternate: u16, cursor: *core.Reflowed) void {
         if (size.cols == 0 or size.rows == 0) return;
         // 失敗したら元の大きさのまま続ける。はみ出す通知は、受け取るときに捨てる
         // 片方だけ広がることもあるので、今の幅より狭い行は作らない
         const room: core.Size = .{ .cols = @max(size.cols, self.size.cols), .rows = size.rows };
         self.primary.grow(self.gpa, room) catch return;
         self.alternate.grow(self.gpa, room) catch return;
-        const old_rows = self.size.rows;
-        self.shrink(&self.primary, old_rows, size.rows, up_primary);
-        self.shrink(&self.alternate, old_rows, size.rows, up_alternate);
+        const old = self.size;
+        self.shrink(&self.alternate, old.rows, size.rows, up_alternate);
+        if (self.reflow(size, cursor)) |_| {
+            cursor.done = true;
+        } else |_| {
+            // メモリが足りなければ、はみ出した分を隠すだけにする
+            self.moved.clearAndFree(self.gpa);
+            self.shrink(&self.primary, old.rows, size.rows, up_primary);
+        }
         self.size = size;
+    }
+
+    // ---- 並べ直し ----
+
+    /// 通常画面と履歴を、新しい大きさに並べ直す。失敗したら、何も変えない。
+    ///
+    /// 画面と履歴は、折り返しがつながっていても別々に並べ直す。画面の一番上の行は
+    /// いつも行の先頭から始まる。ConPTY は履歴を知らず、画面だけを並べ直すため。
+    fn reflow(self: *Grid, size: core.Size, cursor: *core.Reflowed) Allocator.Error!void {
+        const old_oldest = self.primary.base - self.history.len;
+        const old_base = self.primary.base;
+        const old_rows = self.primary.rows;
+        var pieces: std.ArrayList(reflow_mod.Piece) = .empty;
+        defer pieces.deinit(self.gpa);
+        var flow: Flow = .{ .gpa = self.gpa, .cols = size.cols, .pieces = &pieces };
+        defer flow.deinit();
+
+        // 画面。中身のある最後の行か、カーソルの行まで
+        var height: usize = self.size.rows;
+        while (height > @as(usize, cursor.pos.row) + 1) : (height -= 1) {
+            const l = old_rows[height - 1].line(self.size.cols);
+            if (l.wrapped or reflow_mod.contentLength(l) > 0) break;
+        }
+        var limit: u64 = std.math.maxInt(u64);
+        for (old_rows[0..height], 0..) |*row, i| {
+            const l = row.line(self.size.cols);
+            var length = reflow_mod.contentLength(l);
+            // カーソルの前の空白は中身とみなす
+            if (i == cursor.pos.row) length = @max(length, @as(usize, cursor.pos.col) + 1);
+            try flow.add(l, i, length);
+            if (i == cursor.pos.row) {
+                // これより下に続きすぎると、カーソルの行が上へ流れ出てしまう
+                limit = locate(pieces.items, i, cursor.pos.col, size.cols).?.line + size.rows;
+            }
+            if (flow.made >= limit) break;
+        }
+        try flow.end(false);
+        while (flow.made > limit) : (flow.made -= 1) {
+            var row = flow.out.popBack().?;
+            row.deinit(self.gpa);
+        }
+        const up: u64 = flow.made -| size.rows;
+
+        const rows = try self.gpa.alloc(Row, size.rows);
+        errdefer self.gpa.free(rows);
+        @memset(rows, .{});
+        errdefer for (rows) |*row| row.deinit(self.gpa);
+        // 足りない分だけ、空の行を作る
+        for (rows[@intCast(flow.made - up)..]) |*row| try row.ensure(self.gpa, size.cols);
+        try self.moved.ensureTotalCapacity(self.gpa, self.history.len + pieces.items.len);
+
+        // ここから先は失敗しない。履歴は、足りなければ諦める
+        var made: u64 = 0;
+        if (self.size.cols != size.cols) {
+            made = self.reflowHistory(size.cols, old_oldest);
+        } else for (0..self.history.len) |i| {
+            self.moved.appendAssumeCapacity(.{ .old_line = old_oldest + i, .new_line = old_oldest + i, .old_col = 0, .new_col = 0 });
+            made += 1;
+        }
+        const base = old_oldest + made;
+        for (pieces.items) |p| {
+            // メモリが足りなければ、その行の目印は失効する
+            self.moved.append(self.gpa, .{
+                .old_line = old_base + p.old_line,
+                .new_line = base + p.new_line,
+                .old_col = p.old_col,
+                .new_col = p.new_col,
+            }) catch break;
+        }
+        self.moved_rest = .{ .old = old_base + height, .new = base + flow.made };
+
+        self.primary.base = base;
+        self.size.cols = size.cols; // pushHistory が使う
+        for (0..@intCast(up)) |_| {
+            var row = flow.out.popFront().?;
+            defer row.deinit(self.gpa);
+            self.pushHistory(&row);
+            self.primary.base += 1;
+        }
+        var n: usize = 0;
+        while (flow.out.popFront()) |row| : (n += 1) rows[n] = row;
+        for (old_rows) |*row| row.deinit(self.gpa);
+        self.gpa.free(old_rows);
+        self.primary.rows = rows;
+
+        const last = self.primary.base + size.rows;
+        for (self.marks.items) |*m| switch (m.*) {
+            .live => |*live| if (!live.alternate) {
+                const place = self.movedTo(live.place, size.cols);
+                if (place != null and place.?.line < last) live.place = place.? else m.* = .lost;
+            },
+            else => {},
+        };
+        cursor.pos = self.screenPos(old_base, cursor.pos, size);
+        cursor.saved = self.screenPos(old_base, cursor.saved, size);
+        // 文字の右隣にいるはずなので、右端でなければ1つ進める
+        if (cursor.pending_wrap and cursor.pos.col + 1 < size.cols) {
+            cursor.pos.col += 1;
+            cursor.pending_wrap = false;
+        }
+    }
+
+    /// 上へ流れ出ていれば、画面の左上
+    fn screenPos(self: *const Grid, old_base: u64, pos: core.Pos, size: core.Size) core.Pos {
+        const place = self.movedTo(.{ .line = old_base + pos.row, .col = pos.col }, size.cols) orelse return .{};
+        if (place.line < self.primary.base) return .{};
+        return .{ .row = @intCast(@min(place.line - self.primary.base, size.rows - 1)), .col = place.col };
+    }
+
+    /// 履歴を並べ直し、できた行の数を返す。行の番号は first から付け直す
+    fn reflowHistory(self: *Grid, cols: u16, first: u64) u64 {
+        var old = self.history;
+        self.history = .empty;
+        defer old.deinit(self.gpa);
+        var flow: Flow = .{ .gpa = self.gpa, .cols = cols, .pieces = &self.moved };
+        defer flow.deinit();
+        const count = old.len;
+        for (0..count) |i| {
+            const l = old.popFront().?;
+            self.reflowLine(&flow, l, first + i, i + 1 == count, first) catch {
+                // 番号を連続させるため、まとめて諦める
+                while (old.popFront()) |rest| rest.free(self.gpa);
+                self.clearHistory();
+                self.moved.clearRetainingCapacity();
+                break;
+            };
+        }
+        return flow.made;
+    }
+
+    /// l を引き取る
+    fn reflowLine(self: *Grid, flow: *Flow, l: Line, number: u64, last: bool, first: u64) Allocator.Error!void {
+        const length = reflow_mod.contentLength(l);
+        // ほとんどの行は短く、そのまま使える
+        if (!flow.open and !l.wrapped and l.cells.len <= flow.cols) {
+            errdefer l.free(self.gpa);
+            try self.moved.append(self.gpa, .{ .old_line = number, .new_line = first + flow.made, .old_col = 0, .new_col = 0 });
+            try self.keepHistory(l);
+            flow.made += 1;
+            return;
+        }
+        defer l.free(self.gpa);
+        const from = self.moved.items.len;
+        try flow.add(l, number, length);
+        if (last) try flow.end(l.wrapped);
+        for (self.moved.items[from..]) |*p| p.new_line += first;
+        while (flow.out.popFront()) |r| {
+            var row = r;
+            defer row.deinit(self.gpa);
+            const made = try row.line(flow.cols).dupe(self.gpa);
+            errdefer made.free(self.gpa);
+            try self.keepHistory(made);
+        }
+    }
+
+    /// 成功したら l を引き取る
+    fn keepHistory(self: *Grid, l: Line) Allocator.Error!void {
+        try self.history.pushBack(self.gpa, l);
+        if (self.history.len > self.max_history) self.history.popFront().?.free(self.gpa);
+    }
+
+    /// 直前の通知で並べ直したときの、通常画面の位置の移り先。並べ直していなければ、そのまま。
+    /// 行がなくなっていれば null。次の通知を反映するまで有効
+    pub fn follow(self: *const Grid, place: Place) ?Place {
+        if (self.moved.items.len == 0) return place;
+        return self.movedTo(place, self.size.cols);
+    }
+
+    fn movedTo(self: *const Grid, place: Place, cols: u16) ?Place {
+        if (place.line >= self.moved_rest.old) {
+            return .{ .line = self.moved_rest.new + (place.line - self.moved_rest.old), .col = @min(place.col, cols - 1) };
+        }
+        return locate(self.moved.items, place.line, place.col, cols);
+    }
+
+    fn locate(pieces: []const reflow_mod.Piece, line_number: u64, col: u16, cols: u16) ?Place {
+        var low: usize = 0;
+        var high = pieces.len;
+        while (low < high) {
+            const middle = low + (high - low) / 2;
+            const p = pieces[middle];
+            const after = p.old_line > line_number or (p.old_line == line_number and p.old_col > col);
+            if (after) high = middle else low = middle + 1;
+        }
+        if (low == 0) return null;
+        const p = pieces[low - 1];
+        if (p.old_line != line_number) return null;
+        return .{ .line = p.new_line, .col = @min(@as(u32, p.new_col) + (col - p.old_col), cols - 1) };
     }
 
     fn shrink(self: *Grid, screen: *Screen, old: u16, new: u16, up: u16) void {

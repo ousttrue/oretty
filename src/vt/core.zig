@@ -57,12 +57,24 @@ pub const Prop = union(enum) {
     cursor_shape: ?CursorShape,
 };
 
+/// 通常画面のカーソル。中身がどこへ移るかは、画面を持つ側しか知らない
+pub const Reflowed = struct {
+    /// 変える前の位置で届く。並べ直したら、新しい位置を書く
+    pos: Pos,
+    /// 行末に文字を置いた直後で、次の文字は折り返す
+    pending_wrap: bool,
+    /// DECSC で保存した位置
+    saved: Pos,
+    /// 並べ直したら true にする
+    done: bool = false,
+};
+
 /// スライスは呼び出しの間だけ有効
 pub const Event = union(enum) {
     /// 文字を1つ置く。結合文字が後から届くと、同じ位置にもう一度送る
     put: struct { pos: Pos, text: []const u21, width: u2 },
-    /// この行の続きが次の行にある
-    wrap: u16,
+    /// この行の続きが次の行にあるか。折り返したら true、改行したら false で届く
+    wrap: struct { row: u16, on: bool },
     /// 範囲の中身を上と左へ動かす。負なら下と右。空いた所は今の背景色で消す
     scroll: struct { rect: Rect, up: i32 = 0, left: i32 = 0 },
     /// 今の背景色で消す。selective なら protected の文字を残す
@@ -74,8 +86,9 @@ pub const Event = union(enum) {
     bell,
     /// PTY へ返す
     reply: []const u8,
-    /// 大きさを変える。行を減らすときは、先に各画面を up 行だけ上へ送る
-    resize: struct { size: Size, up_primary: u16, up_alternate: u16 },
+    /// 大きさを変える。行を減らすときは、先に各画面を up 行だけ上へ送る。
+    /// 通常画面は、代わりに中身を並べ直し、移った位置を cursor に書いてもよい
+    resize: struct { size: Size, up_primary: u16, up_alternate: u16, cursor: *Reflowed },
 };
 
 pub const Sink = struct {

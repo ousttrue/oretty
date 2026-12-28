@@ -74,7 +74,11 @@ pub const Images = struct {
                 if (all and !e.selective) layer.eraseScreen(base, grid.size.rows);
             },
             .prop => |prop| if (prop == .alt_screen and prop.alt_screen) self.layers[1].clear(),
-            .clear_scrollback, .resize => self.prune(grid),
+            .resize => {
+                self.layers[0].follow(grid);
+                self.prune(grid);
+            },
+            .clear_scrollback => self.prune(grid),
             else => {},
         }
     }

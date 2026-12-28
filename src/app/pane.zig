@@ -86,6 +86,10 @@ pub const Pane = struct {
         const self: *Pane = @ptrCast(@alignCast(context));
         self.images.applyTo(&self.grid, event);
         switch (event) {
+            .resize => if (self.top) |top| {
+                // 見ていた行を、並べ直した後も一番上に見せる
+                self.top = if (self.grid.follow(.{ .line = top, .col = 0 })) |place| place.line else null;
+            },
             .reply => |bytes| self.shell.write(bytes) catch {},
             .bell => self.bell = true,
             .prop => |prop| switch (prop) {

@@ -5,11 +5,11 @@ const Grid = grid_mod.Grid;
 const testing = std.testing;
 
 /// VtCore と Grid をつないだもの
-const Term = struct {
+pub const Term = struct {
     vt: core.VtCore,
     grid: Grid,
 
-    fn create(gpa: std.mem.Allocator, cols: u16, rows: u16, history: usize) !*Term {
+    pub fn create(gpa: std.mem.Allocator, cols: u16, rows: u16, history: usize) !*Term {
         const self = try testing.allocator.create(Term);
         errdefer testing.allocator.destroy(self);
         const size: core.Size = .{ .cols = cols, .rows = rows };
@@ -23,14 +23,14 @@ const Term = struct {
         grid.apply(event);
     }
 
-    fn destroy(self: *Term) void {
+    pub fn destroy(self: *Term) void {
         self.vt.deinit();
         self.grid.deinit();
         testing.allocator.destroy(self);
     }
 
     /// 行を `|` で区切る。履歴と画面の境目は `#`。空白のセルは `.`、行末の空白は省く。折り返しの印は `~`
-    fn expect(self: *Term, expected: []const u8) !void {
+    pub fn expect(self: *Term, expected: []const u8) !void {
         const g = &self.grid;
         var out: std.ArrayList(u8) = .empty;
         defer out.deinit(testing.allocator);
@@ -52,7 +52,7 @@ const Term = struct {
         try testing.expectEqualStrings(expected, out.items);
     }
 
-    fn expectText(self: *Term, expected: []const u8, from: grid_mod.Place, to: grid_mod.Place) !void {
+    pub fn expectText(self: *Term, expected: []const u8, from: grid_mod.Place, to: grid_mod.Place) !void {
         const text = try self.grid.textAlloc(testing.allocator, from, to);
         defer testing.allocator.free(text);
         try testing.expectEqualStrings(expected, text);
@@ -227,15 +227,11 @@ test "大きさの変更" {
     t.vt.write("1\r\nabcdef\r\n3\r\n4");
     const m = try t.grid.addMark(at(3, 0));
     t.vt.resize(.{ .cols = 3, .rows = 2 });
-    try t.expect("1|abc#3|4");
-    try testing.expectEqual(at(3, 0), t.grid.markPlace(m));
+    try t.expect("1|abc~|def#3|4");
+    try testing.expectEqual(at(4, 0), t.grid.markPlace(m));
     t.vt.resize(.{ .cols = 6, .rows = 3 });
     try t.expect("1|abcdef#3|4|");
-    t.vt.write("\x1b[H12345\x1b[3;1Hx");
-    t.vt.resize(.{ .cols = 3, .rows = 3 });
-    t.vt.write("\x1b[1;2H\x1b[K"); // 隠れている分も消える
-    t.vt.resize(.{ .cols = 6, .rows = 3 });
-    try t.expect("1|abcdef#1|4|x");
+    try testing.expectEqual(at(3, 0), t.grid.markPlace(m));
 }
 
 test "縮めて消えた行は、広げても戻らない" {
@@ -259,7 +255,7 @@ test "色を何度も変えても、属性の表は伸び続けない" {
 }
 
 /// 中身のつじつまが合っていること
-fn checkGrid(g: *const Grid) !void {
+pub fn checkGrid(g: *const Grid) !void {
     for ([_]*const @TypeOf(g.primary){ &g.primary, &g.alternate }) |screen| {
         try testing.expect(screen.rows.len >= g.size.rows);
         for (screen.rows) |*row| {

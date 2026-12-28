@@ -159,6 +159,38 @@ pub const Row = struct {
         }
     }
 
+    /// 別の行の from から to の手前までを、まだ何も書いていない所へ写す。割れた全角文字は空白にする
+    pub fn copy(self: *Row, gpa: Allocator, col: u16, source: Line, from: usize, to: usize) void {
+        const stop = @min(to, source.cells.len);
+        // 同じ属性が続くことが多い
+        var last_style: u16 = 0;
+        var style: u16 = 0;
+        for (from..stop) |i| {
+            var cell = source.cells[i];
+            if (cell.style != last_style) {
+                last_style = cell.style;
+                style = if (cell.style == 0) 0 else self.styleIndex(gpa, source.styles[cell.style - 1]);
+            }
+            cell.style = style;
+            const at = col + i - from;
+            const split = switch (cell.kind) {
+                .narrow => false,
+                .wide => i + 1 >= stop,
+                .tail => i == from,
+            };
+            if (split) cell = .{ .style = style };
+            if (cell.extra) {
+                const rest = source.rest(i);
+                var extra: Extra = .{ .col = @intCast(at), .len = @intCast(rest.len), .text = undefined };
+                @memcpy(extra.text[0..rest.len], rest);
+                self.extras.append(gpa, extra) catch {
+                    cell.extra = false;
+                };
+            }
+            self.cells[at] = cell;
+        }
+    }
+
     pub fn erase(self: *Row, gpa: Allocator, left: u16, right: u16, pen: Pen, selective: bool) void {
         if (left >= right or right > self.cells.len) return;
         self.splitWide(left);

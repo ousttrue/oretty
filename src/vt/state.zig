@@ -85,29 +85,51 @@ pub const State = struct {
         const size = clampSize(requested);
         if (std.meta.eql(size, self.size)) return;
 
-        // カーソルのある行が残るように、はみ出す分を上へ送る
-        const up_active = (self.cursor.row + 1) -| size.rows;
-        self.cursor.row -= up_active;
-        self.saved().cursor.row -|= up_active;
-        var up_primary = up_active;
-        if (self.modes.alt_screen) {
-            // 隠れている通常画面には、戻るときのカーソルが保存してある
-            const row = &self.saved_primary.cursor.row;
-            up_primary = @min(row.*, self.size.rows - 1) + 1 -| size.rows;
-            row.* -= up_primary;
+        const alt = self.modes.alt_screen;
+        // 代替画面の間は、戻るときのカーソルが保存してある
+        var moved: core.Reflowed = if (alt) .{
+            .pos = self.saved_primary.cursor,
+            .pending_wrap = self.saved_primary.pending_wrap,
+            .saved = self.saved_primary.cursor,
+        } else .{ .pos = self.cursor, .pending_wrap = self.pending_wrap, .saved = self.saved_primary.cursor };
+        // 前の大きさの中に収めてから渡す
+        for ([_]*Pos{ &moved.pos, &moved.saved }) |p| {
+            p.* = .{ .row = @min(p.row, self.size.rows - 1), .col = @min(p.col, self.size.cols - 1) };
         }
-        if (self.pending_wrap and size.cols > self.size.cols) self.cursor.col += 1;
-        self.cursor.col = @min(self.cursor.col, size.cols - 1);
-        self.pending_wrap = false;
-        self.cluster_len = 0;
+
+        // 並べ直さない画面では、カーソルのある行が残るように、はみ出す分を上へ送る
+        const up_active = (self.cursor.row + 1) -| size.rows;
+        const up_primary = (moved.pos.row + 1) -| size.rows;
+        const old = self.size;
         self.size = size;
         self.top = 0;
         self.bottom = size.rows;
+        self.cluster_len = 0;
+        // 受け手が途中でカーソルを読んでも、画面内にあるように
+        if (self.pending_wrap and size.cols > old.cols) self.cursor.col += 1;
+        self.cursor = .{ .row = self.cursor.row - up_active, .col = @min(self.cursor.col, size.cols - 1) };
+        self.saved().cursor.row -|= up_active;
+        if (alt) self.saved_primary.cursor.row -|= up_primary;
+        self.pending_wrap = false;
         self.emit(.{ .resize = .{
             .size = size,
             .up_primary = up_primary,
-            .up_alternate = if (self.modes.alt_screen) up_active else 0,
+            .up_alternate = if (alt) up_active else 0,
+            .cursor = &moved,
         } });
+        if (!moved.done) return;
+        const pos: Pos = .{ .row = @min(moved.pos.row, size.rows - 1), .col = @min(moved.pos.col, size.cols - 1) };
+        const pending = moved.pending_wrap and pos.col == size.cols - 1;
+        self.saved_primary.cursor = if (alt) pos else .{
+            .row = @min(moved.saved.row, size.rows - 1),
+            .col = @min(moved.saved.col, size.cols - 1),
+        };
+        if (alt) {
+            self.saved_primary.pending_wrap = pending;
+        } else {
+            self.cursor = pos;
+            self.pending_wrap = pending;
+        }
     }
 
     fn emit(self: *State, event: core.Event) void {
@@ -139,7 +161,7 @@ pub const State = struct {
             0x08 => self.moveTo(self.cursor.row, self.cursor.col -| 1),
             0x09 => self.tabForward(1),
             0x0A, 0x0B, 0x0C => {
-                self.lineFeed();
+                self.lineFeed(false);
                 if (self.modes.newline) self.moveTo(self.cursor.row, 0);
             },
             0x0D => self.moveTo(self.cursor.row, 0),
@@ -168,9 +190,9 @@ pub const State = struct {
             '8' => self.restoreCursor(),
             '=' => self.modes.app_keypad = true,
             '>' => self.modes.app_keypad = false,
-            'D' => self.lineFeed(),
+            'D' => self.lineFeed(false),
             'E' => {
-                self.lineFeed();
+                self.lineFeed(false);
                 self.moveTo(self.cursor.row, 0);
             },
             'H' => self.tabs.set(self.cursor.col),
@@ -307,8 +329,7 @@ pub const State = struct {
 
         if (self.pending_wrap or self.cursor.col + w > cols) {
             if (self.modes.autowrap) {
-                self.emit(.{ .wrap = self.cursor.row });
-                self.lineFeed();
+                self.lineFeed(true);
                 self.cursor.col = 0;
             } else self.cursor.col = cols - w;
         }
@@ -390,7 +411,8 @@ pub const State = struct {
         return @min(self.cursor.row +| n, limit - 1);
     }
 
-    fn lineFeed(self: *State) void {
+    fn lineFeed(self: *State, wrapped: bool) void {
+        self.emit(.{ .wrap = .{ .row = self.cursor.row, .on = wrapped } });
         if (self.cursor.row == self.bottom - 1) {
             self.scrollRows(self.top, self.bottom, 1);
             self.pending_wrap = false;

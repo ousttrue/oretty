@@ -73,9 +73,9 @@ const Screen = struct {
                 if (p.width == 2) self.cells()[p.pos.row][p.pos.col + 1] = tail;
                 self.last_cluster = p.text.len;
             },
-            .wrap => |row| {
-                check(row < self.size.rows);
-                self.wraps += 1;
+            .wrap => |w| {
+                check(w.row < self.size.rows);
+                self.wraps += @intFromBool(w.on);
             },
             .scroll => |s| {
                 self.checkRect(s.rect);

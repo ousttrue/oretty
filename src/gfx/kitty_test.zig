@@ -332,6 +332,19 @@ test "画面を縮めても、広げても、画像は中身と一緒に動く" 
     try f.expectRows(1, 3);
 }
 
+test "幅を変えると、画像は左上の文字と一緒に動く" {
+    var f: Fixture = undefined;
+    try f.init(10);
+    defer f.deinit();
+    f.write("abcdefgh\r\nxy");
+    try f.send("a=T,i=1,q=2", 10, 40);
+    f.vt.resize(.{ .cols = 4, .rows = 6 });
+    try f.expectRows(2, 4);
+    try testing.expectEqual(2, f.active().placements.items[0].col);
+    f.vt.resize(.{ .cols = 10, .rows = 6 });
+    try f.expectRows(1, 3);
+}
+
 test "でたらめな命令と制御列でも落ちない" {
     var f: Fixture = undefined;
     try f.init(5);

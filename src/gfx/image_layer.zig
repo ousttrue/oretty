@@ -3,6 +3,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const core = @import("../vt/core.zig");
+const Grid = @import("../vt/grid.zig").Grid;
 
 /// 1つの画面が持てる画素の合計。超えたら古いものから捨てる
 const max_bytes = 256 * 1024 * 1024;
@@ -236,6 +237,17 @@ pub const Layer = struct {
     /// 画面全体が消された。base は一番上の行の番号
     pub fn eraseScreen(self: *Layer, base: u64, rows: u16) void {
         self.removeWhere(Lines{ .from = @intCast(base), .to = @intCast(base + rows) }, false);
+    }
+
+    /// 画面の幅が変わって文字が並べ直された。左上のセルにあった文字に付いていく
+    pub fn follow(self: *Layer, grid: *const Grid) void {
+        for (self.placements.items) |*p| {
+            // 履歴より上から始まるものは、行の番号が変わらない
+            const line = std.math.cast(u64, p.line) orelse continue;
+            const moved = grid.follow(.{ .line = line, .col = p.col }) orelse continue;
+            p.line = @intCast(moved.line);
+            p.col = moved.col;
+        }
     }
 
     /// oldest より前と、end 以降の行だけにあるものを捨てる

@@ -64,6 +64,7 @@ pub extern fn glfwSetKeyCallback(window: *Window, callback: ?*const KeyFn) ?*con
 pub extern fn glfwSetCharCallback(window: *Window, callback: ?*const CharFn) ?*const CharFn;
 pub extern fn glfwSetMouseButtonCallback(window: *Window, callback: ?*const ButtonFn) ?*const ButtonFn;
 pub extern fn glfwSetCursorPosCallback(window: *Window, callback: ?*const PosFn) ?*const PosFn;
+pub extern fn glfwSetCursorEnterCallback(window: *Window, callback: ?*const FlagFn) ?*const FlagFn;
 pub extern fn glfwSetScrollCallback(window: *Window, callback: ?*const ScrollFn) ?*const ScrollFn;
 pub extern fn glfwSetWindowRefreshCallback(window: *Window, callback: ?*const WindowFn) ?*const WindowFn;
 pub extern fn glfwSetWindowFocusCallback(window: *Window, callback: ?*const FlagFn) ?*const FlagFn;

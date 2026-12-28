@@ -13,6 +13,9 @@ const Action = @import("action.zig").Action;
 const Chord = @import("keymap.zig").Chord;
 const Router = @import("input_router.zig").Router;
 const Pane = @import("pane.zig").Pane;
+const tabs_mod = @import("tabs.zig");
+const Tab = tabs_mod.Tab;
+const Layout = tabs_mod.Layout;
 const locate = @import("../font/locate_windows.zig");
 const font_file = @import("../font/font_file.zig");
 const mouse_encoder = @import("../vt/mouse_encoder.zig");
@@ -27,6 +30,12 @@ const image_view = @import("../ui/image_view.zig");
 
 /// 1回の描画までに反映する出力の上限。大量の出力の最中でも、入力と描画を止めない
 const pump_limit = 128 * 1024;
+/// タブが多くても、1つにつきこれだけは進める
+const pump_least = 32 * 1024;
+/// マウスの操作や配置の変更の後、ImGui の表示が落ち着くまでに描く回数
+const settle_frames = 3;
+/// 枠の端からこの幅までは、境目をつかむ場所かもしれない
+const edge = 8;
 const padding = 2;
 const wheel_lines = 3;
 /// 続けて押したとみなす間隔（秒）
@@ -55,14 +64,26 @@ pub const App = struct {
     router: Router = .{},
     textures: image_view.Cache,
     skk: skk_mod.Skk,
-    pane: ?*Pane = null,
-    /// SKK の候補を消してよいか尋ねている
-    confirming: bool = false,
+    tabs: tabs_mod.Tabs,
+    /// null なら配置を保存しない
+    layout_path: ?[]const u8 = null,
+    /// 一度でもシェルを起動できたか。できなければ、前の配置を残す
+    started: bool = false,
+    /// 最後のタブが閉じた
+    quit: bool = false,
+    /// ImGui に選ばせている途中のタブ
+    want_focus: ?*Tab = null,
+    /// SKK の候補を消してよいか尋ねているタブ
+    confirming: ?*Tab = null,
     focused: bool = true,
     dirty: bool = true,
+    /// 変化がなくても、あと何回描くか
+    settle: u8 = 0,
     wheel_rest: f64 = 0,
     /// 最後に届いた位置
     mouse: [2]f64 = .{ 0, 0 },
+    /// 押したままのボタンを受けているタブ
+    mouse_tab: ?*Tab = null,
     /// 左ボタンで選んでいる最中か
     selecting: bool = false,
     clicks: u8 = 0,
@@ -110,6 +131,7 @@ pub const App = struct {
             .font_arena = undefined,
             .fonts = undefined,
             .textures = .{ .gpa = gpa },
+            .tabs = .{ .gpa = gpa },
             .skk = undefined,
             .font_size = @floatCast(std.math.clamp(config.font.size, min_font_size, max_font_size)),
         };
@@ -120,6 +142,7 @@ pub const App = struct {
         self.applyFontSize();
 
         const dict_path = try config_mod.userDictPath(self.arena.allocator(), builtin.os.tag, env);
+        self.layout_path = try config_mod.layoutPath(self.arena.allocator(), builtin.os.tag, env);
         try self.skk.init(gpa, &config.skk, dict_path);
 
         glfw.glfwSetWindowUserPointer(window, self);
@@ -128,19 +151,21 @@ pub const App = struct {
         _ = glfw.glfwSetCharCallback(window, onChar);
         _ = glfw.glfwSetMouseButtonCallback(window, onButton);
         _ = glfw.glfwSetCursorPosCallback(window, onCursorPos);
+        _ = glfw.glfwSetCursorEnterCallback(window, onEnter);
         _ = glfw.glfwSetScrollCallback(window, onScroll);
         _ = glfw.glfwSetWindowFocusCallback(window, onFocus);
         _ = glfw.glfwSetWindowRefreshCallback(window, onRefresh);
         _ = glfw.glfwSetFramebufferSizeCallback(window, onSize);
         _ = glfw.glfwSetWindowContentScaleCallback(window, onScale);
         self.focused = glfw.glfwGetWindowAttrib(window, glfw.focused) != 0;
-        self.startShell();
+        self.openFirst();
     }
 
     pub fn deinit(self: *App) void {
         // 閉じるのを待たされても、覚えたことは先に残す
         self.skk.saveNow(self.io);
-        if (self.pane) |pane| pane.destroy();
+        if (self.started) self.saveLayout();
+        self.tabs.deinit();
         self.skk.deinit();
         self.textures.deinit();
         im.im_shutdown();
@@ -224,8 +249,9 @@ pub const App = struct {
     }
 
     fn composing(self: *const App) bool {
-        const pane = self.pane orelse return false;
-        return self.confirming or skk_view.active(&pane.skk.view());
+        if (self.confirming != null) return true;
+        for (self.tabs.list.items) |tab| if (skk_view.active(&tab.pane.skk.view())) return true;
+        return false;
     }
 
     fn reloadConfig(self: *App) void {
@@ -266,7 +292,7 @@ pub const App = struct {
             self.loadSystemDictionaries();
         }
         if (!eql(old.terminal.shell, new.terminal.shell) or old.terminal.scrollback != new.terminal.scrollback) {
-            self.configNotice("terminal の shell と scrollback は、次に起動したときから使います", .{});
+            self.configNotice("terminal の shell と scrollback は、次に開くタブから使います", .{});
         }
         self.noticeUnsupported();
     }
@@ -284,15 +310,45 @@ pub const App = struct {
         if (self.config.terminal.ambiguous_width != 1) self.configNotice("terminal.ambiguous_width はまだ使えません", .{});
     }
 
-    // ---- シェル ----
+    // ---- タブ ----
 
-    fn startShell(self: *App) void {
+    fn openFirst(self: *App) void {
         var buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
         const dir = buf[0 .. std.process.executableDirPath(self.io, &buf) catch 0];
         if (!pty.useBundledConpty(self.gpa, self.io, dir)) {
             self.notice("conpty.dll と OpenConsole.exe が oretty.exe の隣にありません。画像は出ません", .{});
         }
-        self.tryStartShell() catch |err| self.notice("シェルを起動できません: {s}", .{switch (err) {
+        if (!self.restoreLayout()) self.open(null, .{ .target = 0 });
+    }
+
+    /// 前に終わったときと同じ配置で開く。できなければ false
+    fn restoreLayout(self: *App) bool {
+        const path = self.layout_path orelse return false;
+        const text = std.Io.Dir.cwd().readFileAlloc(self.io, path, self.gpa, .limited(1024 * 1024)) catch return false;
+        defer self.gpa.free(text);
+        var ids: [Layout.max_tabs]c_int = undefined;
+        const layout = Layout.parse(text, &ids) orelse return false;
+        im.im_layout_load(layout.docks.ptr, layout.docks.len);
+        for (layout.ids) |id| {
+            self.open(id, null);
+            // 同じ理由で失敗し続けるだけなので、残りは試さない
+            if (self.tabs.byId(id) == null) break;
+        }
+        if (self.tabs.byId(layout.ids[0])) |tab| self.focusTab(tab);
+        return true;
+    }
+
+    fn saveLayout(self: *App) void {
+        const path = self.layout_path orelse return;
+        var size: usize = 0;
+        const docks = im.im_layout_save(&size);
+        // 終わるところなので、失敗しても知らせる場所がない
+        Layout.save(self.gpa, self.io, path, &self.tabs, docks[0..size]) catch {};
+    }
+
+    /// シェルを起動して、選ぶ
+    fn open(self: *App, id: ?c_int, place: ?Tab.Place) void {
+        self.tryOpen(id, place) catch |err| self.notice("シェルを起動できません: {s}", .{switch (err) {
             error.CommandNotFound => "コマンドが見つかりません",
             error.EmptyCommand => "terminal.shell が空です",
             error.SpawnFailed => "コマンドを実行できません",
@@ -301,13 +357,15 @@ pub const App = struct {
         }});
     }
 
-    fn tryStartShell(self: *App) !void {
+    fn tryOpen(self: *App, id: ?c_int, place: ?Tab.Place) !void {
         var env = try pty.environment(self.gpa, self.env, @import("build_options").version);
         defer env.deinit();
         var command: pty.Command = try .init(self.gpa, self.io, &env, self.config.terminal.shell);
         defer command.deinit();
-        self.pane = try .create(self.gpa, self.io, .{
-            .size = self.gridSize() orelse .{ .cols = 80, .rows = 24 },
+        // 正しい大きさは、最初に描くときに分かる
+        const size: pty.Size = if (self.tabs.focused) |tab| tab.pane.size else if (self.framebuffer()) |area| self.gridSize(area) else .{ .cols = 80, .rows = 24 };
+        const pane: *Pane = try .create(self.gpa, self.io, .{
+            .size = size,
             .scrollback = self.config.terminal.scrollback,
             .command = &command,
             .env = &env,
@@ -316,25 +374,97 @@ pub const App = struct {
             .bg = grid_view.default_bg,
             .skk = &self.skk.env,
         });
+        errdefer pane.destroy();
+        const tab = try self.tabs.add(pane, id, place);
+        self.started = true;
+        self.focusTab(tab);
     }
 
     fn wake(_: ?*anyopaque) void {
         glfw.glfwPostEmptyEvent();
     }
 
-    /// 最小化しているときは null
-    fn gridSize(self: *App) ?pty.Size {
+    /// 選んでいるタブと同じ枠か、枠を分けて開く
+    fn openBeside(self: *App, split: ?tabs_mod.Direction) void {
+        self.open(null, .{ .target = if (self.tabs.focused) |tab| tab.id else 0, .split = split });
+    }
+
+    fn focusTab(self: *App, tab: *Tab) void {
+        if (self.tabs.focused != tab) {
+            if (self.tabs.focused) |old| if (self.focused) old.pane.setFocus(false);
+            if (self.focused) tab.pane.setFocus(true);
+        }
+        self.tabs.touch(tab);
+        self.want_focus = tab;
+        self.updateTitle();
+        self.unsettle();
+    }
+
+    fn closeTab(self: *App, tab: *Tab) void {
+        if (self.want_focus == tab) self.want_focus = null;
+        if (self.confirming == tab) self.confirming = null;
+        if (self.mouse_tab == tab) {
+            self.mouse_tab = null;
+            self.selecting = false;
+        }
+        const was_focused = self.tabs.focused == tab;
+        im.im_tab_remove(tab.id);
+        self.tabs.detach(tab);
+        tab.pane.destroy();
+        self.gpa.destroy(tab);
+        self.unsettle();
+        const next = self.tabs.focused orelse {
+            self.quit = true;
+            return;
+        };
+        if (!was_focused) return;
+        if (self.focused) next.pane.setFocus(true);
+        self.focusTab(next);
+    }
+
+    /// 枠を、中のタブごと閉じる
+    fn closeDock(self: *App, dock: u32) void {
+        var i = self.tabs.list.items.len;
+        while (i > 0) {
+            i -= 1;
+            const tab = self.tabs.list.items[i];
+            if (tab.dock == dock) self.closeTab(tab);
+        }
+    }
+
+    fn updateTitle(self: *App) void {
+        const tab = self.tabs.focused orelse return;
+        var buf: [300]u8 = undefined;
+        const title = if (tab.pane.title.items.len == 0) "oretty" else tab.pane.title.items;
+        glfw.glfwSetWindowTitle(self.window, std.fmt.bufPrintSentinel(&buf, "{s}", .{title}, 0) catch "oretty");
+    }
+
+    /// ImGui は、変化を何回かに分けて画面に反映する
+    fn unsettle(self: *App) void {
+        self.settle = settle_frames;
+        self.dirty = true;
+    }
+
+    /// ウィンドウの描ける範囲（画素）。最小化しているときは null
+    fn framebuffer(self: *App) ?tabs_mod.Area {
         var w: c_int = 0;
         var h: c_int = 0;
         glfw.glfwGetFramebufferSize(self.window, &w, &h);
         if (w <= 0 or h <= 0) return null;
-        const cw: u16 = @intFromFloat(self.fonts.cell_width);
-        const ch: u16 = @intFromFloat(self.fonts.cell_height);
+        return .{ .width = @floatFromInt(w), .height = @floatFromInt(h) };
+    }
+
+    fn gridSize(self: *const App, area: tabs_mod.Area) pty.Size {
+        const cells = struct {
+            fn f(length: f32, cell: f32) u16 {
+                return @intFromFloat(std.math.clamp(@floor((length - 2 * padding) / cell), 1, max_size));
+            }
+        }.f;
         return .{
-            .cols = @intCast(std.math.clamp(@divTrunc(w - 2 * padding, cw), 1, max_size)),
-            .rows = @intCast(std.math.clamp(@divTrunc(h - 2 * padding, ch), 1, max_size)),
-            .cell_width = cw,
-            .cell_height = ch,
+            .cols = cells(area.width, self.fonts.cell_width),
+            .rows = cells(area.height, self.fonts.cell_height),
+            .cell_width = @intFromFloat(self.fonts.cell_width),
+            .cell_height = @intFromFloat(self.fonts.cell_height),
         };
     }
 
@@ -359,13 +489,25 @@ pub const App = struct {
             self.skk.saveIfDue(self.io, glfw.glfwGetTime()) catch |err| {
                 self.notice("SKK の個人辞書を保存できません: {s}", .{@errorName(err)});
             };
-            if (self.pane) |pane| {
-                more = pane.pump(pump_limit);
-                self.afterOutput(pane);
-                if (pane.shell.finished() != null) return;
-            }
+            more = self.pump();
+            if (self.quit) return;
             self.frame();
+            if (self.quit) return;
         }
+    }
+
+    /// 届いた出力を反映し、シェルが終わったタブを閉じる。まだ残っていそうなら true
+    fn pump(self: *App) bool {
+        var more = false;
+        const limit = @max(pump_limit / @max(1, self.tabs.list.items.len), pump_least);
+        var i: usize = 0;
+        while (i < self.tabs.list.items.len) {
+            const tab = self.tabs.list.items[i];
+            if (tab.pane.pump(limit)) more = true;
+            self.afterOutput(tab);
+            if (tab.pane.shell.finished() != null) self.closeTab(tab) else i += 1;
+        }
+        return more;
     }
 
     /// 何も起きないときに眠る長さ（秒）
@@ -396,12 +538,12 @@ pub const App = struct {
         }
     }
 
-    fn afterOutput(self: *App, pane: *Pane) void {
+    fn afterOutput(self: *App, tab: *Tab) void {
+        const pane = tab.pane;
         if (pane.title_changed) {
             pane.title_changed = false;
-            var buf: [300]u8 = undefined;
-            const title = if (pane.title.items.len == 0) "oretty" else pane.title.items;
-            glfw.glfwSetWindowTitle(self.window, std.fmt.bufPrintSentinel(&buf, "{s}", .{title}, 0) catch "oretty");
+            self.dirty = true; // タブ名
+            if (tab == self.tabs.focused) self.updateTitle();
         }
         if (pane.bell) {
             pane.bell = false;
@@ -411,63 +553,110 @@ pub const App = struct {
 
     /// 変化があれば描く。大きさを変えている間は、OS の側から呼ばれる
     fn frame(self: *App) void {
-        const size = self.gridSize() orelse {
+        const window = self.framebuffer() orelse {
             // 見えていない間に描くと、待たずに回り続けてしまう
             self.dirty = false;
             return;
         };
-        if (self.pane) |pane| {
-            pane.resize(size);
-            if (pane.dirty) self.dirty = true;
-            pane.dirty = false;
+        for (self.tabs.list.items) |tab| {
+            if (tab.pane.dirty and tab.visible) self.dirty = true;
+            tab.pane.dirty = false;
         }
         if (!self.dirty) return;
-        self.dirty = false;
+        self.settle -|= 1;
+        self.dirty = self.settle > 0;
 
-        var w: c_int = 0;
-        var h: c_int = 0;
-        glfw.glfwGetFramebufferSize(self.window, &w, &h);
-        const width: f32 = @floatFromInt(w);
-        const height: f32 = @floatFromInt(h);
+        self.textures.sweep(self.tabs.list.items);
         im.im_new_frame();
-        const reverse = if (self.pane) |pane| pane.vt.modes().reverse else false;
-        im.im_rect(0, 0, width, height, color(if (reverse) grid_view.default_fg else grid_view.default_bg));
-        if (self.pane) |pane| {
-            self.textures.sweep(&pane.images.layers);
-            const pos = pane.vt.cursor();
-            const skk = pane.skk.view();
-            const typing = pane.skk.enabled and skk_view.active(&skk);
-            const cursor: ?grid_view.Cursor = if (pane.vt.modes().cursor_visible and !typing) .{
-                .line = pane.grid.firstVisible() + pos.row,
-                .col = @min(pos.col, pane.grid.size.cols - 1),
-                .shape = pane.cursor_shape orelse .block,
-                .focused = self.focused,
-                .color = if (pane.skk.enabled) skk_view.cursorColor(&skk) else null,
-            } else null;
-            grid_view.draw(&self.fonts, &pane.grid, pane.visibleTop(), padding, padding, reverse, cursor, pane.selectedRange(), .{
-                .cache = &self.textures,
-                .layer = pane.images.active(&pane.grid),
-                .size = pane.grid.size,
-                .top = pane.visibleTop(),
-                .x = padding,
-                .y = padding,
-                .cell_width = self.fonts.cell_width,
-                .cell_height = self.fonts.cell_height,
-            });
-            if (pane.skk.enabled) skk_view.draw(&self.fonts, &skk, self.config.skk.candidate_keys, .{
-                .x = padding,
-                .y = padding,
-                .cols = pane.grid.size.cols,
-                .rows = pane.grid.size.rows,
-                // 履歴を見ている間は、カーソルは画面の外にある
-                .cursor = if (pane.top == null) .{ .row = pos.row, .col = @min(pos.col, pane.grid.size.cols - 1) } else null,
-                .status = !self.confirming,
-            });
-            if (self.confirming) if (skk.candidate) |c| self.drawConfirm(c.word, width, height);
+        for (self.tabs.list.items) |tab| if (tab.place) |place| {
+            im.im_tab_place(tab.id, place.target, if (place.split) |split| @backingInt(split) else -1);
+            tab.place = null;
+        };
+        im.im_dock_begin();
+        if (self.want_focus) |tab| im.im_tab_focus(tab.id);
+        // 描いている途中で移ることがあるので、最後の答えを使う
+        var reported: ?*Tab = null;
+        var closed: ?*Tab = null;
+        for (self.tabs.list.items) |tab| {
+            const state = self.drawTab(tab);
+            if (state.close) closed = tab;
+            if (state.focused) reported = tab;
         }
-        self.drawNotices(width, height);
+        im.im_draw_front();
+        if (self.confirming) |tab| if (tab.pane.skk.view().candidate) |c| self.drawConfirm(c.word, window.width, window.height);
+        self.drawNotices(window.width, window.height);
         im.im_render();
         glfw.glfwSwapBuffers(self.window);
+
+        // 選ばせている途中なら、ImGui の答えは古い
+        if (self.want_focus == null) if (reported) |tab| if (tab != self.tabs.focused) self.focusTab(tab);
+        if (self.want_focus == reported or self.settle == 0) self.want_focus = null;
+        if (closed) |tab| self.closeTab(tab);
+    }
+
+    fn drawTab(self: *App, tab: *Tab) im.Tab {
+        const pane = tab.pane;
+        var name: [Pane.max_title + 32]u8 = undefined;
+        var state: im.Tab = undefined;
+        im.im_tab_begin(tab.id, tabName(tab, &name), &state);
+        defer im.im_tab_end();
+        tab.area = .{ .x = state.x, .y = state.y, .width = state.width, .height = state.height };
+        tab.visible = state.visible;
+        tab.dock = state.dock;
+        tab.order = state.order;
+        if (!state.visible) return state;
+
+        pane.resize(self.gridSize(tab.area));
+        pane.dirty = false;
+        const x = tab.area.x + padding;
+        const y = tab.area.y + padding;
+        const reverse = pane.vt.modes().reverse;
+        im.im_rect(tab.area.x, tab.area.y, tab.area.x + tab.area.width, tab.area.y + tab.area.height, color(if (reverse) grid_view.default_fg else grid_view.default_bg));
+        const pos = pane.vt.cursor();
+        const skk = pane.skk.view();
+        const typing = pane.skk.enabled and skk_view.active(&skk);
+        const cursor: ?grid_view.Cursor = if (pane.vt.modes().cursor_visible and !typing) .{
+            .line = pane.grid.firstVisible() + pos.row,
+            .col = @min(pos.col, pane.grid.size.cols - 1),
+            .shape = pane.cursor_shape orelse .block,
+            .focused = self.focused and tab == self.tabs.focused,
+            .color = if (pane.skk.enabled) skk_view.cursorColor(&skk) else null,
+        } else null;
+        grid_view.draw(&self.fonts, &pane.grid, pane.visibleTop(), x, y, reverse, cursor, pane.selectedRange(), .{
+            .cache = &self.textures,
+            .layer = pane.images.active(&pane.grid),
+            .size = pane.grid.size,
+            .top = pane.visibleTop(),
+            .x = x,
+            .y = y,
+            .cell_width = self.fonts.cell_width,
+            .cell_height = self.fonts.cell_height,
+        });
+        if (pane.skk.enabled) skk_view.draw(&self.fonts, &skk, self.config.skk.candidate_keys, .{
+            .x = x,
+            .y = y,
+            .cols = pane.grid.size.cols,
+            .rows = pane.grid.size.rows,
+            // 履歴を見ている間は、カーソルは画面の外にある
+            .cursor = if (pane.top == null) .{ .row = pos.row, .col = @min(pos.col, pane.grid.size.cols - 1) } else null,
+            .status = self.confirming == null,
+        });
+        return state;
+    }
+
+    /// ImGui は `##` から後ろを隠し、`###` から後ろで見分ける
+    fn tabName(tab: *const Tab, buf: *[Pane.max_title + 32]u8) [:0]const u8 {
+        var numbered: [32]u8 = undefined;
+        const title = if (tab.pane.title.items.len > 0) tab.pane.title.items else std.fmt.bufPrint(&numbered, "シェル {d}", .{tab.id}) catch unreachable;
+        var n: usize = 0;
+        for (title) |c| {
+            if (c == '#' and n > 0 and buf[n - 1] == '#') continue;
+            buf[n] = c;
+            n += 1;
+        }
+        // 末尾の # が、続く ### とつながらないようにする
+        const rest = std.fmt.bufPrintSentinel(buf[n..], " ###tab{d}", .{tab.id}, 0) catch unreachable;
+        return buf[0 .. n + rest.len :0];
     }
 
     fn drawConfirm(self: *App, word: []const u8, width: f32, height: f32) void {
@@ -506,20 +695,21 @@ pub const App = struct {
             self.notices.clearRetainingCapacity();
             self.dirty = true;
         }
-        if (self.confirming) return self.confirm(chord);
-        if (self.pane) |pane| if (self.pressSkk(pane, chord)) return;
-        const scrolled = if (self.pane) |pane| pane.top != null else false;
+        if (self.confirming) |tab| return self.confirm(tab, chord);
+        const pane = if (self.tabs.focused) |tab| tab.pane else null;
+        if (pane) |p| if (self.pressSkk(p, chord)) return;
+        const scrolled = if (pane) |p| p.top != null else false;
         // 1行入力の文脈は、それを作るときに足す
         for ([_]@import("action.zig").Context{ .scrollback, .global }) |context| {
             if (context == .scrollback and !scrolled) continue;
             switch (self.config.keymap.get(context, chord) orelse continue) {
                 .action => |action| return self.perform(action),
-                .send_text => |text| return if (self.pane) |pane| pane.send(text),
+                .send_text => |text| return if (pane) |p| p.send(text),
                 .none => return,
                 .pass => break,
             }
         }
-        if (self.pane) |pane| pane.sendKey(chord);
+        if (pane) |p| p.sendKey(chord);
     }
 
     /// SKK がキーを使ったら true
@@ -534,7 +724,7 @@ pub const App = struct {
             .shell => pane.sendKey(chord),
             .text => |text| pane.send(text),
             .done => {
-                if (step.request == .confirm_delete) self.confirming = true;
+                if (step.request == .confirm_delete) self.confirming = self.tabs.focused;
                 // 未確定文字列はカーソルの位置に出るので、履歴から戻る
                 if (pane.top != null and skk_view.active(&pane.skk.view())) pane.scrollTo(null);
             },
@@ -543,23 +733,25 @@ pub const App = struct {
     }
 
     /// 答えるまで、ほかのキーは受けない
-    fn confirm(self: *App, chord: Chord) void {
+    fn confirm(self: *App, tab: *Tab, chord: Chord) void {
         const binding = self.config.keymap.get(.confirm, chord) orelse return;
         if (binding != .action) return;
         switch (binding.action) {
-            .@"confirm.yes" => if (self.pane) |pane| {
-                pane.skk.deleteCandidate() catch {};
+            .@"confirm.yes" => {
+                tab.pane.skk.deleteCandidate() catch {};
                 self.skk.schedule(glfw.glfwGetTime());
             },
             .@"confirm.no" => {},
             else => return,
         }
-        self.confirming = false;
+        self.confirming = null;
         self.dirty = true;
     }
 
     fn perform(self: *App, action: Action) void {
-        const pane = self.pane orelse return;
+        if (action == .@"tab.new") return self.openBeside(null); // タブがなくても使える
+        const tab = self.tabs.focused orelse return;
+        const pane = tab.pane;
         const page: i64 = @max(1, @as(i64, pane.grid.size.rows) - 1);
         switch (action) {
             .copy => {
@@ -571,6 +763,16 @@ pub const App = struct {
                 const text = glfw.glfwGetClipboardString(self.window) orelse return;
                 pane.paste(std.mem.span(text));
             },
+            .@"tab.close" => self.closeTab(tab),
+            .@"tab.next" => self.focusTab(self.tabs.beside(tab, .next)),
+            .@"tab.previous" => self.focusTab(self.tabs.beside(tab, .previous)),
+            .@"pane.split_right" => self.openBeside(.right),
+            .@"pane.split_down" => self.openBeside(.down),
+            .@"pane.close" => self.closeDock(tab.dock),
+            .@"pane.focus_left" => self.focusToward(tab, .left),
+            .@"pane.focus_right" => self.focusToward(tab, .right),
+            .@"pane.focus_up" => self.focusToward(tab, .up),
+            .@"pane.focus_down" => self.focusToward(tab, .down),
             .@"font.increase" => self.setFontSize(self.font_size + 1),
             .@"font.decrease" => self.setFontSize(self.font_size - 1),
             .@"font.reset" => self.setFontSize(@floatCast(self.config.font.size)),
@@ -582,6 +784,10 @@ pub const App = struct {
             .@"scroll.bottom" => pane.scrollTo(null),
             else => self.notice("まだ使えない操作です: {s}", .{@tagName(action)}),
         }
+    }
+
+    fn focusToward(self: *App, tab: *const Tab, direction: tabs_mod.Direction) void {
+        if (self.tabs.toward(tab, direction)) |found| self.focusTab(found);
     }
 
     fn copy(self: *App, text: []const u8) void {
@@ -605,7 +811,8 @@ pub const App = struct {
         outside: i2,
     };
 
-    fn pointer(self: *App, pane: *const Pane) Pointer {
+    /// マウスの位置（画素）
+    fn mousePixel(self: *App) [2]f64 {
         var x, var y = self.mouse;
         // 座標の単位は、画素と違うことがある
         var ww: c_int = 0;
@@ -618,10 +825,33 @@ pub const App = struct {
             x *= @as(f64, @floatFromInt(fw)) / @as(f64, @floatFromInt(ww));
             y *= @as(f64, @floatFromInt(fh)) / @as(f64, @floatFromInt(wh));
         }
+        return .{ x, y };
+    }
+
+    /// 枠の境目から離れて、タブの中身の上にあるときのタブ
+    fn inside(self: *App) ?*Tab {
+        const x, const y = self.mousePixel();
+        const tab = self.tabs.at(x, y) orelse return null;
+        const a = tab.area;
+        const inner: tabs_mod.Area = .{ .x = a.x + edge, .y = a.y + edge, .width = a.width - 2 * edge, .height = a.height - 2 * edge };
+        return if (inner.contains(x, y)) tab else null;
+    }
+
+    /// マウスの操作を受けるタブ。ImGui がタブ名や境目の操作に使っていれば null
+    fn underMouse(self: *App) ?*Tab {
+        if (self.mouse_tab) |tab| return tab;
+        if (im.im_mouse_taken()) return null;
+        const x, const y = self.mousePixel();
+        return self.tabs.at(x, y);
+    }
+
+    fn pointer(self: *App, tab: *const Tab) Pointer {
+        const pane = tab.pane;
+        const x, const y = self.mousePixel();
         const cols: f64 = @floatFromInt(pane.grid.size.cols);
         const rows: f64 = @floatFromInt(pane.grid.size.rows);
-        const col = (x - padding) / self.fonts.cell_width;
-        const row = (y - padding) / self.fonts.cell_height;
+        const col = (x - tab.area.x - padding) / self.fonts.cell_width;
+        const row = (y - tab.area.y - padding) / self.fonts.cell_height;
         const r: u16 = @intFromFloat(std.math.clamp(@floor(row), 0, rows - 1));
         return .{
             .cell = .{ .row = r, .col = @intFromFloat(std.math.clamp(@floor(col), 0, cols - 1)) },
@@ -631,8 +861,9 @@ pub const App = struct {
     }
 
     fn button(self: *App, which: mouse_encoder.Button, pressed: bool, mods: @import("keymap.zig").Mods) void {
-        const pane = self.pane orelse return;
-        const at = self.pointer(pane);
+        const tab = self.underMouse() orelse return;
+        const pane = tab.pane;
+        const at = self.pointer(tab);
         const event: mouse_encoder.Event = .{
             .kind = if (pressed) .press else .release,
             .button = which,
@@ -647,11 +878,14 @@ pub const App = struct {
                 pane.reported = .none;
             }
             if (which == .left) self.selecting = false;
+            if (!self.selecting and pane.reported == .none) self.mouse_tab = null;
             return;
         }
+        if (tab != self.tabs.focused) self.focusTab(tab);
         // Shift を押していれば、アプリがマウスを使っていても文字を選べる
         if (!mods.shift and !self.selecting and pane.reportMouse(event)) {
             pane.reported = which;
+            self.mouse_tab = tab;
             return;
         }
         if (which != .left) return;
@@ -662,6 +896,7 @@ pub const App = struct {
         self.click_time = now;
         self.click_place = here;
         self.selecting = true;
+        self.mouse_tab = tab;
         self.drag_place = null;
         const unit: Unit = switch (self.clicks) {
             1 => .char,
@@ -673,15 +908,16 @@ pub const App = struct {
 
     /// 押したまま動かしている間、選択を伸ばす。端の外なら画面を送る
     fn dragSelection(self: *App) void {
-        const pane = self.pane orelse return;
+        const tab = self.mouse_tab orelse return;
+        const pane = tab.pane;
         const s = &(pane.selection orelse return);
-        const at = self.pointer(pane);
+        const at = self.pointer(tab);
         const now = glfw.glfwGetTime();
         if (at.outside != 0 and now - self.scroll_time >= autoscroll) {
             self.scroll_time = now;
             pane.scroll(at.outside);
         }
-        const target = self.pointer(pane);
+        const target = self.pointer(tab);
         const place: Place = if (s.unit == .char)
             target.place
         else
@@ -708,6 +944,11 @@ pub const App = struct {
         self.router.char(self.gpa, std.math.cast(u21, c) orelse return);
     }
 
+    fn onEnter(window: *glfw.Window, entered: c_int) callconv(.c) void {
+        im.im_mouse_enter(window, entered);
+        from(window).unsettle();
+    }
+
     fn onButton(window: *glfw.Window, which: c_int, action: c_int, mods: c_int) callconv(.c) void {
         const name: mouse_encoder.Button = switch (which) {
             0 => .left,
@@ -715,13 +956,21 @@ pub const App = struct {
             2 => .middle,
             else => return,
         };
-        from(window).button(name, action != glfw.release, glfw.modsOf(mods));
+        const self = from(window);
+        im.im_mouse_button(window, which, action, mods);
+        self.unsettle();
+        self.button(name, action != glfw.release, glfw.modsOf(mods));
     }
 
     fn onCursorPos(window: *glfw.Window, x: f64, y: f64) callconv(.c) void {
         const self = from(window);
+        const before = self.inside();
         self.mouse = .{ x, y };
-        const pane = self.pane orelse return;
+        im.im_mouse_pos(window, x, y);
+        // 1つのタブの上で動く間は、ImGui の表示は変わらない
+        if (before == null or before != self.inside() or im.im_mouse_taken()) self.unsettle();
+        const tab = self.underMouse() orelse return;
+        const pane = tab.pane;
         if (self.selecting) return; // ループが dragSelection を呼ぶ
         const mode = pane.vt.modes().mouse;
         if (mode == .none or mode == .click) return;
@@ -730,16 +979,21 @@ pub const App = struct {
         _ = pane.reportMouse(.{
             .kind = .move,
             .button = pane.reported,
-            .pos = self.pointer(pane).cell,
+            .pos = self.pointer(tab).cell,
             .shift = mods.shift,
             .alt = mods.alt,
             .ctrl = mods.ctrl,
         });
     }
 
-    fn onScroll(window: *glfw.Window, _: f64, y: f64) callconv(.c) void {
+    fn onScroll(window: *glfw.Window, x: f64, y: f64) callconv(.c) void {
         const self = from(window);
-        const pane = self.pane orelse return;
+        const tab = self.underMouse() orelse {
+            // タブが多いとき、並びを送る
+            im.im_mouse_wheel(window, x, y);
+            return self.unsettle();
+        };
+        const pane = tab.pane;
         // タッチパッドは1行に満たない量で届く
         self.wheel_rest = std.math.clamp(self.wheel_rest + y * wheel_lines, -1000, 1000);
         const lines = @trunc(self.wheel_rest);
@@ -750,7 +1004,7 @@ pub const App = struct {
             const event: mouse_encoder.Event = .{
                 .kind = .press,
                 .button = if (lines > 0) .wheel_up else .wheel_down,
-                .pos = self.pointer(pane).cell,
+                .pos = self.pointer(tab).cell,
                 .alt = mods.alt,
                 .ctrl = mods.ctrl,
             };
@@ -764,12 +1018,13 @@ pub const App = struct {
     fn onFocus(window: *glfw.Window, value: c_int) callconv(.c) void {
         const self = from(window);
         self.focused = value != 0;
-        self.dirty = true;
-        if (self.pane) |pane| pane.setFocus(self.focused);
+        im.im_window_focus(window, value);
+        self.unsettle();
+        if (self.tabs.focused) |tab| tab.pane.setFocus(self.focused);
     }
 
     fn onSize(window: *glfw.Window, _: c_int, _: c_int) callconv(.c) void {
-        from(window).dirty = true;
+        from(window).unsettle();
     }
 
     fn onScale(window: *glfw.Window, _: f32, _: f32) callconv(.c) void {
@@ -780,7 +1035,7 @@ pub const App = struct {
     fn onRefresh(window: *glfw.Window) callconv(.c) void {
         const self = from(window);
         self.dirty = true;
-        if (self.pane) |pane| _ = pane.pump(pump_limit);
+        _ = self.pump();
         self.frame();
     }
 };

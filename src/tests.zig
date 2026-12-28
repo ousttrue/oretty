@@ -7,6 +7,7 @@ test {
     _ = @import("app/keymap.zig");
     _ = @import("app/selection.zig");
     _ = @import("app/skk.zig");
+    _ = @import("app/tabs.zig");
     _ = @import("app/toml.zig");
     _ = @import("app/watcher.zig");
     _ = @import("font/font_file.zig");

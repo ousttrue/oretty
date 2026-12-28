@@ -6,6 +6,7 @@ const im = @import("imshim.zig");
 const core = @import("../vt/core.zig");
 const image_layer = @import("../gfx/image_layer.zig");
 const Layer = image_layer.Layer;
+const Tab = @import("../app/tabs.zig").Tab;
 
 /// 重なりの順。kitty の仕様で決まっている
 pub const Band = enum {
@@ -72,13 +73,13 @@ pub const Cache = struct {
         return if (entry.value_ptr.* == 0) null else entry.value_ptr.*;
     }
 
-    /// 描く前に呼び、どの画面からも消えた画像の分を片付ける
-    pub fn sweep(self: *Cache, layers: []const Layer) void {
+    /// 描く前に呼び、どのタブのどの画面からも消えた画像の分を片付ける
+    pub fn sweep(self: *Cache, tabs: []const *Tab) void {
         var i: usize = 0;
         while (i < self.textures.count()) {
             const serial = self.textures.keys()[i];
-            const alive = for (layers) |*layer| {
-                if (layer.bySerial(serial) != null) break true;
+            const alive = for (tabs) |tab| {
+                if (has(&tab.pane.images.layers, serial)) break true;
             } else false;
             if (alive) {
                 i += 1;
@@ -88,5 +89,10 @@ pub const Cache = struct {
             if (texture != 0) im.im_texture_destroy(texture);
             self.textures.swapRemoveAt(i);
         }
+    }
+
+    fn has(layers: []const Layer, serial: u64) bool {
+        for (layers) |*layer| if (layer.bySerial(serial) != null) return true;
+        return false;
     }
 };

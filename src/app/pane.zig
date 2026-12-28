@@ -48,7 +48,7 @@ pub const Pane = struct {
     /// 描き直しが必要
     dirty: bool = true,
 
-    const max_title = 256;
+    pub const max_title = 256;
 
     pub fn create(gpa: Allocator, io: std.Io, options: Options) pty.StartError!*Pane {
         const self = try gpa.create(Pane);

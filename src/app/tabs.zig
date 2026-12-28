@@ -1,0 +1,324 @@
+//! 開いているタブの一覧。1つのタブに1つのシェルが入る。
+//!
+//! 画面は「枠」に分かれ、1つの枠に1つ以上のタブが重なる。枠の大きさとタブの並びは
+//! ImGui の DockSpace が決める。ここは、その結果を受けて移動先を選び、次回のために配置を保存する。
+
+const std = @import("std");
+const Io = std.Io;
+const Allocator = std.mem.Allocator;
+const Pane = @import("pane.zig").Pane;
+
+pub const Direction = enum(c_int) { left, right, up, down };
+
+pub const Area = struct {
+    x: f32 = 0,
+    y: f32 = 0,
+    width: f32 = 0,
+    height: f32 = 0,
+
+    pub fn contains(self: Area, x: f64, y: f64) bool {
+        return x >= self.x and y >= self.y and x < self.x + self.width and y < self.y + self.height;
+    }
+};
+
+pub const Tab = struct {
+    /// 配置の保存に使うので、次に起動しても同じ番号になる
+    id: c_int,
+    pane: *Pane,
+    /// 開く場所。画面に出したら null に戻す
+    place: ?Place = null,
+    // ---- 最後に描いたときの様子 ----
+    area: Area = .{},
+    /// 枠の中で一番手前にあるか
+    visible: bool = false,
+    /// 枠の番号
+    dock: u32 = 0,
+    /// 枠の中での並び順
+    order: c_int = 0,
+    /// 選ばれた順。大きいほど新しい
+    used: u64 = 0,
+
+    pub const Place = struct {
+        /// このタブと同じ枠か、その隣
+        target: c_int,
+        /// null なら同じ枠
+        split: ?Direction = null,
+    };
+};
+
+pub const Tabs = struct {
+    gpa: Allocator,
+    list: std.ArrayList(*Tab) = .empty,
+    /// キーを受けるタブ
+    focused: ?*Tab = null,
+    next_id: c_int = 1,
+    clock: u64 = 0,
+
+    /// 残りのシェルも終わらせる
+    pub fn deinit(self: *Tabs) void {
+        // 先に全部へ伝えておくと、待つ時間が重ならない
+        for (self.list.items) |tab| tab.pane.shell.beginClose();
+        for (self.list.items) |tab| {
+            tab.pane.destroy();
+            self.gpa.destroy(tab);
+        }
+        self.list.deinit(self.gpa);
+    }
+
+    /// pane を引き取る
+    pub fn add(self: *Tabs, pane: *Pane, id: ?c_int, place: ?Tab.Place) Allocator.Error!*Tab {
+        try self.list.ensureUnusedCapacity(self.gpa, 1);
+        const tab = try self.gpa.create(Tab);
+        tab.* = .{ .id = id orelse self.next_id, .pane = pane, .place = place };
+        self.next_id = @max(self.next_id, tab.id + 1);
+        self.list.appendAssumeCapacity(tab);
+        return tab;
+    }
+
+    /// 一覧から外す。pane と tab は、呼び出し側が片付ける。選ばれていたら、次に選ぶものへ移す
+    pub fn detach(self: *Tabs, tab: *Tab) void {
+        const i = std.mem.indexOfScalar(*Tab, self.list.items, tab) orelse return;
+        _ = self.list.orderedRemove(i);
+        if (self.focused == tab) self.focused = self.successor(tab);
+    }
+
+    pub fn touch(self: *Tabs, tab: *Tab) void {
+        self.focused = tab;
+        self.clock += 1;
+        tab.used = self.clock;
+    }
+
+    pub fn byId(self: *const Tabs, id: c_int) ?*Tab {
+        for (self.list.items) |tab| if (tab.id == id) return tab;
+        return null;
+    }
+
+    pub fn at(self: *const Tabs, x: f64, y: f64) ?*Tab {
+        for (self.list.items) |tab| if (tab.visible and tab.area.contains(x, y)) return tab;
+        return null;
+    }
+
+    /// 同じ枠で最後に使ったもの。なければ全体で最後に使ったもの
+    fn successor(self: *const Tabs, closed: *const Tab) ?*Tab {
+        var best: ?*Tab = null;
+        for (self.list.items) |tab| {
+            const b = best orelse {
+                best = tab;
+                continue;
+            };
+            const near = tab.dock == closed.dock;
+            const best_near = b.dock == closed.dock;
+            if (if (near == best_near) tab.used > b.used else near) best = tab;
+        }
+        return best;
+    }
+
+    /// 同じ枠の次（step = 1）か前（step = -1）。端では反対側へ回る
+    pub fn beside(self: *const Tabs, from: *Tab, step: enum(i2) { next = 1, previous = -1 }) *Tab {
+        const forward = step == .next;
+        var closest: ?*Tab = null;
+        var wrapped: ?*Tab = null;
+        for (self.list.items) |tab| {
+            if (tab.dock != from.dock or tab == from) continue;
+            const ahead = if (forward) tab.order > from.order else tab.order < from.order;
+            const slot = if (ahead) &closest else &wrapped;
+            const best = slot.* orelse {
+                slot.* = tab;
+                continue;
+            };
+            if (if (forward) tab.order < best.order else tab.order > best.order) slot.* = tab;
+        }
+        return closest orelse wrapped orelse from;
+    }
+
+    /// その向きにあって、辺が重なる枠のうち一番近いもの。同じ近さなら最後に使ったもの
+    pub fn toward(self: *const Tabs, from: *const Tab, direction: Direction) ?*Tab {
+        const a = from.area;
+        var best: ?*Tab = null;
+        var best_distance: f32 = 0;
+        for (self.list.items) |tab| {
+            if (!tab.visible or tab == from or tab.dock == from.dock) continue;
+            const b = tab.area;
+            const distance = switch (direction) {
+                .left => a.x - (b.x + b.width),
+                .right => b.x - (a.x + a.width),
+                .up => a.y - (b.y + b.height),
+                .down => b.y - (a.y + a.height),
+            };
+            const overlap = switch (direction) {
+                .left, .right => @min(a.y + a.height, b.y + b.height) - @max(a.y, b.y),
+                .up, .down => @min(a.x + a.width, b.x + b.width) - @max(a.x, b.x),
+            };
+            if (distance < -1 or overlap <= 0) continue;
+            if (best) |old| {
+                if (distance > best_distance + 1) continue;
+                if (distance >= best_distance - 1 and tab.used < old.used) continue;
+            }
+            best = tab;
+            best_distance = distance;
+        }
+        return best;
+    }
+};
+
+/// 保存した配置。1行目にタブの番号（選ばれていたものが先頭）、残りに ImGui の設定が入る
+pub const Layout = struct {
+    ids: []const c_int,
+    docks: []const u8,
+
+    const magic = "oretty-layout 1 ";
+    /// 壊れたファイルのために、際限なくシェルを起動しない
+    pub const max_tabs = 32;
+    const max_id = 1_000_000;
+
+    /// 壊れているか、タブがなければ null。ImGui は誤った配置で止まることがあるので、
+    /// 書いたときのままであることを確かめる。結果は text を指す
+    pub fn parse(text: []const u8, ids: *[max_tabs]c_int) ?Layout {
+        if (!std.mem.startsWith(u8, text, magic)) return null;
+        const rest = text[magic.len..];
+        if (rest.len < 9 or rest[8] != ' ') return null;
+        const sum = std.fmt.parseInt(u32, rest[0..8], 16) catch return null;
+        const body = rest[9..];
+        if (std.hash.Crc32.hash(body) != sum) return null;
+        const end = std.mem.indexOfScalar(u8, body, '\n') orelse return null;
+        var count: usize = 0;
+        var it = std.mem.tokenizeScalar(u8, body[0..end], ' ');
+        while (it.next()) |word| {
+            const id = std.fmt.parseInt(c_int, word, 10) catch return null;
+            if (id < 1 or id > max_id or count == max_tabs) return null;
+            if (std.mem.indexOfScalar(c_int, ids[0..count], id) != null) return null;
+            ids[count] = id;
+            count += 1;
+        }
+        if (count == 0) return null;
+        return .{ .ids = ids[0..count], .docks = body[end + 1 ..] };
+    }
+
+    /// タブが1つもなければ、次は1つだけで始まる
+    pub fn format(gpa: Allocator, tabs: *const Tabs, docks: []const u8) error{ OutOfMemory, WriteFailed }![]u8 {
+        var body: Io.Writer.Allocating = .init(gpa);
+        defer body.deinit();
+        if (tabs.focused) |tab| try body.writer.print("{d}", .{tab.id});
+        for (tabs.list.items) |tab| if (tab != tabs.focused) try body.writer.print(" {d}", .{tab.id});
+        try body.writer.print("\n{s}", .{docks});
+        return std.fmt.allocPrint(gpa, magic ++ "{x:0>8} {s}", .{ std.hash.Crc32.hash(body.written()), body.written() });
+    }
+
+    pub fn save(gpa: Allocator, io: Io, path: []const u8, tabs: *const Tabs, docks: []const u8) !void {
+        const text = try format(gpa, tabs, docks);
+        defer gpa.free(text);
+        const cwd = Io.Dir.cwd();
+        if (std.fs.path.dirname(path)) |parent| try cwd.createDirPath(io, parent);
+        var atomic = try cwd.createFileAtomic(io, path, .{ .replace = true });
+        defer atomic.deinit(io);
+        try atomic.file.writeStreamingAll(io, text);
+        try atomic.replace(io);
+    }
+};
+
+const testing = std.testing;
+
+const Fixture = struct {
+    tabs: Tabs = .{ .gpa = testing.allocator },
+
+    fn add(self: *Fixture, dock: u32, order: c_int, area: Area, visible: bool) !*Tab {
+        const tab = try self.tabs.add(undefined, null, null);
+        tab.dock = dock;
+        tab.order = order;
+        tab.area = area;
+        tab.visible = visible;
+        self.tabs.touch(tab);
+        return tab;
+    }
+
+    fn deinit(self: *Fixture) void {
+        for (self.tabs.list.items) |tab| testing.allocator.destroy(tab);
+        self.tabs.list.deinit(testing.allocator);
+    }
+};
+
+test "隣の枠へ移る" {
+    // 左に1つ、右は上下に2つ。右上には隠れたタブが重なる
+    var f: Fixture = .{};
+    defer f.deinit();
+    const left = try f.add(1, 0, .{ .x = 0, .y = 0, .width = 100, .height = 200 }, true);
+    const top = try f.add(2, 0, .{ .x = 102, .y = 0, .width = 100, .height = 99 }, true);
+    const hidden = try f.add(2, 1, .{ .x = 102, .y = 0, .width = 100, .height = 99 }, false);
+    const bottom = try f.add(3, 0, .{ .x = 102, .y = 101, .width = 100, .height = 99 }, true);
+    try testing.expectEqual(bottom, f.tabs.toward(left, .right).?);
+    f.tabs.touch(top); // 同じ近さなら、最後に使ったほう
+    try testing.expectEqual(top, f.tabs.toward(left, .right).?);
+    try testing.expectEqual(left, f.tabs.toward(bottom, .left).?);
+    try testing.expectEqual(bottom, f.tabs.toward(top, .down).?);
+    try testing.expectEqual(top, f.tabs.toward(bottom, .up).?);
+    try testing.expectEqual(null, f.tabs.toward(left, .left));
+    try testing.expectEqual(null, f.tabs.toward(left, .down));
+    try testing.expectEqual(null, f.tabs.toward(top, .right));
+    try testing.expectEqual(bottom, f.tabs.at(150, 150).?);
+    try testing.expectEqual(top, f.tabs.at(150, 50).?);
+    try testing.expectEqual(null, f.tabs.at(101, 50)); // 境目
+    _ = hidden;
+}
+
+test "同じ枠の中を回る" {
+    var f: Fixture = .{};
+    defer f.deinit();
+    const c = try f.add(1, 2, .{}, true);
+    const a = try f.add(1, 0, .{}, false);
+    const b = try f.add(1, 1, .{}, false);
+    const other = try f.add(2, 1, .{}, true);
+    try testing.expectEqual(b, f.tabs.beside(a, .next));
+    try testing.expectEqual(c, f.tabs.beside(b, .next));
+    try testing.expectEqual(a, f.tabs.beside(c, .next));
+    try testing.expectEqual(c, f.tabs.beside(a, .previous));
+    try testing.expectEqual(other, f.tabs.beside(other, .next));
+}
+
+test "閉じたら、同じ枠で最後に使ったタブへ移る" {
+    var f: Fixture = .{};
+    defer f.deinit();
+    const a = try f.add(1, 0, .{}, false);
+    const b = try f.add(1, 1, .{}, true);
+    const other = try f.add(2, 0, .{}, true);
+    f.tabs.touch(b);
+    f.tabs.detach(b);
+    defer testing.allocator.destroy(b);
+    try testing.expectEqual(a, f.tabs.focused.?);
+    f.tabs.detach(a);
+    defer testing.allocator.destroy(a);
+    try testing.expectEqual(other, f.tabs.focused.?);
+    // 選んでいないものを閉じても、移らない
+    const extra = try f.add(2, 1, .{}, false);
+    f.tabs.touch(other);
+    f.tabs.detach(extra);
+    defer testing.allocator.destroy(extra);
+    try testing.expectEqual(other, f.tabs.focused.?);
+}
+
+test Layout {
+    const gpa = testing.allocator;
+    var f: Fixture = .{};
+    defer f.deinit();
+    _ = try f.add(1, 0, .{}, true);
+    const b = try f.add(1, 1, .{}, false);
+    _ = try f.add(2, 0, .{}, true);
+    f.tabs.touch(b);
+    const text = try Layout.format(gpa, &f.tabs, "[Docking][Data]\nx\n");
+    defer gpa.free(text);
+    var ids: [Layout.max_tabs]c_int = undefined;
+    const layout = Layout.parse(text, &ids).?;
+    try testing.expectEqualSlices(c_int, &.{ 2, 1, 3 }, layout.ids);
+    try testing.expectEqualStrings("[Docking][Data]\nx\n", layout.docks);
+
+    // 1文字でも違えば使わない
+    for (0..text.len) |i| {
+        text[i] ^= 1;
+        defer text[i] ^= 1;
+        try testing.expectEqual(null, Layout.parse(text, &ids));
+        try testing.expectEqual(null, Layout.parse(text[0..i], &ids));
+    }
+    var empty: Tabs = .{ .gpa = gpa };
+    const none = try Layout.format(gpa, &empty, "");
+    defer gpa.free(none);
+    try testing.expectEqual(null, Layout.parse(none, &ids));
+}

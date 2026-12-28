@@ -129,7 +129,7 @@
 "ctrl+shift+r" = "tab.rename"
 "ctrl+shift+e" = "pane.split_right"
 "ctrl+shift+o" = "pane.split_down"
-"ctrl+shift+w" = "pane.close"
+"ctrl+shift+w" = "tab.close"
 "ctrl+shift+left" = "pane.focus_left"
 "ctrl+shift+right" = "pane.focus_right"
 "ctrl+shift+up" = "pane.focus_up"

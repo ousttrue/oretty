@@ -6,12 +6,42 @@ pub extern fn im_init(window: *glfw.Window) bool;
 pub extern fn im_shutdown() void;
 pub extern fn im_new_frame() void;
 pub extern fn im_render() void;
-pub extern fn im_font_add(data: [*]const u8, size: c_int, index: u32) c_int;
+pub extern fn im_font_add(data: [*]const u8, size: c_int, index: u32, into: c_int) c_int;
 pub extern fn im_font_remove(font: c_int) void;
 pub extern fn im_font_has(font: c_int, c: u32) bool;
+pub extern fn im_font_ui(font: c_int, size: f32) void;
 pub extern fn im_font_ascent(font: c_int, size: f32) f32;
 pub extern fn im_font_descent(font: c_int, size: f32) f32;
 pub extern fn im_font_advance(font: c_int, size: f32, c: u32) f32;
+
+pub const Tab = extern struct {
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+    visible: bool,
+    focused: bool,
+    close: bool,
+    dock: u32,
+    order: c_int,
+};
+pub extern fn im_dock_begin() void;
+pub extern fn im_tab_place(tab: c_int, target: c_int, split: c_int) void;
+pub extern fn im_tab_focus(tab: c_int) void;
+pub extern fn im_tab_begin(tab: c_int, name: [*:0]const u8, out: *Tab) void;
+pub extern fn im_tab_end() void;
+pub extern fn im_tab_remove(tab: c_int) void;
+pub extern fn im_layout_save(size: *usize) [*]const u8;
+pub extern fn im_layout_load(text: [*]const u8, size: usize) void;
+pub extern fn im_draw_front() void;
+
+pub extern fn im_mouse_pos(window: *glfw.Window, x: f64, y: f64) void;
+pub extern fn im_mouse_enter(window: *glfw.Window, entered: c_int) void;
+pub extern fn im_mouse_button(window: *glfw.Window, button: c_int, action: c_int, mods: c_int) void;
+pub extern fn im_mouse_wheel(window: *glfw.Window, x: f64, y: f64) void;
+pub extern fn im_window_focus(window: *glfw.Window, focused: c_int) void;
+pub extern fn im_mouse_taken() bool;
+
 pub extern fn im_rect(x0: f32, y0: f32, x1: f32, y1: f32, color: u32) void;
 pub extern fn im_texture_create(width: c_int, height: c_int, pixels: [*]const u8) u32;
 pub extern fn im_texture_destroy(texture: u32) void;

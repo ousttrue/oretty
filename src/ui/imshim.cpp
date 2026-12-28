@@ -1,5 +1,7 @@
 #include "imshim.h"
 #include "imgui.h"
+#include "imgui_internal.h" // DockBuilder は、まだここにしかない
+#include <stdio.h>
 #include "backends/imgui_impl_glfw.h"
 #include "backends/imgui_impl_opengl3.h"
 // 実体は imgui_impl_opengl3.cpp にある。im_init の後なら使える
@@ -8,6 +10,9 @@
 extern "C" void (*glfwGetProcAddress(const char *name))(void);
 
 static ImVector<ImFont *> fonts;
+// 描く先。im_new_frame で一番奥に戻る
+static ImDrawList *target;
+static const ImGuiID dockspace = 1;
 
 bool im_init(GLFWwindow *window) {
     IMGUI_CHECKVERSION();
@@ -17,7 +22,20 @@ bool im_init(GLFWwindow *window) {
     io.IniFilename = nullptr;
     io.LogFilename = nullptr;
     ImGui::GetPlatformIO().Platform_SetImeDataFn = nullptr;
-    // キーは oretty が受け取るので、コールバックは登録させない
+    io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
+    // 中身を引いて動かせると、文字を選べない
+    io.ConfigWindowsMoveFromTitleBarOnly = true;
+    ImGuiStyle &style = ImGui::GetStyle();
+    style.WindowMenuButtonPosition = ImGuiDir_None;
+    style.DockingNodeHasCloseButton = false;
+    style.WindowBorderSize = 0;
+    style.TabRounding = 0;
+    style.TabBarOverlineSize = 2;
+    ImVec4 *c = style.Colors;
+    c[ImGuiCol_WindowBg] = c[ImGuiCol_DockingEmptyBg] = ImVec4(0.094f, 0.094f, 0.094f, 1);
+    c[ImGuiCol_TitleBg] = c[ImGuiCol_TitleBgActive] = ImVec4(0.14f, 0.14f, 0.14f, 1);
+    c[ImGuiCol_Separator] = ImVec4(0.33f, 0.33f, 0.33f, 1);
+    // キーは oretty が受け取るので、コールバックは登録させない。マウスは im_mouse_ で渡す
     return ImGui_ImplGlfw_InitForOpenGL(window, false) && ImGui_ImplOpenGL3_Init("#version 330");
 }
 
@@ -32,6 +50,7 @@ void im_new_frame(void) {
     ImGui_ImplOpenGL3_NewFrame();
     ImGui_ImplGlfw_NewFrame();
     ImGui::NewFrame();
+    target = ImGui::GetBackgroundDrawList();
 }
 
 void im_render(void) {
@@ -39,28 +58,135 @@ void im_render(void) {
     ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
 }
 
-int im_font_add(const void *data, int size, uint32_t index) {
+void im_mouse_pos(GLFWwindow *window, double x, double y) { ImGui_ImplGlfw_CursorPosCallback(window, x, y); }
+void im_mouse_enter(GLFWwindow *window, int entered) { ImGui_ImplGlfw_CursorEnterCallback(window, entered); }
+void im_mouse_button(GLFWwindow *window, int button, int action, int mods) {
+    ImGui_ImplGlfw_MouseButtonCallback(window, button, action, mods);
+}
+void im_mouse_wheel(GLFWwindow *window, double x, double y) { ImGui_ImplGlfw_ScrollCallback(window, x, y); }
+void im_window_focus(GLFWwindow *window, int focused) { ImGui_ImplGlfw_WindowFocusCallback(window, focused); }
+bool im_mouse_taken(void) { return GImGui->HoveredId != 0 || GImGui->MovingWindow != nullptr; }
+
+int im_font_add(const void *data, int size, uint32_t index, int into) {
     ImFontConfig config;
     config.FontDataOwnedByAtlas = false;
     config.FontNo = index;
+    config.MergeMode = into >= 0;
+    config.DstFont = into >= 0 ? fonts[into] : nullptr;
     ImFont *font = ImGui::GetIO().Fonts->AddFontFromMemoryTTF(const_cast<void *>(data), size, 16.0f, &config);
     if (!font) return -1;
+    if (into >= 0) return into;
     fonts.push_back(font);
     return fonts.Size - 1;
 }
 
 void im_font_remove(int font) {
+    if (ImGui::GetIO().FontDefault == fonts[font]) ImGui::GetIO().FontDefault = nullptr;
     ImGui::GetIO().Fonts->RemoveFont(fonts[font]);
     fonts[font] = nullptr;
 }
 
 bool im_font_has(int font, uint32_t c) { return fonts[font]->IsGlyphInFont(c); }
+void im_font_ui(int font, float size) {
+    ImGui::GetIO().FontDefault = fonts[font];
+    // 途中で変えると警告が出るので、次の回から使わせる
+    ImGui::GetStyle().FontSizeBase = size;
+    ImGui::GetStyle()._NextFrameFontSizeBase = size;
+}
 float im_font_ascent(int font, float size) { return fonts[font]->GetFontBaked(size)->Ascent; }
 float im_font_descent(int font, float size) { return fonts[font]->GetFontBaked(size)->Descent; }
 float im_font_advance(int font, float size, uint32_t c) { return fonts[font]->GetFontBaked(size)->GetCharAdvance(c); }
 
+struct TabName {
+    char text[32];
+    // ImGui は ### から後ろだけで番号を決める
+    explicit TabName(int tab) { snprintf(text, sizeof text, "###tab%d", tab); }
+};
+
+static ImGuiWindow *tab_window(int tab) { return ImGui::FindWindowByName(TabName(tab).text); }
+
+// 中央の枠は、空になっても場所を取り続ける。空く前に、ほかの枠へ役目を移す
+static void move_central(ImGuiDockNode *from) {
+    ImGuiDockNode *root = ImGui::DockNodeGetRootNode(from);
+    if (!from->IsCentralNode() || from == root) return;
+    for (ImGuiWindow *window : GImGui->Windows) {
+        ImGuiDockNode *node = window->DockNode;
+        if (!node || node == from || !node->IsLeafNode() || ImGui::DockNodeGetRootNode(node) != root) continue;
+        from->SetLocalFlags(from->LocalFlags & ~ImGuiDockNodeFlags_CentralNode);
+        node->SetLocalFlags(node->LocalFlags | ImGuiDockNodeFlags_CentralNode);
+        root->CentralNode = node;
+        return;
+    }
+}
+
+void im_dock_begin(void) {
+    // 中央のタブをほかの枠へ引いていくと、空のまま残る
+    if (ImGuiDockNode *central = ImGui::DockBuilderGetCentralNode(dockspace); central && central->Windows.Size == 0) {
+        move_central(central);
+        if (!central->IsCentralNode()) ImGui::DockBuilderRemoveNode(central->ID);
+    }
+    ImGui::DockSpaceOverViewport(dockspace, nullptr, ImGuiDockNodeFlags_AutoHideTabBar);
+}
+
+static ImGuiID any_dock(void) {
+    ImGuiDockNode *central = ImGui::DockBuilderGetCentralNode(dockspace);
+    return central ? central->ID : dockspace;
+}
+
+void im_tab_place(int tab, int target_tab, int split) {
+    ImGuiWindow *beside = target_tab ? tab_window(target_tab) : nullptr;
+    ImGuiID node = beside && beside->DockNode ? beside->DockNode->ID : any_dock();
+    if (split >= 0 && ImGui::DockBuilderGetNode(node)) {
+        node = ImGui::DockBuilderSplitNode(node, (ImGuiDir)split, 0.5f, nullptr, nullptr);
+    }
+    ImGui::DockBuilderDockWindow(TabName(tab).text, node);
+}
+
+void im_tab_focus(int tab) { ImGui::SetWindowFocus(TabName(tab).text); }
+
+void im_tab_begin(int tab, const char *name, im_tab *out) {
+    // 引き出して枠の外で離したタブは、浮かせずに戻す
+    ImGuiWindow *before = tab_window(tab);
+    if (before && !before->DockNode && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+        ImGui::DockBuilderDockWindow(TabName(tab).text, any_dock());
+    }
+    bool open = true;
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+    bool visible = ImGui::Begin(name, &open, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoNav);
+    ImGui::PopStyleVar();
+    ImGuiWindow *window = ImGui::GetCurrentWindow();
+    const ImRect &rect = window->InnerRect;
+    out->x = rect.Min.x;
+    out->y = rect.Min.y;
+    out->width = rect.GetWidth();
+    out->height = rect.GetHeight();
+    out->visible = visible && !window->Hidden;
+    out->focused = ImGui::IsWindowFocused();
+    out->close = !open;
+    out->dock = window->DockId;
+    out->order = window->DockOrder;
+    target = window->DrawList;
+}
+
+void im_tab_end(void) {
+    ImGui::End();
+    target = ImGui::GetBackgroundDrawList();
+}
+
+void im_tab_remove(int tab) {
+    if (ImGuiWindow *window = tab_window(tab)) {
+        if (window->DockNode && window->DockNode->Windows.Size == 1) move_central(window->DockNode);
+    }
+    ImGui::ClearWindowSettings(TabName(tab).text);
+}
+
+const char *im_layout_save(size_t *size) { return ImGui::SaveIniSettingsToMemory(size); }
+void im_layout_load(const char *text, size_t size) { ImGui::LoadIniSettingsFromMemory(text, size); }
+
+void im_draw_front(void) { target = ImGui::GetForegroundDrawList(); }
+
 void im_rect(float x0, float y0, float x1, float y1, uint32_t color) {
-    ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y1), color);
+    target->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y1), color);
 }
 
 uint32_t im_texture_create(int width, int height, const void *pixels) {
@@ -96,9 +222,9 @@ uint32_t im_texture_create(int width, int height, const void *pixels) {
 void im_texture_destroy(uint32_t texture) { glDeleteTextures(1, &texture); }
 
 void im_image(uint32_t texture, float x0, float y0, float x1, float y1, float u0, float v0, float u1, float v1) {
-    ImGui::GetBackgroundDrawList()->AddImage((ImTextureID)texture, ImVec2(x0, y0), ImVec2(x1, y1), ImVec2(u0, v0), ImVec2(u1, v1));
+    target->AddImage((ImTextureID)texture, ImVec2(x0, y0), ImVec2(x1, y1), ImVec2(u0, v0), ImVec2(u1, v1));
 }
 
 void im_glyph(int font, float size, float x, float y, uint32_t color, uint32_t c) {
-    fonts[font]->RenderChar(ImGui::GetBackgroundDrawList(), size, ImVec2(x, y), color, c);
+    fonts[font]->RenderChar(target, size, ImVec2(x, y), color, c);
 }

@@ -138,7 +138,8 @@ pub const Pty = struct {
         self.gpa.destroy(self);
     }
 
-    fn beginClose(self: *Pty) void {
+    /// 終わるよう伝えるだけで、待たない。後で必ず destroy を呼ぶこと
+    pub fn beginClose(self: *Pty) void {
         self.mutex.lockUncancelable(self.io);
         self.closing = true; // 以降の出力は捨てる
         self.ring_space.broadcast(self.io);

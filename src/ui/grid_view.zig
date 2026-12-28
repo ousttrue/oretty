@@ -55,6 +55,8 @@ fn mix(a: Rgb, b: Rgb) Rgb {
 pub const Fonts = struct {
     gpa: Allocator,
     list: std.ArrayList(Font) = .empty,
+    /// タブ名に使う。すべてのフォントを1つにまとめたもの
+    ui: c_int = -1,
     /// 内蔵のアイコン用フォント。私用領域では、ほかのフォントより優先する
     symbols: ?u8 = null,
     /// どのフォントに字形があるか。none はどれにもない
@@ -74,6 +76,7 @@ pub const Fonts = struct {
     /// ImGui からも外す。渡したデータは、この後で解放してよい
     pub fn removeAll(self: *Fonts) void {
         for (self.list.items) |font| im.im_font_remove(font.id);
+        if (self.ui >= 0) im.im_font_remove(self.ui);
         self.deinit();
     }
 
@@ -81,8 +84,11 @@ pub const Fonts = struct {
     pub fn add(self: *Fonts, data: []const u8, index: u32, height_per_em: f32) !void {
         if (self.list.items.len >= none) return error.TooManyFonts;
         try self.list.ensureUnusedCapacity(self.gpa, 1);
-        const id = im.im_font_add(data.ptr, std.math.cast(c_int, data.len) orelse return error.FontTooLarge, index);
+        const size = std.math.cast(c_int, data.len) orelse return error.FontTooLarge;
+        const id = im.im_font_add(data.ptr, size, index, -1);
         if (id < 0) return error.BadFont;
+        const ui = im.im_font_add(data.ptr, size, index, self.ui);
+        if (ui >= 0) self.ui = ui;
         self.list.appendAssumeCapacity(.{ .id = id, .height_per_em = height_per_em });
     }
 
@@ -94,6 +100,7 @@ pub const Fonts = struct {
         self.ascent = @round(im.im_font_ascent(first.id, first.size));
         self.cell_height = @max(1, self.ascent + @ceil(-im.im_font_descent(first.id, first.size)));
         self.cell_width = @max(1, @round(im.im_font_advance(first.id, first.size, 'M')));
+        im.im_font_ui(if (self.ui >= 0) self.ui else first.id, first.size);
     }
 
     fn choose(self: *Fonts, c: u21) u8 {

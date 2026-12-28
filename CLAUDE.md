@@ -8,7 +8,7 @@ oretty（オレッティ）は、Linux（Wayland）と Windows で動く自作�
 名前は「俺の tty」から。私用なので、自分の使い方に合うことを汎用性より優先する。
 この文書が設計の正とする。実装と食い違ったら、先にここを直す。
 
-**現状（2026-12-29）**: Windows で、1つのウィンドウに1つのシェルが動く（`zig build run`）。3章の構成は予定の形で、まだないのは `tabs` `line_edit` `locate_linux`。SKK は P2 の範囲が画面で使える。Kitty 画像は P3 の範囲を、Windows のシェルから出せる。文字幅は仮の判定。Linux の実行ファイルはまだない。
+**現状（2026-12-29）**: Windows で、タブと画面分割を使って複数のシェルが動く（`zig build run`）。3章の構成は予定の形で、まだないのは `line_edit` `locate_linux`（`tab.rename` は `line_edit` ができてから）。SKK は P2 の範囲が画面で使える。Kitty 画像は P3 の範囲を、Windows のシェルから出せる。文字幅は仮の判定。Linux の実行ファイルはまだない。
 
 ## 1. 目標
 
@@ -46,6 +46,7 @@ oretty（オレッティ）は、Linux（Wayland）と Windows で動く自作�
 | Wayland の app_id | `oretty`（GLFW の `GLFW_WAYLAND_APP_ID`） |
 | 環境変数 | `TERM_PROGRAM=oretty`、`TERM_PROGRAM_VERSION` |
 | 設定 | `$XDG_CONFIG_HOME/oretty/` / `%APPDATA%\oretty\` |
+| タブと分割の配置 | `$XDG_DATA_HOME/oretty/layout.ini` / `%APPDATA%\oretty\layout.ini` |
 | SKK 個人辞書 | `$XDG_DATA_HOME/oretty/skk-user.dict` / `%APPDATA%\oretty\skk-user.dict` |
 
 XDG の変数が未設定なら `~/.config`、`~/.local/share` を使う。
@@ -77,7 +78,8 @@ XDG の変数が未設定なら `~/.config`、`~/.local/share` を使う。
 build.zig / build.zig.zon
 src/
   main.zig            起動、イベントループ
-  app/                app.zig（ウィンドウとループ）, pane.zig（シェル1つ分）, selection.zig, tabs, input_router, action, keymap, default_keys.toml,
+  app/                app.zig（ウィンドウとループ）, pane.zig（シェル1つ分）, selection.zig,
+                      tabs.zig（タブの一覧、移動先の選び方、配置の保存）, input_router, action, keymap, default_keys.toml,
                       config, toml, problems, watcher.zig（設定ファイルの変化を知る）,
                       console.zig（コマンドとしての出力）, skk.zig（キーの受け渡し、辞書の読み込みと保存）, line_edit
   pty/                pty.zig（待ち行列とスレッド）, command.zig（シェルと環境変数）, posix.zig, conpty.zig
@@ -131,6 +133,7 @@ third_party/          バージョン固定したソース。監査記録は thi
 - GLFW のジョイスティックとゲームパッドの API を呼ばない。ImGui の `NavEnableGamepad` も立てない。
 - Linux では SIGPIPE を無視する。ファイルのドロップは、GLFW の `init.c:202` を直すまで受けない。
 - 端末から来た文字は `TextUnformatted` に終端付きで渡す。タブ名は制御文字と `##` を除き、`###tab<番号>` を付ける。
+- `imgui_internal.h` の API（`DockBuilder` など）は、公開前で変わりうる。`imshim.cpp` の中だけで使う。
 - 読むフォントは OS に導入済みのものだけ。端末の出力で指定させない。
 
 ### libghostty-vt を保留にした理由
@@ -190,7 +193,8 @@ Grid の責務:
 - メモリが足りないときは、履歴や属性を諦めて動き続ける。
 - `erase` を画像にも伝える（P3）。画面全体の消去で画像を消し、行の一部の消去では消さない。
 
-**幅の変更**: 最初（P1）は折り返し直しをせず、はみ出した分を隠す。P5 で、折り返しの印を使って並べ直す。
+**幅の変更**: 最初（P1）は折り返し直しをせず、はみ出した分を隠す。
+Windows では、ConPTY の側だけが折り返しを直すので、プロンプトより狭くすると、次に Enter を押すまでカーソルと文字の位置がずれる。P5 で、折り返しの印を使って並べ直す。
 そのとき画像は「論理行の何文字目か」で位置を引き継ぐ。
 
 **文字幅**: 曖昧幅（`…` `○` など）は既定で1、設定で2にできる。
@@ -404,6 +408,20 @@ jisx0201 = false
 "ctrl+p" = "skk.previous_candidate"
 ```
 
+### タブと画面分割
+
+画面は**枠**に分かれ、1つの枠に1つ以上の**タブ**が重なる。1つのタブに1つのシェルが入る。タブの中を分割するのではない。
+
+- 枠の大きさ、タブの並び、引いて移す操作は ImGui の DockSpace に任せる。どのタブがキーを受けるかは `tabs.zig` の `focused` を正とし、ImGui に合わせさせる。クリックで ImGui が先に変えたときだけ、こちらが合わせる。
+- `tab.next` と `tab.previous` は同じ枠の中を回る。`pane.focus_*` は、その向きで辺が重なる一番近い枠へ移る。
+- `tab.close`（`Ctrl+Shift+W`）はタブを1つ閉じる。`pane.close` は枠を中のタブごと閉じ、既定のキーはない。どちらも確認しない。
+- シェルが終わったタブは閉じる。最後のタブが閉じたら終了する。
+- 枠の中のタブが1つなら、タブ名の帯を隠す。タイトルが届いていないタブは「シェル <番号>」と出す。
+- 引き出して枠の外で離したタブは、浮かせずに戻す。
+- 終了時に配置を保存し、次の起動で同じ枠とタブを開く。シェルの中身と作業フォルダは戻さない。
+  ImGui は誤った配置で止まることがあるので、チェックサムが合わないファイルは使わない。複数の oretty を使うと、最後に終わったものが残る。
+- ImGui は変化を何回かに分けて反映するので、操作の後に数回だけ余分に描く。1つのタブの上でマウスが動くだけなら描かない。
+
 ### マウス
 
 - ドラッグで文字、ダブルクリックで単語、トリプルクリックで行（折り返しをつないだもの）を選ぶ。コピーは Action `copy` だけで、選んだだけではコピーしない。
@@ -436,7 +454,7 @@ jisx0201 = false
 - 保存を検知して読み直す。誤りがあれば行番号付きで画面に出し、**直前の正しい設定で動き続ける**。
   - 1秒ごとに更新時刻、大きさ、ファイル番号を見て、変わっていれば 0.2 秒落ち着くのを待つ。OS の変更通知は使わない（置き換え保存やリンクで動きが違うため）。
   - SKK の変換中と確認中は読み直さず、終わってから反映する。
-  - `terminal.shell` と `terminal.scrollback` は、次に起動したときから効く。
+  - `terminal.shell` と `terminal.scrollback` は、次に開くタブから効く。
 - `oretty --dump-config` で、既定値を含む全項目と全キーを TOML で出力する。Action の一覧もここから作り、文書と実装がずれないようにする。
   誤りがあれば標準エラーに出し、終了コード 1 で終わる。Windows でファイルに保存するときは `cmd /c "oretty --dump-config > 保存先"` とする（PowerShell は画面を持つアプリの終わりを待たないので、`>` では空のファイルになる）。
 

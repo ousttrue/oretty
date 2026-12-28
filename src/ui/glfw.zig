@@ -17,6 +17,7 @@ pub const lock_key_mods = 0x00033004;
 pub const platform = 0x00050003;
 pub const platform_win32 = 0x00060001;
 pub const platform_wayland = 0x00060003;
+pub const wayland_app_id = 0x00026001;
 
 pub const release = 0;
 
@@ -25,6 +26,7 @@ pub extern fn glfwInit() c_int;
 pub extern fn glfwTerminate() void;
 pub extern fn glfwGetError(description: ?*?[*:0]const u8) c_int;
 pub extern fn glfwWindowHint(hint: c_int, value: c_int) void;
+pub extern fn glfwWindowHintString(hint: c_int, value: [*:0]const u8) void;
 pub extern fn glfwCreateWindow(width: c_int, height: c_int, title: [*:0]const u8, monitor: ?*anyopaque, share: ?*Window) ?*Window;
 pub extern fn glfwDestroyWindow(window: *Window) void;
 pub extern fn glfwWindowShouldClose(window: *Window) c_int;
@@ -134,4 +136,15 @@ pub fn keyOf(key: c_int, scancode: c_int, bits: c_int) ?keymap.Key {
     if (c <= 0x20 or c == 0x7F) return null;
     // 設定の書き方に合わせて小文字にそろえる
     return .{ .char = if (c >= 'A' and c <= 'Z') c + 32 else c };
+}
+
+comptime {
+    if (@import("builtin").os.tag == .linux) @export(&refuseUriList, .{ .name = "oretty_refuse_uri_list" });
+}
+
+/// GLFW の Wayland 版は、落とされたファイルの一覧を必ず読み、そこに欠陥がある（third_party/AUDIT.md）。
+/// build.zig で、読む関数の代わりにこれを呼ばせる
+fn refuseUriList(_: ?[*:0]u8, count: *c_int) callconv(.c) ?*anyopaque {
+    count.* = 0;
+    return null;
 }

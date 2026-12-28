@@ -16,7 +16,9 @@ const Pane = @import("pane.zig").Pane;
 const tabs_mod = @import("tabs.zig");
 const Tab = tabs_mod.Tab;
 const Layout = tabs_mod.Layout;
-const locate = @import("../font/locate_windows.zig");
+const locate = if (builtin.os.tag == .windows) @import("../font/locate_windows.zig") else @import("../font/locate_linux.zig");
+
+const wayland = builtin.os.tag == .linux;
 const font_file = @import("../font/font_file.zig");
 const mouse_encoder = @import("../vt/mouse_encoder.zig");
 const Place = @import("../vt/grid.zig").Place;
@@ -33,6 +35,8 @@ const pump_limit = 128 * 1024;
 /// タブが多くても、1つにつきこれだけは進める
 const pump_least = 32 * 1024;
 /// マウスの操作や配置の変更の後、ImGui の表示が落ち着くまでに描く回数
+/// Wayland で、続けて描くときの最短の間隔（秒）
+const min_frame_gap = 1.0 / 120.0;
 const settle_frames = 3;
 /// 枠の端からこの幅までは、境目をつかむ場所かもしれない
 const edge = 8;
@@ -79,6 +83,8 @@ pub const App = struct {
     dirty: bool = true,
     /// 変化がなくても、あと何回描くか
     settle: u8 = 0,
+    /// 最後に描いた時刻
+    drawn_at: f64 = -1,
     wheel_rest: f64 = 0,
     /// 最後に届いた位置
     mouse: [2]f64 = .{ 0, 0 },
@@ -102,17 +108,19 @@ pub const App = struct {
 
     /// できあがった App は動かさないこと。ウィンドウがポインタを持つ
     pub fn init(self: *App, gpa: Allocator, io: std.Io, env: *const std.process.Environ.Map, config: *Config, watcher: Watcher) !void {
-        glfw.glfwInitHint(glfw.platform, if (builtin.os.tag == .windows) glfw.platform_win32 else glfw.platform_wayland);
+        glfw.glfwInitHint(glfw.platform, if (wayland) glfw.platform_wayland else glfw.platform_win32);
         if (glfw.glfwInit() == 0) return error.WindowUnavailable;
         errdefer glfw.glfwTerminate();
         glfw.glfwWindowHint(glfw.context_version_major, 3);
         glfw.glfwWindowHint(glfw.context_version_minor, 3);
         glfw.glfwWindowHint(glfw.opengl_profile, glfw.opengl_core_profile);
         glfw.glfwWindowHint(glfw.scale_to_monitor, 1);
+        if (wayland) glfw.glfwWindowHintString(glfw.wayland_app_id, "oretty");
         const window = glfw.glfwCreateWindow(960, 600, "oretty", null, null) orelse return error.WindowUnavailable;
         errdefer glfw.glfwDestroyWindow(window);
         glfw.glfwMakeContextCurrent(window);
-        glfw.glfwSwapInterval(1);
+        // Wayland では、隠れている間は画面の更新を待てず、GLFW がその回の絵を捨てる。待たずに、間隔を自分で決める
+        glfw.glfwSwapInterval(if (wayland) 0 else 1);
         if (builtin.os.tag == .windows) {
             // 日本語入力は自前で行うので、OS の IME を切り離す
             _ = ImmAssociateContext(glfwGetWin32Window(window), null);
@@ -222,7 +230,11 @@ pub const App = struct {
     }
 
     fn addFont(self: *App, a: Allocator, fonts: *grid_view.Fonts, family: []const u8) bool {
-        const found = locate.find(a, self.env.get("SystemRoot") orelse "C:\\Windows", family) orelse return false;
+        const found = locate.find(a, self.env, family) orelse return false;
+        // 違う名前で、同じものが見つかることがある
+        const added = std.fmt.allocPrint(a, "{d}:{s}", .{ found.index, found.path }) catch return false;
+        for (fonts.sources.items) |s| if (std.mem.eql(u8, s, added)) return true;
+        fonts.sources.append(self.gpa, added) catch return false;
         const data = std.Io.Dir.cwd().readFileAlloc(self.io, found.path, a, .limited(128 * 1024 * 1024)) catch return false;
         const m = font_file.metrics(data, found.index) orelse return false;
         fonts.add(data, found.index, m.height_per_em) catch return false;
@@ -482,7 +494,7 @@ pub const App = struct {
         self.frame();
         self.loadDictionaries();
         while (glfw.glfwWindowShouldClose(self.window) == 0) {
-            if (more or self.dirty) glfw.glfwPollEvents() else glfw.glfwWaitEventsTimeout(self.waitTime());
+            if (more or (self.dirty and self.untilFrame() == 0)) glfw.glfwPollEvents() else glfw.glfwWaitEventsTimeout(self.waitTime());
             if (self.watcher.poll(self.io, glfw.glfwGetTime())) self.stale = true;
             // 打っている途中で規則や候補の並びを変えると混乱するので、終わるまで待つ
             if (self.stale and !self.composing()) {
@@ -518,11 +530,18 @@ pub const App = struct {
 
     /// 何も起きないときに眠る長さ（秒）
     fn waitTime(self: *const App) f64 {
+        if (self.dirty) return self.untilFrame();
         if (self.selecting) return autoscroll;
         var at: f64 = std.math.inf(f64);
         if (self.watcher.path != null) at = self.watcher.next;
         if (self.skk.save_at) |save| at = @min(at, save);
         return std.math.clamp(at - glfw.glfwGetTime(), 0.01, 10);
+    }
+
+    /// 次に描いてよくなるまでの長さ（秒）
+    fn untilFrame(self: *const App) f64 {
+        if (!wayland) return 0; // 画面の更新を待つので、描きすぎない
+        return @max(0, self.drawn_at + min_frame_gap - glfw.glfwGetTime());
     }
 
     fn loadDictionaries(self: *App) void {
@@ -568,7 +587,8 @@ pub const App = struct {
             if (tab.pane.dirty and tab.visible) self.dirty = true;
             tab.pane.dirty = false;
         }
-        if (!self.dirty) return;
+        if (!self.dirty or self.untilFrame() > 0) return;
+        self.drawn_at = glfw.glfwGetTime();
         self.settle -|= 1;
         self.dirty = self.settle > 0;
 
@@ -1003,7 +1023,8 @@ pub const App = struct {
         const self = from(window);
         const before = self.inside();
         self.mouse = .{ x, y };
-        im.im_mouse_pos(window, x, y);
+        const px, const py = self.mousePixel();
+        im.im_mouse_pos(window, px, py);
         // 1つのタブの上で動く間は、ImGui の表示は変わらない
         if (before == null or before != self.inside() or im.im_mouse_taken()) self.unsettle();
         const tab = self.underMouse() orelse return;

@@ -17,7 +17,8 @@ pub const japanese_families = [_][]const u8{ "BIZ UDGothic", "MS Gothic" };
 pub const symbol_families = [_][]const u8{ "Segoe UI Emoji", "Segoe UI Symbol" };
 
 /// 標準の太さのものを探す。結果は arena に置く
-pub fn find(arena: Allocator, windows_dir: []const u8, family: []const u8) ?Found {
+pub fn find(arena: Allocator, env: *const std.process.Environ.Map, family: []const u8) ?Found {
+    const windows_dir = env.get("SystemRoot") orelse "C:\\Windows";
     // 利用者ごとに入れたものを先に見る
     for ([_]usize{ hkey_current_user, hkey_local_machine }) |root| {
         if (findIn(arena, windows_dir, family, root)) |found| return found;
@@ -86,7 +87,8 @@ test match {
 test find {
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
-    const found = find(arena.allocator(), "C:\\Windows", "Consolas") orelse return error.SkipZigTest;
+    var env: std.process.Environ.Map = .init(arena.allocator());
+    const found = find(arena.allocator(), &env, "Consolas") orelse return error.SkipZigTest;
     try std.testing.expect(std.ascii.endsWithIgnoreCase(found.path, ".ttf"));
     const data = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, found.path, arena.allocator(), .limited(64 << 20));
     const m = @import("font_file.zig").metrics(data, found.index).?;

@@ -8,7 +8,7 @@ oretty（オレッティ）は、Linux（Wayland）と Windows で動く自作�
 名前は「俺の tty」から。私用なので、自分の使い方に合うことを汎用性より優先する。
 この文書が設計の正とする。実装と食い違ったら、先にここを直す。
 
-**現状（2026-12-29）**: Windows で、タブと画面分割を使って複数のシェルが動く（`zig build run`）。3章の構成は予定の形で、まだないのは `locate_linux`。SKK は P4 の範囲まで使える。Kitty 画像は P3 の範囲を、Windows のシェルから出せる。Linux の実行ファイルはまだない。
+**現状（2026-12-29）**: Windows と Linux（Wayland）で、タブと画面分割を使って複数のシェルが動く（`zig build run`）。SKK は P4 の範囲まで、Kitty 画像は P3 の範囲を使える。Linux は WSLg で確かめただけで、Linux 上でのビルドと、ふつうのデスクトップでの動作は未確認。
 
 ## 1. 目標
 
@@ -93,8 +93,9 @@ src/
                       char_code.zig（文字コードの読み取り）, dict.zig, user_dict.zig,
                       dictionaries.zig（個人とシステムをまとめる）, encoding.zig
   ui/                 imshim.cpp / .h / .zig, imconfig_oretty.h, glfw.zig（使う API の宣言）, grid_view.zig,
-                      box_drawing.zig（罫線とブロック要素）, image_view.zig（テクスチャ）, skk_view.zig
-tools/                width_table.zig（文字幅の表を作る）
+                      box_drawing.zig（罫線とブロック要素）, image_view.zig（テクスチャ）, skk_view.zig,
+                      wayland/（wayland-scanner が作ったヘッダーと、xkbcommon の必要な分だけの宣言）
+tools/                width_table.zig（文字幅の表を作る）, wayland_protocols.sh（src/ui/wayland を作る）
 third_party/          バージョン固定したソース。監査記録は third_party/AUDIT.md
 ```
 
@@ -105,6 +106,8 @@ third_party/          バージョン固定したソース。監査記録は thi
 - **1フレームの処理量に上限を置く**: `cat 巨大ファイル` の最中でも入力と描画が止まらないようにする。
 - **キーを直書きしない**: キー判定は必ず `keymap` を通して Action に変換する。`if (key == .j)` のような分岐を書かない。
 - **依存の向き**: `vt/` `gfx/` `skk/` は GLFW と ImGui を知らない。ウィンドウなしで単体テストできること。
+- **描画の座標は画素**: Wayland では GLFW の座標の単位が画素と違うので、`im_new_frame` と `App.mousePixel` でそろえる。
+- **Wayland の描画の間隔**: 隠れた窓は画面の更新を待てず、GLFW がその回の絵を捨てる。垂直同期を使わず、最短 1/120 秒の間隔を自分で空ける（`App.untilFrame`）。
 - **ImGui の呼び出し**: C++ なので `imshim.cpp` に必要な関数だけ `extern "C"` で並べる。バインディング生成器は使わない。
 
 ## 4. 外部依存と監査
@@ -122,6 +125,7 @@ third_party/          バージョン固定したソース。監査記録は thi
 | ConPTY パッケージ | 1.25.261221001 | **監査済み・採用** | Microsoft 配布、MIT。署名とハッシュを確認。実行ファイルなので全部は読めていない |
 | Nerd Fonts（Symbols Only、Mono） | 3.5.1 | **監査済み・採用可** | ハッシュ照合済み。元のアイコン集ごとに別ライセンスがあるので、出典の一覧と各ライセンス文を添える。`third_party/nerd-fonts/SOURCES.md` に、まだ足りない文を記した |
 | Unicode の公開データ（文字幅） | 16.0.0 | **監査済み・採用** | Unicode License V3。`EastAsianWidth.txt` と `DerivedGeneralCategory.txt` だけ。実行されるコードはない。同梱の ConPTY と同じ版 |
+| libwayland、libxkbcommon、EGL、fontconfig | OS のもの | 同梱しない | Linux だけ。実行時に OS のものを読み込む。前の3つは GLFW が、fontconfig は `locate_linux.zig` が使う |
 | DDSKK | `e8bf68b2` | 組み込まない | 動作の確認にだけ使う資料。GPL なので、コードや表を写さず動作仕様から書く |
 | SKK 辞書 | — | 同梱しない | SKK-JISYO.L は GPL v2 以降。利用者が用意したファイルを読む |
 
@@ -135,7 +139,7 @@ third_party/          バージョン固定したソース。監査記録は thi
 - `io.IniFilename` と `io.LogFilename` は `NULL`。既定では作業フォルダの `imgui.ini` を読み書きする。
 - Windows では `glfwInit` より前に `SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_DEFAULT_DIRS)` を呼ぶ。
 - GLFW のジョイスティックとゲームパッドの API を呼ばない。ImGui の `NavEnableGamepad` も立てない。
-- Linux では SIGPIPE を無視する。ファイルのドロップは、GLFW の `init.c:202` を直すまで受けない。
+- Linux では SIGPIPE を無視する。ファイルのドロップは受けない。GLFW の `init.c:202` に欠陥があるので、`build.zig` で `wl_window.c` からの呼び出しを、何もしない関数（`glfw.zig`）に替えている。
 - 端末から来た文字は `TextUnformatted` に終端付きで渡す。タブ名は制御文字と `##` を除き、`###tab<番号>` を付ける。
 - `imgui_internal.h` の API（`DockBuilder` など）は、公開前で変わりうる。`imshim.cpp` の中だけで使う。
 - 読むフォントは OS に導入済みのものだけ。端末の出力で指定させない。
@@ -575,10 +579,10 @@ zig build test -Dtest-filter="テーブルの配列"   # 名前に一致する�
 zig build test --fuzz=200K                      # Linux のみ。Zig 0.17.1 は Windows 未対応
 zig fmt --check build.zig build.zig.zon src tools
 
-# 実行ファイルは、今は Windows 向けだけ
 zig build run
 zig build -Doptimize=ReleaseSafe               # 配布用。zig-out/bin/oretty.exe
 zig build -Dtarget=x86_64-windows-gnu
+zig build -Dtarget=x86_64-linux-gnu -Dwayland-headers=<フォルダ>   # Windows から Linux 向け
 
 zig build width-table                          # 文字幅の表を作り直す。third_party/unicode を替えたときだけ
 ```
@@ -587,7 +591,9 @@ zig build width-table                          # 文字幅の表を作り直す�
 - テストを持つファイルを足したら `src/tests.zig` に並べる。並べないとテストは動かない。
 - `third_party/` のファイルは書き換えない。監査したコミットと同じ内容であることを保つ。
 - Windows から Linux 向けのテストを動かす: `zig test --test-no-exec -target x86_64-linux-gnu -lc src/tests.zig -femit-bin=<出力先>` で作り、WSL で実行する。
-- 未確認: Linux（Wayland）向けのビルド。`wayland-scanner` と Wayland、xkbcommon の開発ファイルが必要。
+- Linux 向けのビルドには `wayland-client.h` などのヘッダーが要る（Ubuntu では `libwayland-dev`）。Linux 以外からは、それを写したフォルダを `-Dwayland-headers` で渡す。ライブラリは実行時に読むので、ビルドには要らない。
+- `src/ui/wayland/*-client-protocol*.h` は `tools/wayland_protocols.sh` が作ったもの。手で直さない。GLFW の版を上げたら作り直す。
+- 未確認: Linux 上でのビルド（Windows から作ったものだけを試した）、画面の拡大率が1以外の Wayland。
 - 依存はソースを `third_party/` に固定し、ビルド中にダウンロードしない。
 
 ## 14. 未決

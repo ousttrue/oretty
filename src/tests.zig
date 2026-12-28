@@ -15,6 +15,7 @@ test {
     _ = @import("app/watcher.zig");
     _ = @import("font/font_file.zig");
     if (@import("builtin").os.tag == .windows) _ = @import("font/locate_windows.zig");
+    if (@import("builtin").os.tag == .linux) _ = @import("font/locate_linux.zig");
     _ = @import("gfx/kitty_test.zig");
     _ = @import("gfx/png.zig");
     _ = @import("gfx/png_test.zig");

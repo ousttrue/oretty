@@ -14,6 +14,12 @@ pub fn main(init: std.process.Init) !u8 {
         // 作業フォルダに置かれた DLL を読み込まない。GLFW は DLL を名前だけで読む
         if (SetDefaultDllDirectories(load_library_search_default_dirs) == 0) return error.UnsafeDllSearch;
     }
+    if (builtin.os.tag == .linux) {
+        // クリップボードを渡している途中で相手が閉じても、終わらない
+        const linux = std.os.linux;
+        const ignore: linux.Sigaction = .{ .handler = .{ .handler = linux.SIG.IGN }, .mask = linux.sigemptyset(), .flags = 0 };
+        _ = linux.sigaction(.PIPE, &ignore, null);
+    }
     const gpa = init.gpa;
     const args = try init.minimal.args.toSlice(init.arena.allocator());
     if (args.len > 1) return command(init, args[1..]);
@@ -31,7 +37,7 @@ pub fn main(init: std.process.Init) !u8 {
 
     var app: App = undefined;
     app.init(gpa, init.io, init.environ_map, &config, watcher) catch |err| {
-        showFatal(err);
+        showFatal(init, err);
         return err;
     };
     defer app.deinit();
@@ -70,14 +76,19 @@ fn command(init: std.process.Init, args: []const [:0]const u8) !u8 {
     return 0;
 }
 
-fn showFatal(err: anyerror) void {
-    if (builtin.os.tag != .windows) return;
-    const text = switch (err) {
-        inline error.NoFont => std.unicode.utf8ToUtf16LeStringLiteral("使えるフォントが見つかりません"),
-        inline error.WindowUnavailable => std.unicode.utf8ToUtf16LeStringLiteral("ウィンドウを作れません。OpenGL 3.3 が必要です"),
-        else => std.unicode.utf8ToUtf16LeStringLiteral("起動に失敗しました"),
-    };
-    _ = MessageBoxW(null, text, std.unicode.utf8ToUtf16LeStringLiteral("oretty"), 0x10);
+fn showFatal(init: std.process.Init, err: anyerror) void {
+    switch (err) {
+        inline error.NoFont => showText(init, "使えるフォントが見つかりません"),
+        inline error.WindowUnavailable => showText(init, "ウィンドウを作れません。OpenGL 3.3 が必要です" ++
+            if (builtin.os.tag == .linux) "。Linux では Wayland の画面も必要です" else ""),
+        else => showText(init, "起動に失敗しました"),
+    }
+}
+
+fn showText(init: std.process.Init, comptime text: []const u8) void {
+    if (builtin.os.tag != .windows) return console.write(init.gpa, init.io, .err, "oretty: " ++ text ++ "\n") catch {};
+    const wide = std.unicode.utf8ToUtf16LeStringLiteral;
+    _ = MessageBoxW(null, wide(text), wide("oretty"), 0x10);
 }
 
 const load_library_search_default_dirs = 0x1000;

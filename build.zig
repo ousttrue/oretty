@@ -42,24 +42,24 @@ pub fn build(b: *std.Build) void {
     b.step("width-table", "文字幅の表 src/vt/width_table.zig を作り直す").dependOn(&update.step);
 
     const run_step = b.step("run", "oretty を起動する");
-    if (target.result.os.tag != .windows) {
-        // Wayland の対応はこれから
-        run_step.dependOn(&b.addFail("実行ファイルは、今は Windows 向けだけです").step);
+    if (target.result.os.tag != .windows and target.result.os.tag != .linux) {
+        run_step.dependOn(&b.addFail("Windows と Linux だけに対応しています").step);
         return;
     }
-    const exe = addExe(b, target, optimize);
+    const wayland_headers = b.option([]const u8, "wayland-headers", "wayland-client.h などのあるフォルダ。Linux 以外から Linux 向けにビルドするときだけ要る");
+    const exe = addExe(b, target, optimize, wayland_headers);
     b.installArtifact(exe);
     if (bundled) for ([_][]const u8{ "conpty.dll", "OpenConsole.exe" }) |name| {
         b.installBinFile(b.fmt("third_party/conpty/x64/{s}", .{name}), name);
     };
     // 隣に置いた ConPTY を使わせるため、インストールしたものを動かす
     const run: *std.Build.Step.Run = .create(b, "run oretty");
-    run.addFileArg(.{ .relative = .{ .base = .install_bin, .sub_path = "oretty.exe" } });
+    run.addFileArg(.{ .relative = .{ .base = .install_bin, .sub_path = exe.out_filename } });
     run.step.dependOn(b.getInstallStep());
     run_step.dependOn(&run.step);
 }
 
-fn addExe(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) *std.Build.Step.Compile {
+fn addExe(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, wayland_headers: ?[]const u8) *std.Build.Step.Compile {
     const options = b.addOptions();
     options.addOption([]const u8, "version", @import("build.zig.zon").version);
 
@@ -75,21 +75,51 @@ fn addExe(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin
     mod.addAnonymousImport("symbols", .{ .root_source_file = b.path("third_party/nerd-fonts/font.zig") });
 
     mod.addIncludePath(b.path("third_party/glfw/include"));
+    const linux = target.result.os.tag == .linux;
+    const glfw_root = b.path("third_party/glfw/src");
+    const glfw_flags: []const []const u8 = if (linux)
+        &.{ "-std=c99", "-D_GLFW_WAYLAND", "-D_DEFAULT_SOURCE", "-DHAVE_MEMFD_CREATE" }
+    else
+        &.{ "-std=c99", "-D_GLFW_WIN32" };
     mod.addCSourceFiles(.{
-        .root = b.path("third_party/glfw/src"),
+        .root = glfw_root,
         .files = &.{
-            "context.c",        "init.c",          "input.c",          "monitor.c",
-            "platform.c",       "vulkan.c",        "window.c",         "egl_context.c",
-            "null_init.c",      "null_monitor.c",  "null_window.c",    "null_joystick.c",
-            "win32_module.c",   "win32_time.c",    "win32_thread.c",   "win32_init.c",
-            "win32_window.c",   "win32_monitor.c", "win32_joystick.c", "wgl_context.c",
+            "context.c",        "init.c",         "input.c",       "monitor.c",
+            "platform.c",       "vulkan.c",       "window.c",      "egl_context.c",
+            "null_init.c",      "null_monitor.c", "null_window.c", "null_joystick.c",
             "osmesa_context.c",
         },
-        .flags = &.{ "-std=c99", "-D_GLFW_WIN32" },
+        .flags = glfw_flags,
+    });
+    if (linux) {
+        mod.addIncludePath(b.path("src/ui/wayland"));
+        // ほかの OS からビルドするときに、wayland-client.h などの場所を教える
+        if (wayland_headers) |dir| mod.addSystemIncludePath(.{ .cwd_relative = dir });
+        mod.addCSourceFiles(.{
+            .root = glfw_root,
+            .files = &.{
+                "wl_init.c",        "wl_monitor.c", "posix_module.c",
+                "posix_poll.c",     "posix_time.c", "posix_thread.c",
+                "linux_joystick.c",
+            },
+            .flags = glfw_flags,
+        });
+        // ファイルのドロップを読む関数には欠陥があるので、何もしないものに替える（third_party/AUDIT.md）
+        const no_drop = b.allocator.alloc([]const u8, glfw_flags.len + 1) catch @panic("OOM");
+        @memcpy(no_drop[0..glfw_flags.len], glfw_flags);
+        no_drop[glfw_flags.len] = "-D_glfwParseUriList=oretty_refuse_uri_list";
+        mod.addCSourceFiles(.{ .root = glfw_root, .files = &.{"wl_window.c"}, .flags = no_drop });
+    } else mod.addCSourceFiles(.{
+        .root = glfw_root,
+        .files = &.{
+            "win32_module.c", "win32_time.c",    "win32_thread.c",   "win32_init.c",
+            "win32_window.c", "win32_monitor.c", "win32_joystick.c", "wgl_context.c",
+        },
+        .flags = glfw_flags,
     });
 
     // ImGui の条件コンパイルを、すべてのファイルでそろえる
-    const imgui_flags = [_][]const u8{ "-std=c++17", "-DIMGUI_USER_CONFIG=\"imconfig_oretty.h\"" };
+    const imgui_flags = [_][]const u8{ "-std=c++17", "-DIMGUI_USER_CONFIG=\"imconfig_oretty.h\"", "-DIMGUI_IMPL_GLFW_DISABLE_X11=", "-DGLFW_INCLUDE_NONE" };
     mod.addIncludePath(b.path("src/ui"));
     mod.addIncludePath(b.path("third_party/imgui"));
     mod.addCSourceFiles(.{
@@ -102,9 +132,9 @@ fn addExe(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin
         .flags = &imgui_flags,
     });
     mod.addCSourceFiles(.{ .root = b.path("src/ui"), .files = &.{"imshim.cpp"}, .flags = &imgui_flags });
-    for ([_][]const u8{ "gdi32", "user32", "shell32", "imm32", "advapi32", "opengl32" }) |name| mod.linkSystemLibrary(name, .{ .use_pkg_config = .no });
+    if (!linux) for ([_][]const u8{ "gdi32", "user32", "shell32", "imm32", "advapi32", "opengl32" }) |name| mod.linkSystemLibrary(name, .{ .use_pkg_config = .no });
 
     const exe = b.addExecutable(.{ .name = "oretty", .root_module = mod });
-    exe.subsystem = .windows; // 黒いコンソール画面を出さない
+    if (!linux) exe.subsystem = .windows; // 黒いコンソール画面を出さない
     return exe;
 }

@@ -1,8 +1,9 @@
 # 外部依存の監査記録
 
 監査日: 2026-12-28。実施: Claude Code。規則は `CLAUDE.md` の4章。
-`third_party/glfw`（33件）と `third_party/imgui`（16件）は、監査したコミットのファイルをそのまま入れたもの。
-全件の git blob ハッシュが一致することを確かめた。今あるのは Windows 用と共通のファイルだけで、Wayland 用は Linux 対応のときに足す。
+`third_party/glfw`（55件）と `third_party/imgui`（16件）は、監査したコミットのファイルをそのまま入れたもの。
+全件の git blob ハッシュが一致することを確かめた。GLFW は Windows 用、Wayland 用、共通のファイルだけを入れた。
+Wayland 用の22件は 2026-12-29 に、同じコミットから足した。`src/ui/wayland/` のヘッダーは、`deps/wayland/` の XML から wayland-scanner 1.22.0 で作った。
 
 | 対象 | 判定 |
 |---|---|
@@ -39,7 +40,7 @@
 | 重さ | 場所 | 内容 | 対策 |
 |---|---|---|---|
 | 中〜高 | `win32_joystick.c:463` `linux_joystick.c` | ジョイスティック名が ASCII でないと、33バイトの配列からあふれる（Win32 側は確認済み） | ジョイスティックとゲームパッドの API を呼ばない。初めて呼ぶまで動かない |
-| 中 | `init.c:202` | `file://host` のように `/` のない URI をドロップされると、文字列の外を読む。Wayland だけ（確認済み） | 直してから入れるか、ドロップを受けない |
+| 中 | `init.c:202` | `file://host` のように `/` のない URI をドロップされると、文字列の外を読む。Wayland だけ（確認済み） | ドロップを受けない。ソースは変えず、`build.zig` で `wl_window.c` からの呼び出しを、何もしない関数に替えた |
 | 中 | `win32_module.c:37` | DLL を名前だけで読む。作業フォルダの DLL を拾いうる（呼び出しは確認済み） | 起動直後に `SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_DEFAULT_DIRS)` |
 | 低 | `init.c:214` | `%0A` などが制御文字に戻る | ドロップしたパスと貼り付けた文字は、送る前に検査する |
 | 低 | `wl_window.c` | クリップボードの相手が応答しないと固まる。書き込み中に相手が閉じると SIGPIPE で落ちうる | SIGPIPE を無視する |

@@ -49,6 +49,11 @@ void im_shutdown(void) {
 void im_new_frame(void) {
     ImGui_ImplOpenGL3_NewFrame();
     ImGui_ImplGlfw_NewFrame();
+    // Wayland では座標の単位が画素と違う。oretty はすべて画素で計算するので、そろえる
+    ImGuiIO &io = ImGui::GetIO();
+    io.DisplaySize.x *= io.DisplayFramebufferScale.x;
+    io.DisplaySize.y *= io.DisplayFramebufferScale.y;
+    io.DisplayFramebufferScale = ImVec2(1, 1);
     ImGui::NewFrame();
     target = ImGui::GetBackgroundDrawList();
 }

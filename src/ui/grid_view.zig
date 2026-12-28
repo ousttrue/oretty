@@ -55,6 +55,8 @@ fn mix(a: Rgb, b: Rgb) Rgb {
 pub const Fonts = struct {
     gpa: Allocator,
     list: std.ArrayList(Font) = .empty,
+    /// 読んだファイル。文字列は足した側が持つ
+    sources: std.ArrayList([]const u8) = .empty,
     /// タブ名に使う。すべてのフォントを1つにまとめたもの
     ui: c_int = -1,
     /// 内蔵のアイコン用フォント。私用領域では、ほかのフォントより優先する
@@ -70,6 +72,7 @@ pub const Fonts = struct {
 
     pub fn deinit(self: *Fonts) void {
         self.list.deinit(self.gpa);
+        self.sources.deinit(self.gpa);
         self.chosen.deinit(self.gpa);
     }
 

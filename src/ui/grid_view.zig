@@ -6,11 +6,14 @@ const im = @import("imshim.zig");
 const core = @import("../vt/core.zig");
 const Grid = @import("../vt/grid.zig").Grid;
 const width_of = @import("../vt/width.zig").provisional;
+const selection = @import("../app/selection.zig");
+const box_drawing = @import("box_drawing.zig");
 
 pub const Rgb = [3]u8;
 
 pub const default_fg: Rgb = .{ 0xD8, 0xD8, 0xD8 };
 pub const default_bg: Rgb = .{ 0x18, 0x18, 0x18 };
+const selected_bg: Rgb = .{ 0x2F, 0x4F, 0x7F };
 
 const base16 = [16]Rgb{
     .{ 0x20, 0x20, 0x20 }, .{ 0xD0, 0x5A, 0x5A }, .{ 0x7F, 0xB3, 0x5A }, .{ 0xD2, 0xA5, 0x4C },
@@ -51,6 +54,8 @@ fn mix(a: Rgb, b: Rgb) Rgb {
 pub const Fonts = struct {
     gpa: Allocator,
     list: std.ArrayList(Font) = .empty,
+    /// 内蔵のアイコン用フォント。私用領域では、ほかのフォントより優先する
+    symbols: ?u8 = null,
     /// どのフォントに字形があるか。none はどれにもない
     chosen: std.AutoHashMapUnmanaged(u21, u8) = .empty,
     cell_width: f32 = 8,
@@ -86,9 +91,12 @@ pub const Fonts = struct {
 
     fn choose(self: *Fonts, c: u21) u8 {
         if (self.chosen.get(c)) |i| return i;
-        const found: u8 = for (self.list.items, 0..) |font, i| {
-            if (im.im_font_has(font.id, c)) break @intCast(i);
-        } else none;
+        const private = (c >= 0xE000 and c <= 0xF8FF) or c >= 0xF0000;
+        const found: u8 = found: {
+            if (private) if (self.symbols) |i| if (im.im_font_has(self.list.items[i].id, c)) break :found i;
+            for (self.list.items, 0..) |font, i| if (im.im_font_has(font.id, c)) break :found @intCast(i);
+            break :found none;
+        };
         self.chosen.put(self.gpa, c, found) catch {};
         return found;
     }
@@ -96,6 +104,9 @@ pub const Fonts = struct {
     /// (x, y) はセルの左上。セル cells 個分に収める
     pub fn draw(self: *Fonts, c: u21, x: f32, y: f32, cells: f32, color: u32, bold: bool) void {
         const available = self.cell_width * cells;
+        if (box_drawing.covers(c)) {
+            return box_drawing.draw(c, x, y, available, self.cell_height, Ink{ .color = color });
+        }
         const i = self.choose(c);
         if (i == none) {
             // 字形がないことを示す四角
@@ -118,7 +129,12 @@ pub const Fonts = struct {
         }
         // 1つ目以外は字幅がセルと合わないので、中央に置く
         const left = if (i == 0) x else x + @max(0, (available - advance) / 2);
-        const top = y + self.ascent - @round(im.im_font_ascent(font.id, size));
+        const ascent = im.im_font_ascent(font.id, size);
+        // 文字は下の線をそろえ、アイコンは上下の中央に置く
+        const top = if (self.symbols == i)
+            y + @round((self.cell_height - (ascent - im.im_font_descent(font.id, size))) / 2)
+        else
+            y + self.ascent - @round(ascent);
         im.im_glyph(font.id, size, left, top, color, c);
         if (bold) im.im_glyph(font.id, size, left + 1, top, color, c);
     }
@@ -135,6 +151,16 @@ pub const Fonts = struct {
             if (c != ' ') self.draw(c, left, y, cells, color, false);
             left += cells * self.cell_width;
         }
+    }
+};
+
+/// 罫線の描き先
+const Ink = struct {
+    color: u32,
+
+    pub fn rect(self: Ink, x0: f32, y0: f32, x1: f32, y1: f32, alpha: f32) void {
+        const a: u32 = @intFromFloat(@round(alpha * 255));
+        im.im_rect(x0, y0, x1, y1, self.color & 0x00FFFFFF | a << 24);
     }
 };
 
@@ -158,13 +184,14 @@ const Look = struct {
 };
 
 /// top は一番上に見せる行の番号
-pub fn draw(fonts: *Fonts, grid: *const Grid, top: u64, x: f32, y: f32, reverse: bool, cursor: ?Cursor) void {
+pub fn draw(fonts: *Fonts, grid: *const Grid, top: u64, x: f32, y: f32, reverse: bool, cursor: ?Cursor, selected: ?selection.Range) void {
     const cw = fonts.cell_width;
     const ch = fonts.cell_height;
     for (0..grid.size.rows) |row| {
         const number = top + row;
         const line = grid.line(number) orelse continue;
         const y0 = y + @as(f32, @floatFromInt(row)) * ch;
+        const chosen = if (selected) |r| selection.columns(grid, r, number) else null;
         // 背景を先に全部塗る。字形はセルから少しはみ出すことがある
         var start: usize = 0;
         while (start < grid.size.cols) {
@@ -176,6 +203,9 @@ pub fn draw(fonts: *Fonts, grid: *const Grid, top: u64, x: f32, y: f32, reverse:
             }
             start = end;
         }
+        if (chosen) |c| {
+            im.im_rect(x + @as(f32, @floatFromInt(c.from)) * cw, y0, x + @as(f32, @floatFromInt(c.to)) * cw, y0 + ch, pack(selected_bg));
+        }
         for (0..grid.size.cols) |col| {
             const view = line.get(col);
             if (view.width == 0) continue;
@@ -183,6 +213,10 @@ pub fn draw(fonts: *Fonts, grid: *const Grid, top: u64, x: f32, y: f32, reverse:
             const cells: f32 = @floatFromInt(view.width);
             const look = Look.of(view.pen, reverse);
             var color = look.fg;
+            // 反転した文字は、選択の色に沈むことがある
+            if (chosen) |c| if (col >= c.from and col < c.to and view.pen.reverse != reverse) {
+                color = look.bg;
+            };
             if (cursor) |cur| if (cur.line == number and (cur.col == col or cur.col + 1 == col + view.width)) {
                 const c = pack(if (reverse) default_bg else default_fg);
                 const x1 = x0 + cells * cw;

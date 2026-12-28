@@ -45,6 +45,8 @@ fn addExe(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin
         .link_libcpp = true,
     });
     mod.addOptions("build_options", options);
+    // アイコン用のフォントを埋め込む
+    mod.addAnonymousImport("symbols", .{ .root_source_file = b.path("third_party/nerd-fonts/font.zig") });
 
     mod.addIncludePath(b.path("third_party/glfw/include"));
     mod.addCSourceFiles(.{

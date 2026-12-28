@@ -30,6 +30,7 @@ pub extern fn glfwDestroyWindow(window: *Window) void;
 pub extern fn glfwWindowShouldClose(window: *Window) c_int;
 pub extern fn glfwSetWindowTitle(window: *Window, title: [*:0]const u8) void;
 pub extern fn glfwSetWindowSize(window: *Window, width: c_int, height: c_int) void;
+pub extern fn glfwGetWindowSize(window: *Window, width: *c_int, height: *c_int) void;
 pub extern fn glfwGetFramebufferSize(window: *Window, width: *c_int, height: *c_int) void;
 pub extern fn glfwGetWindowContentScale(window: *Window, x: *f32, y: *f32) void;
 pub extern fn glfwGetWindowAttrib(window: *Window, attrib: c_int) c_int;
@@ -45,17 +46,24 @@ pub extern fn glfwPostEmptyEvent() void;
 pub extern fn glfwMakeContextCurrent(window: ?*Window) void;
 pub extern fn glfwSwapInterval(interval: c_int) void;
 pub extern fn glfwSwapBuffers(window: *Window) void;
+pub extern fn glfwGetKey(window: *Window, key: c_int) c_int;
+pub extern fn glfwGetTime() f64;
+pub extern fn glfwSetClipboardString(window: ?*Window, text: [*:0]const u8) void;
 pub extern fn glfwGetClipboardString(window: ?*Window) ?[*:0]const u8;
 
 pub const KeyFn = fn (window: *Window, key: c_int, scancode: c_int, action: c_int, mods: c_int) callconv(.c) void;
 pub const CharFn = fn (window: *Window, c: c_uint) callconv(.c) void;
 pub const ScrollFn = fn (window: *Window, x: f64, y: f64) callconv(.c) void;
+pub const ButtonFn = fn (window: *Window, button: c_int, action: c_int, mods: c_int) callconv(.c) void;
+pub const PosFn = fn (window: *Window, x: f64, y: f64) callconv(.c) void;
 pub const WindowFn = fn (window: *Window) callconv(.c) void;
 pub const FlagFn = fn (window: *Window, value: c_int) callconv(.c) void;
 pub const SizeFn = fn (window: *Window, width: c_int, height: c_int) callconv(.c) void;
 pub const ScaleFn = fn (window: *Window, x: f32, y: f32) callconv(.c) void;
 pub extern fn glfwSetKeyCallback(window: *Window, callback: ?*const KeyFn) ?*const KeyFn;
 pub extern fn glfwSetCharCallback(window: *Window, callback: ?*const CharFn) ?*const CharFn;
+pub extern fn glfwSetMouseButtonCallback(window: *Window, callback: ?*const ButtonFn) ?*const ButtonFn;
+pub extern fn glfwSetCursorPosCallback(window: *Window, callback: ?*const PosFn) ?*const PosFn;
 pub extern fn glfwSetScrollCallback(window: *Window, callback: ?*const ScrollFn) ?*const ScrollFn;
 pub extern fn glfwSetWindowRefreshCallback(window: *Window, callback: ?*const WindowFn) ?*const WindowFn;
 pub extern fn glfwSetWindowFocusCallback(window: *Window, callback: ?*const FlagFn) ?*const FlagFn;
@@ -63,6 +71,16 @@ pub extern fn glfwSetFramebufferSizeCallback(window: *Window, callback: ?*const 
 pub extern fn glfwSetWindowContentScaleCallback(window: *Window, callback: ?*const ScaleFn) ?*const ScaleFn;
 
 const num_lock = 0x20;
+
+/// 今押されている修飾キー。マウスの移動には付いてこないので、別に調べる
+pub fn currentMods(window: *Window) keymap.Mods {
+    const down = struct {
+        fn f(w: *Window, left: c_int) bool {
+            return glfwGetKey(w, left) != release or glfwGetKey(w, left + 4) != release; // 右側は4つ後ろ
+        }
+    }.f;
+    return .{ .shift = down(window, 340), .ctrl = down(window, 341), .alt = down(window, 342), .super = down(window, 343) };
+}
 
 pub fn modsOf(bits: c_int) keymap.Mods {
     return .{ .shift = bits & 1 != 0, .ctrl = bits & 2 != 0, .alt = bits & 4 != 0, .super = bits & 8 != 0 };

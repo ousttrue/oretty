@@ -15,11 +15,18 @@ const Router = @import("input_router.zig").Router;
 const Pane = @import("pane.zig").Pane;
 const locate = @import("../font/locate_windows.zig");
 const font_file = @import("../font/font_file.zig");
+const mouse_encoder = @import("../vt/mouse_encoder.zig");
+const Place = @import("../vt/grid.zig").Place;
+const Unit = @import("selection.zig").Unit;
 
 /// 1回の描画までに反映する出力の上限。大量の出力の最中でも、入力と描画を止めない
 const pump_limit = 128 * 1024;
 const padding = 2;
 const wheel_lines = 3;
+/// 続けて押したとみなす間隔（秒）
+const multi_click = 0.4;
+/// 端の外まで引いている間、1行ずつ送る間隔（秒）
+const autoscroll = 0.03;
 const min_font_size = 4;
 const max_font_size = 96;
 
@@ -38,6 +45,15 @@ pub const App = struct {
     focused: bool = true,
     dirty: bool = true,
     wheel_rest: f64 = 0,
+    /// 最後に届いた位置
+    mouse: [2]f64 = .{ 0, 0 },
+    /// 左ボタンで選んでいる最中か
+    selecting: bool = false,
+    clicks: u8 = 0,
+    click_time: f64 = -1,
+    click_place: Place = .{ .line = 0, .col = 0 },
+    scroll_time: f64 = 0,
+    drag_place: ?Place = null,
     /// 画面の下に出す知らせ。何かキーを押すと消える
     notices: std.ArrayList([]const u8) = .empty,
 
@@ -80,6 +96,8 @@ pub const App = struct {
         glfw.glfwSetInputMode(window, glfw.lock_key_mods, 1);
         _ = glfw.glfwSetKeyCallback(window, onKey);
         _ = glfw.glfwSetCharCallback(window, onChar);
+        _ = glfw.glfwSetMouseButtonCallback(window, onButton);
+        _ = glfw.glfwSetCursorPosCallback(window, onCursorPos);
         _ = glfw.glfwSetScrollCallback(window, onScroll);
         _ = glfw.glfwSetWindowFocusCallback(window, onFocus);
         _ = glfw.glfwSetWindowRefreshCallback(window, onRefresh);
@@ -122,6 +140,10 @@ pub const App = struct {
             if (!self.addFont(family)) self.notice("フォントを使えません: {s}", .{family});
         }
         for (locate.japanese_families) |family| if (self.addFont(family)) break;
+        const symbols = @import("symbols").symbols;
+        const m = font_file.metrics(symbols, 0) orelse return error.NoFont;
+        try self.fonts.add(symbols, 0, m.height_per_em);
+        self.fonts.symbols = @intCast(self.fonts.list.items.len - 1);
     }
 
     fn addFont(self: *App, family: []const u8) bool {
@@ -199,7 +221,8 @@ pub const App = struct {
     pub fn run(self: *App) void {
         var more = false;
         while (glfw.glfwWindowShouldClose(self.window) == 0) {
-            if (more or self.dirty) glfw.glfwPollEvents() else glfw.glfwWaitEventsTimeout(10);
+            if (more or self.dirty) glfw.glfwPollEvents() else glfw.glfwWaitEventsTimeout(if (self.selecting) autoscroll else 10);
+            if (self.selecting) self.dragSelection();
             for (self.router.queue.items) |chord| self.handle(chord);
             self.router.clear();
             if (self.pane) |pane| {
@@ -255,7 +278,7 @@ pub const App = struct {
                 .shape = pane.cursor_shape orelse .block,
                 .focused = self.focused,
             } else null;
-            grid_view.draw(&self.fonts, &pane.grid, pane.visibleTop(), padding, padding, reverse, cursor);
+            grid_view.draw(&self.fonts, &pane.grid, pane.visibleTop(), padding, padding, reverse, cursor, pane.selectedRange());
         }
         self.drawNotices(width, height);
         im.im_render();
@@ -303,6 +326,11 @@ pub const App = struct {
         const pane = self.pane orelse return;
         const page: i64 = @max(1, @as(i64, pane.grid.size.rows) - 1);
         switch (action) {
+            .copy => {
+                const text = pane.selectedText() orelse return;
+                defer self.gpa.free(text);
+                self.copy(text);
+            },
             .paste => {
                 const text = glfw.glfwGetClipboardString(self.window) orelse return;
                 pane.paste(std.mem.span(text));
@@ -318,6 +346,113 @@ pub const App = struct {
             .@"scroll.bottom" => pane.scrollTo(null),
             else => self.notice("まだ使えない操作です: {s}", .{@tagName(action)}),
         }
+    }
+
+    fn copy(self: *App, text: []const u8) void {
+        // Windows の多くのアプリは、改行が CRLF であることを求める
+        const newline = if (builtin.os.tag == .windows) "\r\n" else "\n";
+        const size = std.mem.replacementSize(u8, text, "\n", newline);
+        const buf = self.gpa.allocSentinel(u8, size, 0) catch return;
+        defer self.gpa.free(buf);
+        _ = std.mem.replace(u8, text, "\n", newline, buf);
+        glfw.glfwSetClipboardString(self.window, buf);
+    }
+
+    // ---- マウス ----
+
+    const Pointer = struct {
+        /// 画面内に収めたセル
+        cell: @import("../vt/core.zig").Pos,
+        /// 一番近い文字の境目
+        place: Place,
+        /// 上に外れていれば負、下に外れていれば正
+        outside: i2,
+    };
+
+    fn pointer(self: *App, pane: *const Pane) Pointer {
+        var x, var y = self.mouse;
+        // 座標の単位は、画素と違うことがある
+        var ww: c_int = 0;
+        var wh: c_int = 0;
+        var fw: c_int = 0;
+        var fh: c_int = 0;
+        glfw.glfwGetWindowSize(self.window, &ww, &wh);
+        glfw.glfwGetFramebufferSize(self.window, &fw, &fh);
+        if (ww > 0 and wh > 0) {
+            x *= @as(f64, @floatFromInt(fw)) / @as(f64, @floatFromInt(ww));
+            y *= @as(f64, @floatFromInt(fh)) / @as(f64, @floatFromInt(wh));
+        }
+        const cols: f64 = @floatFromInt(pane.grid.size.cols);
+        const rows: f64 = @floatFromInt(pane.grid.size.rows);
+        const col = (x - padding) / self.fonts.cell_width;
+        const row = (y - padding) / self.fonts.cell_height;
+        const r: u16 = @intFromFloat(std.math.clamp(@floor(row), 0, rows - 1));
+        return .{
+            .cell = .{ .row = r, .col = @intFromFloat(std.math.clamp(@floor(col), 0, cols - 1)) },
+            .place = .{ .line = pane.visibleTop() + r, .col = @intFromFloat(std.math.clamp(@round(col), 0, cols)) },
+            .outside = if (row < 0) -1 else if (row >= rows) 1 else 0,
+        };
+    }
+
+    fn button(self: *App, which: mouse_encoder.Button, pressed: bool, mods: @import("keymap.zig").Mods) void {
+        const pane = self.pane orelse return;
+        const at = self.pointer(pane);
+        const event: mouse_encoder.Event = .{
+            .kind = if (pressed) .press else .release,
+            .button = which,
+            .pos = at.cell,
+            .shift = mods.shift,
+            .alt = mods.alt,
+            .ctrl = mods.ctrl,
+        };
+        if (!pressed) {
+            if (pane.reported == which) {
+                _ = pane.reportMouse(event);
+                pane.reported = .none;
+            }
+            if (which == .left) self.selecting = false;
+            return;
+        }
+        // Shift を押していれば、アプリがマウスを使っていても文字を選べる
+        if (!mods.shift and !self.selecting and pane.reportMouse(event)) {
+            pane.reported = which;
+            return;
+        }
+        if (which != .left) return;
+        const now = glfw.glfwGetTime();
+        const here: Place = .{ .line = pane.visibleTop() + at.cell.row, .col = at.cell.col };
+        const again = now - self.click_time < multi_click and std.meta.eql(here, self.click_place);
+        self.clicks = if (again) self.clicks % 3 + 1 else 1;
+        self.click_time = now;
+        self.click_place = here;
+        self.selecting = true;
+        self.drag_place = null;
+        const unit: Unit = switch (self.clicks) {
+            1 => .char,
+            2 => .word,
+            else => .line,
+        };
+        pane.select(if (unit == .char) at.place else here, unit);
+    }
+
+    /// 押したまま動かしている間、選択を伸ばす。端の外なら画面を送る
+    fn dragSelection(self: *App) void {
+        const pane = self.pane orelse return;
+        const s = &(pane.selection orelse return);
+        const at = self.pointer(pane);
+        const now = glfw.glfwGetTime();
+        if (at.outside != 0 and now - self.scroll_time >= autoscroll) {
+            self.scroll_time = now;
+            pane.scroll(at.outside);
+        }
+        const target = self.pointer(pane);
+        const place: Place = if (s.unit == .char)
+            target.place
+        else
+            .{ .line = target.place.line, .col = target.cell.col };
+        if (self.drag_place) |last| if (std.meta.eql(place, last)) return;
+        self.drag_place = place;
+        pane.extendSelection(place);
     }
 
     // ---- GLFW からの通知 ----
@@ -337,6 +472,35 @@ pub const App = struct {
         self.router.char(self.gpa, std.math.cast(u21, c) orelse return);
     }
 
+    fn onButton(window: *glfw.Window, which: c_int, action: c_int, mods: c_int) callconv(.c) void {
+        const name: mouse_encoder.Button = switch (which) {
+            0 => .left,
+            1 => .right,
+            2 => .middle,
+            else => return,
+        };
+        from(window).button(name, action != glfw.release, glfw.modsOf(mods));
+    }
+
+    fn onCursorPos(window: *glfw.Window, x: f64, y: f64) callconv(.c) void {
+        const self = from(window);
+        self.mouse = .{ x, y };
+        const pane = self.pane orelse return;
+        if (self.selecting) return; // ループが dragSelection を呼ぶ
+        const mode = pane.vt.modes().mouse;
+        if (mode == .none or mode == .click) return;
+        const mods = glfw.currentMods(window);
+        if (mods.shift and pane.reported == .none) return;
+        _ = pane.reportMouse(.{
+            .kind = .move,
+            .button = pane.reported,
+            .pos = self.pointer(pane).cell,
+            .shift = mods.shift,
+            .alt = mods.alt,
+            .ctrl = mods.ctrl,
+        });
+    }
+
     fn onScroll(window: *glfw.Window, _: f64, y: f64) callconv(.c) void {
         const self = from(window);
         const pane = self.pane orelse return;
@@ -344,7 +508,21 @@ pub const App = struct {
         self.wheel_rest = std.math.clamp(self.wheel_rest + y * wheel_lines, -1000, 1000);
         const lines = @trunc(self.wheel_rest);
         self.wheel_rest -= lines;
-        if (lines != 0) pane.wheel(@intFromFloat(lines));
+        if (lines == 0) return;
+        const mods = glfw.currentMods(window);
+        if (!mods.shift and pane.vt.modes().mouse != .none) {
+            const event: mouse_encoder.Event = .{
+                .kind = .press,
+                .button = if (lines > 0) .wheel_up else .wheel_down,
+                .pos = self.pointer(pane).cell,
+                .alt = mods.alt,
+                .ctrl = mods.ctrl,
+            };
+            // 送る行数はアプリが決めるので、1回転を1回と数える
+            for (0..@intFromFloat(@max(1, @abs(lines) / wheel_lines))) |_| _ = pane.reportMouse(event);
+            return;
+        }
+        pane.wheel(@intFromFloat(lines));
     }
 
     fn onFocus(window: *glfw.Window, value: c_int) callconv(.c) void {

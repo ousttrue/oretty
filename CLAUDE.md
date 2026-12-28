@@ -8,7 +8,7 @@ oretty（オレッティ）は、Linux（Wayland）と Windows で動く自作�
 名前は「俺の tty」から。私用なので、自分の使い方に合うことを汎用性より優先する。
 この文書が設計の正とする。実装と食い違ったら、先にここを直す。
 
-**現状（2026-12-28）**: Windows で、1つのウィンドウに1つのシェルが動く（`zig build run`）。3章の構成は予定の形で、まだないのは `tabs` `line_edit` `splitter` `gfx/` `embedded` `locate_linux` `skk_view`。SKK（`skk/`）は単体では動くが、画面にはつないでいない。文字の選択とコピー、マウスの通知、設定の再読み込み、`--dump-config`、罫線の自前描画もこれから。文字幅は仮の判定、ConPTY は OS 標準のもの。Linux の実行ファイルはまだない。
+**現状（2026-12-28）**: Windows で、1つのウィンドウに1つのシェルが動く（`zig build run`）。3章の構成は予定の形で、まだないのは `tabs` `line_edit` `splitter` `gfx/` `locate_linux` `skk_view`。SKK（`skk/`）は単体では動くが、画面にはつないでいない。設定の再読み込みと `--dump-config` もこれから。文字幅は仮の判定、ConPTY は OS 標準のもの。Linux の実行ファイルはまだない。
 
 ## 1. 目標
 
@@ -77,16 +77,17 @@ XDG の変数が未設定なら `~/.config`、`~/.local/share` を使う。
 build.zig / build.zig.zon
 src/
   main.zig            起動、イベントループ
-  app/                app.zig（ウィンドウとループ）, pane.zig（シェル1つ分）, tabs, input_router, action, keymap, default_keys.toml,
+  app/                app.zig（ウィンドウとループ）, pane.zig（シェル1つ分）, selection.zig, tabs, input_router, action, keymap, default_keys.toml,
                       config, toml, problems, line_edit
   pty/                pty.zig（待ち行列とスレッド）, command.zig（シェルと環境変数）, posix.zig, conpty.zig
   vt/                 core.zig（境界）, parser.zig, state.zig, width.zig, splitter.zig, grid.zig,
-                      line.zig（1行分のセル）, key_encoder.zig
-  font/               font_file.zig（寸法の読み取り）, locate_linux.zig, locate_windows.zig, embedded.zig
+                      line.zig（1行分のセル）, key_encoder.zig, mouse_encoder.zig
+  font/               font_file.zig（寸法の読み取り）, locate_linux.zig, locate_windows.zig
   gfx/                kitty.zig, png.zig, image_layer.zig
   skk/                engine.zig, romaji.zig, kana.zig, dict.zig, user_dict.zig,
                       dictionaries.zig（個人とシステムをまとめる）, encoding.zig
-  ui/                 imshim.cpp / .h / .zig, imconfig_oretty.h, glfw.zig（使う API の宣言）, grid_view.zig, skk_view.zig
+  ui/                 imshim.cpp / .h / .zig, imconfig_oretty.h, glfw.zig（使う API の宣言）, grid_view.zig,
+                      box_drawing.zig（罫線とブロック要素）, skk_view.zig
 third_party/          バージョン固定したソース。監査記録は third_party/AUDIT.md
 ```
 
@@ -112,7 +113,7 @@ third_party/          バージョン固定したソース。監査記録は thi
 | libvterm（neovim fork） | `934bc2fb` | **監査済み・不採用** | 端末の出力だけでメモリを壊せる欠陥を再現した。リポジトリは凍結済み。代わりに自作する（D5） |
 | libghostty-vt | vt-1.1.0 `58deb5fb` | **保留（現状は採用不可）** | 下記 |
 | ConPTY パッケージ | 1.25 系以降 | **未監査** | Microsoft 配布、MIT。入手できず中身は未確認 |
-| Nerd Fonts（Symbols Only、Mono） | 3.5.1 | **監査済み・採用可** | ハッシュ照合済み。元のアイコン集ごとに別ライセンスがあるので、出典の一覧と各ライセンス文を添える |
+| Nerd Fonts（Symbols Only、Mono） | 3.5.1 | **監査済み・採用可** | ハッシュ照合済み。元のアイコン集ごとに別ライセンスがあるので、出典の一覧と各ライセンス文を添える。`third_party/nerd-fonts/SOURCES.md` に、まだ足りない文を記した |
 | DDSKK | `e8bf68b2` | 組み込まない | 動作の確認にだけ使う資料。GPL なので、コードや表を写さず動作仕様から書く |
 | SKK 辞書 | — | 同梱しない | SKK-JISYO.L は GPL v2 以降。利用者が用意したファイルを読む |
 
@@ -211,11 +212,11 @@ Windows では ConPTY 側の幅計算とも揃える必要がある（`PSEUDOCON
 
 1. 設定の `font.family`。なければ環境の既定の等幅フォント
 2. 日本語用の等幅フォント（`font.fallback`、なければ環境から探す）
-3. 内蔵の **Symbols Nerd Font Mono**（`@embedFile`、約2.4MB）
+3. 内蔵の **Symbols Nerd Font Mono**（`third_party/nerd-fonts/`、`@embedFile`、約2.6MB）
 4. なければ □
 
 ただし Nerd Font の私用領域の文字は 3 を最優先にし、環境による見た目の差をなくす。
-罫線とブロック要素（U+2500–259F）はフォントを使わず自前で描き、セルの継ぎ目に隙間を出さない。
+罫線とブロック要素（U+2500–259F）、プロンプトの矢印（U+E0B0–E0B3）はフォントを使わず自前で描き、セルの継ぎ目に隙間を出さない。
 
 | OS | 既定の等幅 | 日本語 |
 |---|---|---|
@@ -330,7 +331,7 @@ pub fn view(self: *const SkkEngine) SkkView; // モード、未確定文字列�
 - 印字文字は GLFW の char コールバック、修飾付きキーと制御キーは key コールバックから取る。二重に処理しない。
 - SKK の状態はペインごとに持つ。未確定のままフォーカスが移っても、その内容を残す。
 - タブ名の変更と辞書登録は自前の1行入力（`line_edit`）で受け、SKK もそのまま使える。ImGui の `InputText` はキーを変えられないので使わない。ImGui のキーボード操作も無効にする。
-- 貼り付けは SKK を通さない。
+- 貼り付けは SKK を通さない。制御文字を除いてから送る（ESC を通すと、括弧付き貼り付けの終わりを偽れる）。
 - OS の IME を無効にする。
   - Windows: `ImmAssociateContext(hwnd, NULL)`。ImGui 標準の IME 処理（`Platform_SetImeDataFn`）も外す
   - Wayland: GLFW 3.5.1 は text-input プロトコルを使わないので、何もしない
@@ -397,6 +398,13 @@ jisx0201 = false
 "x" = "skk.previous_candidate"
 "ctrl+p" = "skk.previous_candidate"
 ```
+
+### マウス
+
+- ドラッグで文字、ダブルクリックで単語、トリプルクリックで行（折り返しをつないだもの）を選ぶ。コピーは Action `copy` だけで、選んだだけではコピーしない。
+- アプリがマウスを使っているときは、操作をアプリへ送る。**Shift を押しながらなら、oretty の選択とスクロールになる**。
+- 選択の端は Grid の `Mark` で持つ。キーを打つと外れる。
+- ボタンの割り当ては、今は変えられない。
 
 ### 規則
 

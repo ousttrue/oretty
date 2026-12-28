@@ -6,7 +6,11 @@ const pty = @import("../pty/pty.zig");
 const core = @import("../vt/core.zig");
 const Grid = @import("../vt/grid.zig").Grid;
 const key_encoder = @import("../vt/key_encoder.zig");
+const mouse_encoder = @import("../vt/mouse_encoder.zig");
 const Chord = @import("keymap.zig").Chord;
+const selection_mod = @import("selection.zig");
+const Selection = selection_mod.Selection;
+const Place = @import("../vt/grid.zig").Place;
 
 pub const Options = struct {
     size: pty.Size,
@@ -27,6 +31,10 @@ pub const Pane = struct {
     /// 履歴を見ているとき、一番上に見せる行の番号。null なら最新に追従する
     top: ?u64 = null,
     cursor_shape: ?core.CursorShape = null,
+    selection: ?Selection = null,
+    /// アプリに押したと伝えたボタン。離すまで、操作はアプリのもの
+    reported: mouse_encoder.Button = .none,
+    last_report: core.Pos = .{},
     title: std.ArrayList(u8) = .empty,
     title_changed: bool = false,
     bell: bool = false,
@@ -122,9 +130,10 @@ pub const Pane = struct {
         if (bytes.len > 0) self.send(bytes);
     }
 
-    /// 打ったものが見えるように、履歴から戻る
+    /// 打ったものが見えるように、履歴から戻り、選択を外す
     pub fn send(self: *Pane, bytes: []const u8) void {
         if (self.top != null) self.scrollTo(null);
+        self.clearSelection();
         self.shell.write(bytes) catch {};
     }
 
@@ -157,6 +166,53 @@ pub const Pane = struct {
         const top = @max(target orelse first, self.grid.oldest());
         self.top = if (top >= first) null else top;
         self.dirty = true;
+    }
+
+    // ---- 選択 ----
+
+    pub fn clearSelection(self: *Pane) void {
+        const s = self.selection orelse return;
+        s.deinit(&self.grid);
+        self.selection = null;
+        self.dirty = true;
+    }
+
+    pub fn select(self: *Pane, place: Place, unit: selection_mod.Unit) void {
+        self.clearSelection();
+        self.selection = Selection.init(&self.grid, place, unit) catch null;
+        self.dirty = true;
+    }
+
+    pub fn extendSelection(self: *Pane, place: Place) void {
+        if (self.selection) |*s| s.extend(&self.grid, place) catch {};
+        self.dirty = true;
+    }
+
+    pub fn selectedRange(self: *const Pane) ?selection_mod.Range {
+        return if (self.selection) |*s| s.range(&self.grid) else null;
+    }
+
+    /// 選んだ文字。なければ null。呼び出し側が解放する
+    pub fn selectedText(self: *Pane) ?[]u8 {
+        const r = self.selectedRange() orelse return null;
+        return self.grid.textAlloc(self.gpa, r.from, r.to) catch null;
+    }
+
+    // ---- マウス ----
+
+    /// アプリがマウスの操作を求めていれば送り、true を返す
+    pub fn reportMouse(self: *Pane, event: mouse_encoder.Event) bool {
+        const modes = self.vt.modes();
+        if (modes.mouse == .none) {
+            self.reported = .none;
+            return false;
+        }
+        if (event.kind == .move and std.meta.eql(event.pos, self.last_report)) return true;
+        self.last_report = event.pos;
+        var buf: [mouse_encoder.max_len]u8 = undefined;
+        const bytes = mouse_encoder.encode(event, modes, &buf);
+        if (bytes.len > 0) self.shell.write(bytes) catch {};
+        return true;
     }
 
     /// ホイール。上へ回すと正

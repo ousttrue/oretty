@@ -19,6 +19,8 @@ const mouse_encoder = @import("../vt/mouse_encoder.zig");
 const Place = @import("../vt/grid.zig").Place;
 const Unit = @import("selection.zig").Unit;
 const config_mod = @import("config.zig");
+const Problems = @import("problems.zig").Problems;
+const Watcher = @import("watcher.zig").Watcher;
 const skk_mod = @import("skk.zig");
 const skk_view = @import("../ui/skk_view.zig");
 const image_view = @import("../ui/image_view.zig");
@@ -39,9 +41,15 @@ pub const App = struct {
     io: std.Io,
     env: *const std.process.Environ.Map,
     window: *glfw.Window,
-    config: *const Config,
-    /// フォントのデータなど、終わるまで持つもの
+    /// 設定ファイルが変わると、中身を入れ替える
+    config: *Config,
+    watcher: Watcher,
+    /// 設定ファイルが変わったが、まだ読み直していない
+    stale: bool = false,
+    /// 終わるまで持つもの
     arena: std.heap.ArenaAllocator,
+    /// フォントのデータ
+    font_arena: std.heap.ArenaAllocator,
     fonts: grid_view.Fonts,
     font_size: f32,
     router: Router = .{},
@@ -63,10 +71,16 @@ pub const App = struct {
     scroll_time: f64 = 0,
     drag_place: ?Place = null,
     /// 画面の下に出す知らせ。何かキーを押すと消える
-    notices: std.ArrayList([]const u8) = .empty,
+    notices: std.ArrayList(Notice) = .empty,
+
+    const Notice = struct {
+        text: []const u8,
+        /// 設定を読み直したら消す
+        about_config: bool,
+    };
 
     /// できあがった App は動かさないこと。ウィンドウがポインタを持つ
-    pub fn init(self: *App, gpa: Allocator, io: std.Io, env: *const std.process.Environ.Map, config: *const Config) !void {
+    pub fn init(self: *App, gpa: Allocator, io: std.Io, env: *const std.process.Environ.Map, config: *Config, watcher: Watcher) !void {
         glfw.glfwInitHint(glfw.platform, if (builtin.os.tag == .windows) glfw.platform_win32 else glfw.platform_wayland);
         if (glfw.glfwInit() == 0) return error.WindowUnavailable;
         errdefer glfw.glfwTerminate();
@@ -91,15 +105,18 @@ pub const App = struct {
             .env = env,
             .window = window,
             .config = config,
+            .watcher = watcher,
             .arena = .init(gpa),
-            .fonts = .{ .gpa = gpa },
+            .font_arena = undefined,
+            .fonts = undefined,
             .textures = .{ .gpa = gpa },
             .skk = undefined,
             .font_size = @floatCast(std.math.clamp(config.font.size, min_font_size, max_font_size)),
         };
         errdefer self.arena.deinit();
+        self.font_arena, self.fonts = try self.loadFonts(&config.font);
+        errdefer self.font_arena.deinit();
         errdefer self.fonts.deinit();
-        try self.loadFonts();
         self.applyFontSize();
 
         const dict_path = try config_mod.userDictPath(self.arena.allocator(), builtin.os.tag, env);
@@ -131,44 +148,58 @@ pub const App = struct {
         glfw.glfwTerminate();
         self.router.deinit(self.gpa);
         self.fonts.deinit();
+        self.font_arena.deinit();
         self.arena.deinit();
     }
 
     pub fn notice(self: *App, comptime fmt: []const u8, args: anytype) void {
+        self.addNotice(false, fmt, args);
+    }
+
+    fn configNotice(self: *App, comptime fmt: []const u8, args: anytype) void {
+        self.addNotice(true, fmt, args);
+    }
+
+    fn addNotice(self: *App, about_config: bool, comptime fmt: []const u8, args: anytype) void {
         const a = self.arena.allocator();
         const text = std.fmt.allocPrint(a, fmt, args) catch return;
-        self.notices.append(a, text) catch return;
+        self.notices.append(a, .{ .text = text, .about_config = about_config }) catch return;
         self.dirty = true;
     }
 
     // ---- フォント ----
 
-    fn loadFonts(self: *App) !void {
-        const font = &self.config.font;
-        if (font.family.len > 0 and !self.addFont(font.family)) {
-            self.notice("フォントを使えません: {s}", .{font.family});
+    /// 結果の Fonts は、同じ組の arena のデータを使う
+    fn loadFonts(self: *App, font: *const config_mod.Font) !struct { std.heap.ArenaAllocator, grid_view.Fonts } {
+        var arena: std.heap.ArenaAllocator = .init(self.gpa);
+        errdefer arena.deinit();
+        var fonts: grid_view.Fonts = .{ .gpa = self.gpa };
+        errdefer fonts.removeAll();
+        const a = arena.allocator();
+        if (font.family.len > 0 and !self.addFont(a, &fonts, font.family)) {
+            self.configNotice("フォントを使えません: {s}", .{font.family});
         }
         for (locate.default_families) |family| {
-            if (self.fonts.list.items.len > 0) break;
-            _ = self.addFont(family);
+            if (fonts.list.items.len > 0) break;
+            _ = self.addFont(a, &fonts, family);
         }
-        if (self.fonts.list.items.len == 0) return error.NoFont;
+        if (fonts.list.items.len == 0) return error.NoFont;
         for (font.fallback) |family| {
-            if (!self.addFont(family)) self.notice("フォントを使えません: {s}", .{family});
+            if (!self.addFont(a, &fonts, family)) self.configNotice("フォントを使えません: {s}", .{family});
         }
-        for (locate.japanese_families) |family| if (self.addFont(family)) break;
+        for (locate.japanese_families) |family| if (self.addFont(a, &fonts, family)) break;
         const symbols = @import("symbols").symbols;
         const m = font_file.metrics(symbols, 0) orelse return error.NoFont;
-        try self.fonts.add(symbols, 0, m.height_per_em);
-        self.fonts.symbols = @intCast(self.fonts.list.items.len - 1);
+        try fonts.add(symbols, 0, m.height_per_em);
+        fonts.symbols = @intCast(fonts.list.items.len - 1);
+        return .{ arena, fonts };
     }
 
-    fn addFont(self: *App, family: []const u8) bool {
-        const a = self.arena.allocator();
+    fn addFont(self: *App, a: Allocator, fonts: *grid_view.Fonts, family: []const u8) bool {
         const found = locate.find(a, self.env.get("SystemRoot") orelse "C:\\Windows", family) orelse return false;
         const data = std.Io.Dir.cwd().readFileAlloc(self.io, found.path, a, .limited(128 * 1024 * 1024)) catch return false;
         const m = font_file.metrics(data, found.index) orelse return false;
-        self.fonts.add(data, found.index, m.height_per_em) catch return false;
+        fonts.add(data, found.index, m.height_per_em) catch return false;
         return true;
     }
 
@@ -183,6 +214,74 @@ pub const App = struct {
     fn setFontSize(self: *App, size: f32) void {
         self.font_size = std.math.clamp(size, min_font_size, max_font_size);
         self.applyFontSize();
+    }
+
+    // ---- 設定 ----
+
+    /// 設定ファイルの誤りと警告を出す
+    pub fn showProblems(self: *App, problems: *const Problems) void {
+        for (problems.list.items) |problem| self.configNotice("{f}", .{problem});
+    }
+
+    fn composing(self: *const App) bool {
+        const pane = self.pane orelse return false;
+        return self.confirming or skk_view.active(&pane.skk.view());
+    }
+
+    fn reloadConfig(self: *App) void {
+        const path = self.watcher.path orelse return;
+        var i: usize = 0;
+        while (i < self.notices.items.len) {
+            if (self.notices.items[i].about_config) _ = self.notices.orderedRemove(i) else i += 1;
+        }
+        self.dirty = true;
+
+        var problems: Problems = .init(self.gpa);
+        defer problems.deinit();
+        const loaded = Config.loadFile(self.gpa, self.io, path, &problems) catch null;
+        self.showProblems(&problems);
+        var config = loaded orelse return self.configNotice("設定を読み直せないので、前の設定のまま動きます", .{});
+        self.skk.reconfigure(self.gpa, &config.skk) catch {
+            config.deinit();
+            return self.configNotice("メモリが足りないので、前の設定のまま動きます", .{});
+        };
+        // ここから先は失敗しない。前の設定は、比べ終わるまで残す
+        std.mem.swap(Config, self.config, &config);
+        defer config.deinit();
+        const old = &config;
+        const new = self.config;
+
+        if (!eql(old.font.family, new.font.family) or !eql(old.font.fallback, new.font.fallback)) {
+            if (self.loadFonts(&new.font)) |loaded_fonts| {
+                self.fonts.removeAll();
+                self.font_arena.deinit();
+                self.font_arena, self.fonts = loaded_fonts;
+                self.applyFontSize();
+            } else |_| self.configNotice("使えるフォントがないので、前のフォントのままです", .{});
+        }
+        // 書き換えていなければ、キーで変えた大きさを保つ
+        if (old.font.size != new.font.size) self.setFontSize(@floatCast(new.font.size));
+        if (!eql(old.skk.dictionaries, new.skk.dictionaries)) {
+            self.skk.dictionaries.clearSystem();
+            self.loadSystemDictionaries();
+        }
+        if (!eql(old.terminal.shell, new.terminal.shell) or old.terminal.scrollback != new.terminal.scrollback) {
+            self.configNotice("terminal の shell と scrollback は、次に起動したときから使います", .{});
+        }
+        self.noticeUnsupported();
+    }
+
+    fn eql(a: anytype, b: @TypeOf(a)) bool {
+        if (@TypeOf(a) == []const u8) return std.mem.eql(u8, a, b);
+        if (a.len != b.len) return false;
+        for (a, b) |x, y| if (!eql(x, y)) return false;
+        return true;
+    }
+
+    /// まだ作っていないので、書いても効かないもの
+    fn noticeUnsupported(self: *App) void {
+        if (self.config.skk.jisx0201) self.configNotice("skk.jisx0201 はまだ使えません", .{});
+        if (self.config.terminal.ambiguous_width != 1) self.configNotice("terminal.ambiguous_width はまだ使えません", .{});
     }
 
     // ---- シェル ----
@@ -248,6 +347,12 @@ pub const App = struct {
         self.loadDictionaries();
         while (glfw.glfwWindowShouldClose(self.window) == 0) {
             if (more or self.dirty) glfw.glfwPollEvents() else glfw.glfwWaitEventsTimeout(self.waitTime());
+            if (self.watcher.poll(self.io, glfw.glfwGetTime())) self.stale = true;
+            // 打っている途中で規則や候補の並びを変えると混乱するので、終わるまで待つ
+            if (self.stale and !self.composing()) {
+                self.stale = false;
+                self.reloadConfig();
+            }
             if (self.selecting) self.dragSelection();
             for (self.router.queue.items) |chord| self.handle(chord);
             self.router.clear();
@@ -266,7 +371,9 @@ pub const App = struct {
     /// 何も起きないときに眠る長さ（秒）
     fn waitTime(self: *const App) f64 {
         if (self.selecting) return autoscroll;
-        const at = self.skk.save_at orelse return 10;
+        var at: f64 = std.math.inf(f64);
+        if (self.watcher.path != null) at = self.watcher.next;
+        if (self.skk.save_at) |save| at = @min(at, save);
         return std.math.clamp(at - glfw.glfwGetTime(), 0.01, 10);
     }
 
@@ -274,15 +381,19 @@ pub const App = struct {
         self.skk.loadUser(self.io) catch |err| {
             self.notice("SKK の個人辞書を読めません。上書きもしません: {s}", .{@errorName(err)});
         };
+        self.loadSystemDictionaries();
+        self.noticeUnsupported();
+    }
+
+    fn loadSystemDictionaries(self: *App) void {
         const home = self.env.get(if (builtin.os.tag == .windows) "USERPROFILE" else "HOME") orelse "";
         for (self.config.skk.dictionaries) |written| {
             const path = config_mod.expandHome(self.arena.allocator(), written, home) catch return;
             self.skk.dictionaries.addSystemFile(self.io, path) catch |err| switch (err) {
-                error.FileNotFound => self.notice("SKK の辞書がありません: {s}", .{written}),
-                else => self.notice("SKK の辞書を読めません: {s}: {s}", .{ written, @errorName(err) }),
+                error.FileNotFound => self.configNotice("SKK の辞書がありません: {s}", .{written}),
+                else => self.configNotice("SKK の辞書を読めません: {s}: {s}", .{ written, @errorName(err) }),
             };
         }
-        if (self.config.skk.jisx0201) self.notice("skk.jisx0201 はまだ使えません", .{});
     }
 
     fn afterOutput(self: *App, pane: *Pane) void {
@@ -378,9 +489,9 @@ pub const App = struct {
         if (shown == 0) return;
         const top = height - ch * @as(f32, @floatFromInt(shown)) - 2 * padding;
         im.im_rect(0, top, width, height, color(.{ 0x60, 0x28, 0x28 }));
-        for (self.notices.items[0..shown], 0..) |text, i| {
+        for (self.notices.items[0..shown], 0..) |item, i| {
             const y = top + padding + ch * @as(f32, @floatFromInt(i));
-            self.fonts.drawText(text, padding, y, width, color(.{ 0xFF, 0xFF, 0xFF }));
+            self.fonts.drawText(item.text, padding, y, width, color(.{ 0xFF, 0xFF, 0xFF }));
         }
     }
 

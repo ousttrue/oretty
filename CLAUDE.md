@@ -8,7 +8,7 @@ oretty（オレッティ）は、Linux（Wayland）と Windows で動く自作�
 名前は「俺の tty」から。私用なので、自分の使い方に合うことを汎用性より優先する。
 この文書が設計の正とする。実装と食い違ったら、先にここを直す。
 
-**現状（2026-12-29）**: Windows で、1つのウィンドウに1つのシェルが動く（`zig build run`）。3章の構成は予定の形で、まだないのは `tabs` `line_edit` `locate_linux`。SKK は P2 の範囲が画面で使える。Kitty 画像は P3 の範囲を、Windows のシェルから出せる。設定の再読み込みと `--dump-config` もこれから。文字幅は仮の判定。Linux の実行ファイルはまだない。
+**現状（2026-12-29）**: Windows で、1つのウィンドウに1つのシェルが動く（`zig build run`）。3章の構成は予定の形で、まだないのは `tabs` `line_edit` `locate_linux`。SKK は P2 の範囲が画面で使える。Kitty 画像は P3 の範囲を、Windows のシェルから出せる。文字幅は仮の判定。Linux の実行ファイルはまだない。
 
 ## 1. 目標
 
@@ -78,7 +78,8 @@ build.zig / build.zig.zon
 src/
   main.zig            起動、イベントループ
   app/                app.zig（ウィンドウとループ）, pane.zig（シェル1つ分）, selection.zig, tabs, input_router, action, keymap, default_keys.toml,
-                      config, toml, problems, skk.zig（キーの受け渡し、辞書の読み込みと保存）, line_edit
+                      config, toml, problems, watcher.zig（設定ファイルの変化を知る）,
+                      console.zig（コマンドとしての出力）, skk.zig（キーの受け渡し、辞書の読み込みと保存）, line_edit
   pty/                pty.zig（待ち行列とスレッド）, command.zig（シェルと環境変数）, posix.zig, conpty.zig
   vt/                 core.zig（境界）, parser.zig, state.zig, width.zig, splitter.zig, grid.zig,
                       line.zig（1行分のセル）, key_encoder.zig, mouse_encoder.zig
@@ -433,7 +434,11 @@ jisx0201 = false
   修飾付きは、配列を反映したキー名で書く（`"ctrl+j"`、`"alt+space"`、`"shift+tab"`）。
 - 複数キーの連続（`ctrl+x ctrl+j` など）は初版では対応しない。書かれていたらエラーを表示する。
 - 保存を検知して読み直す。誤りがあれば行番号付きで画面に出し、**直前の正しい設定で動き続ける**。
+  - 1秒ごとに更新時刻、大きさ、ファイル番号を見て、変わっていれば 0.2 秒落ち着くのを待つ。OS の変更通知は使わない（置き換え保存やリンクで動きが違うため）。
+  - SKK の変換中と確認中は読み直さず、終わってから反映する。
+  - `terminal.shell` と `terminal.scrollback` は、次に起動したときから効く。
 - `oretty --dump-config` で、既定値を含む全項目と全キーを TOML で出力する。Action の一覧もここから作り、文書と実装がずれないようにする。
+  誤りがあれば標準エラーに出し、終了コード 1 で終わる。Windows でファイルに保存するときは `cmd /c "oretty --dump-config > 保存先"` とする（PowerShell は画面を持つアプリの終わりを待たないので、`>` では空のファイルになる）。
 
 ## 9. Kitty Graphics
 

@@ -72,15 +72,28 @@ pub const Skk = struct {
         errdefer self.dictionaries.deinit();
         self.env = .{
             .table = try .init(gpa, config.kutouten, config.romaji),
-            .options = .{
-                .egg_like_newline = config.egg_like_newline,
-                .delete_implies_kakutei = config.delete_implies_kakutei,
-                .auto_start_henkan = config.auto_start_henkan,
-                .show_candidates_nth = config.show_candidates_nth,
-                .candidate_keys = config.candidate_keys,
-                .henkan_point_keys = config.henkan_point_keys,
-            },
+            .options = optionsOf(config),
             .dictionary = self.dictionaries.interface(),
+        };
+    }
+
+    /// 辞書のほかの設定を替える。`config` は、次に替えるまで残しておくこと。
+    /// 失敗したら、前のまま。未確定の文字がある間は呼ばない
+    pub fn reconfigure(self: *Skk, gpa: Allocator, config: *const config_mod.Skk) Allocator.Error!void {
+        const table: @TypeOf(self.env.table) = try .init(gpa, config.kutouten, config.romaji);
+        self.env.table.deinit();
+        self.env.table = table;
+        self.env.options = optionsOf(config);
+    }
+
+    fn optionsOf(config: *const config_mod.Skk) engine.Options {
+        return .{
+            .egg_like_newline = config.egg_like_newline,
+            .delete_implies_kakutei = config.delete_implies_kakutei,
+            .auto_start_henkan = config.auto_start_henkan,
+            .show_candidates_nth = config.show_candidates_nth,
+            .candidate_keys = config.candidate_keys,
+            .henkan_point_keys = config.henkan_point_keys,
         };
     }
 
@@ -192,4 +205,31 @@ test "保存できなくても、知らせるのは1回だけで、覚えたこ�
     try skk.saveIfDue(io, 100);
     try testing.expect(skk.dictionaries.user.hasUnsaved());
     try testing.expectEqual(130, skk.save_at.?);
+}
+
+test "設定を替えると、次の入力から効く" {
+    var problems: @import("problems.zig").Problems = .init(testing.allocator);
+    defer problems.deinit();
+    var keymap: Keymap = try .load(testing.allocator, null, &problems);
+    defer keymap.deinit();
+    var skk: Skk = undefined;
+    try skk.init(testing.allocator, &.{}, null);
+    defer skk.deinit();
+    var e: engine.Engine = .init(testing.allocator, &skk.env);
+    defer e.deinit();
+    _ = try press(&e, &keymap, try .parse("ctrl+j"));
+    try testing.expectEqualStrings("。", (try press(&e, &keymap, .fromChar('.'))).commit);
+
+    try skk.reconfigure(testing.allocator, &.{
+        .kutouten = .en,
+        .romaji = &.{.{ .input = "ka", .output = "蚊" }},
+        .henkan_point_keys = "S",
+    });
+    try testing.expectEqualStrings("．", (try press(&e, &keymap, .fromChar('.'))).commit);
+    _ = try press(&e, &keymap, .fromChar('k'));
+    try testing.expectEqualStrings("蚊", (try press(&e, &keymap, .fromChar('a'))).commit);
+    _ = try press(&e, &keymap, .fromChar('K'));
+    try testing.expect(e.state == .direct);
+    _ = try press(&e, &keymap, .fromChar('S'));
+    try testing.expect(e.state == .preedit);
 }

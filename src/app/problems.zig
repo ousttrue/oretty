@@ -7,9 +7,16 @@ const Allocator = std.mem.Allocator;
 pub const Severity = enum { warning, err };
 
 pub const Problem = struct {
+    /// 0 なら、特定の行の話ではない
     line: u32,
     severity: Severity,
     message: []const u8,
+
+    pub fn format(self: Problem, writer: *std.Io.Writer) std.Io.Writer.Error!void {
+        try writer.writeAll("config.toml");
+        if (self.line > 0) try writer.print(" {d} 行目", .{self.line});
+        try writer.print(": {s}{s}", .{ if (self.severity == .warning) "（警告）" else "", self.message });
+    }
 };
 
 pub const Problems = struct {

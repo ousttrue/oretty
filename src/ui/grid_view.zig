@@ -71,6 +71,12 @@ pub const Fonts = struct {
         self.chosen.deinit(self.gpa);
     }
 
+    /// ImGui からも外す。渡したデータは、この後で解放してよい
+    pub fn removeAll(self: *Fonts) void {
+        for (self.list.items) |font| im.im_font_remove(font.id);
+        self.deinit();
+    }
+
     /// 先に足したものを優先する。最初のものがセルの寸法を決める
     pub fn add(self: *Fonts, data: []const u8, index: u32, height_per_em: f32) !void {
         if (self.list.items.len >= none) return error.TooManyFonts;

@@ -8,6 +8,7 @@ test {
     _ = @import("app/selection.zig");
     _ = @import("app/skk.zig");
     _ = @import("app/toml.zig");
+    _ = @import("app/watcher.zig");
     _ = @import("font/font_file.zig");
     if (@import("builtin").os.tag == .windows) _ = @import("font/locate_windows.zig");
     _ = @import("gfx/kitty_test.zig");

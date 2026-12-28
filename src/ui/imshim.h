@@ -16,6 +16,8 @@ void im_render(void);
 
 // data は im_shutdown まで残すこと。失敗したら -1
 int im_font_add(const void *data, int size, uint32_t index);
+// im_new_frame から im_render の間に呼ばないこと。番号は使い回さない
+void im_font_remove(int font);
 bool im_font_has(int font, uint32_t c);
 float im_font_ascent(int font, float size);
 float im_font_descent(int font, float size);

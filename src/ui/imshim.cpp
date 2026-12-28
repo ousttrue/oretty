@@ -49,6 +49,11 @@ int im_font_add(const void *data, int size, uint32_t index) {
     return fonts.Size - 1;
 }
 
+void im_font_remove(int font) {
+    ImGui::GetIO().Fonts->RemoveFont(fonts[font]);
+    fonts[font] = nullptr;
+}
+
 bool im_font_has(int font, uint32_t c) { return fonts[font]->IsGlyphInFont(c); }
 float im_font_ascent(int font, float size) { return fonts[font]->GetFontBaked(size)->Ascent; }
 float im_font_descent(int font, float size) { return fonts[font]->GetFontBaked(size)->Descent; }

@@ -7,6 +7,7 @@ pub extern fn im_shutdown() void;
 pub extern fn im_new_frame() void;
 pub extern fn im_render() void;
 pub extern fn im_font_add(data: [*]const u8, size: c_int, index: u32) c_int;
+pub extern fn im_font_remove(font: c_int) void;
 pub extern fn im_font_has(font: c_int, c: u32) bool;
 pub extern fn im_font_ascent(font: c_int, size: f32) f32;
 pub extern fn im_font_descent(font: c_int, size: f32) f32;

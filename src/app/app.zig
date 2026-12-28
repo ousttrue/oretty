@@ -212,10 +212,11 @@ pub const App = struct {
         for (font.fallback) |family| {
             if (!self.addFont(a, &fonts, family)) self.configNotice("フォントを使えません: {s}", .{family});
         }
-        for (locate.japanese_families) |family| if (self.addFont(a, &fonts, family)) break;
+        for (locate.japanese_families) |family| _ = self.addFont(a, &fonts, family);
         const symbols = @import("symbols").symbols;
         const m = font_file.metrics(symbols, 0) orelse return error.NoFont;
         try fonts.add(symbols, 0, m.height_per_em);
+        for (locate.symbol_families) |family| _ = self.addFont(a, &fonts, family);
         fonts.symbols = @intCast(fonts.list.items.len - 1);
         return .{ arena, fonts };
     }

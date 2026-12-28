@@ -240,7 +240,8 @@ ConPTY も自分の画面を並べ直すので、**同じ結果にしないと�
 1. 設定の `font.family`。なければ環境の既定の等幅フォント
 2. 日本語用の等幅フォント（`font.fallback`、なければ環境から探す）
 3. 内蔵の **Symbols Nerd Font Mono**（`third_party/nerd-fonts/`、`@embedFile`、約2.6MB）
-4. なければ □
+4. 絵文字と記号用のフォント（Windows は Segoe UI Emoji → Segoe UI Symbol）。絵文字は白黒で出る
+5. なければ □
 
 ただし Nerd Font の私用領域の文字は 3 を最優先にし、環境による見た目の差をなくす。
 罫線とブロック要素（U+2500–259F）、プロンプトの矢印（U+E0B0–E0B3）はフォントを使わず自前で描き、セルの継ぎ目に隙間を出さない。
@@ -248,11 +249,12 @@ ConPTY も自分の画面を並べ直すので、**同じ結果にしないと�
 | OS | 既定の等幅 | 日本語 |
 |---|---|---|
 | Linux | fontconfig の `monospace` | fontconfig の `monospace:lang=ja` |
-| Windows | Cascadia Mono → Consolas → 列挙した最初の等幅 | BIZ UDゴシック → MS ゴシック |
+| Windows | Cascadia Mono → Consolas → 列挙した最初の等幅 | BIZ UDゴシック → MS ゴシック（字ごとに探す） |
 
 - Windows には「既定の等幅」という指定がないので、表の順に探す。導入済みの一覧はレジストリ（`HKCU` と `HKLM` の `Fonts`）から読む。名前は英語の家族名で書く（例: `HackGen Console NF`）。
 - ImGui の設定で **`IMGUI_USE_WCHAR32` を必ず有効にする**。Nerd Font の一部と絵文字は U+FFFF より上にある。
-- セルの寸法は 1 のフォントで決める。2 と 3 の字形はセル（全角は2セル）に収まるように拡大縮小する。
+- セルの寸法は 1 のフォントで決める。2 から 4 の字形はセル（全角は2セル）に収まるように拡大縮小する。
+- 1文字ずつ描くので、ZWJ でつないだ絵文字（家族など）と国旗は部品が並び、肌の色は別の四角になる。`1️⃣` などの囲みは描かない。幅も部品の合計なので、位置はずれない。
 - **リスク**: ImGui 標準の stb_truetype は、可変フォントの太さ指定と CFF2 形式を扱えない。可変版の Noto Sans CJK が該当しうる。読めなければ次の候補へ進み、ログに出す。困るようなら FreeType を監査して採用する。
 
 ## 7. SKK

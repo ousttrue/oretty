@@ -191,6 +191,16 @@ fn voicedKana(base: u21, mark: u21) ?u21 {
     return voiced + shift;
 }
 
+/// 前の文字に重ねて描くか。見えない文字に目印の字形を持つフォントがある。
+/// 囲み記号（キーの絵文字など）は、フォントが違うと隣の文字にはみ出す
+fn drawsOver(c: u21) bool {
+    return switch (c) {
+        0x200B...0x200F, 0x2060...0x206F, 0xFE00...0xFE0F, 0xE0000...0xE0FFF => false,
+        0x20DD...0x20E0, 0x20E2...0x20E4 => false,
+        else => true,
+    };
+}
+
 test voicedKana {
     const testing = std.testing;
     for ([_][3]u21{
@@ -310,8 +320,7 @@ pub fn draw(fonts: *Fonts, grid: *const Grid, top: u64, x: f32, y: f32, reverse:
                 rest = rest[1..];
             };
             fonts.draw(char, x0, y0, cells, pack(color), view.pen.bold);
-            // 見えない文字も混じるので、字形がなければ何も描かない
-            for (rest) |c| if (fonts.has(c)) fonts.draw(c, x0, y0, cells, pack(color), view.pen.bold);
+            for (rest) |c| if (drawsOver(c) and fonts.has(c)) fonts.draw(c, x0, y0, cells, pack(color), view.pen.bold);
         }
     }
 }

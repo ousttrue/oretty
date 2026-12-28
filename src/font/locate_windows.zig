@@ -11,7 +11,10 @@ pub const Found = struct {
 };
 
 pub const default_families = [_][]const u8{ "Cascadia Mono", "Consolas" };
+/// すべて使う。BIZ UDゴシックにない漢字（𠮷 など）は、MS ゴシックから出る
 pub const japanese_families = [_][]const u8{ "BIZ UDGothic", "MS Gothic" };
+/// 絵文字と、ほかにない記号。見つかったものをすべて使う
+pub const symbol_families = [_][]const u8{ "Segoe UI Emoji", "Segoe UI Symbol" };
 
 /// 標準の太さのものを探す。結果は arena に置く
 pub fn find(arena: Allocator, windows_dir: []const u8, family: []const u8) ?Found {

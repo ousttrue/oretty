@@ -8,7 +8,7 @@ oretty（オレッティ）は、Linux（Wayland）と Windows で動く自作�
 名前は「俺の tty」から。私用なので、自分の使い方に合うことを汎用性より優先する。
 この文書が設計の正とする。実装と食い違ったら、先にここを直す。
 
-**現状（2026-12-28）**: あるのは `app/` の `toml` `action` `keymap` `config` `problems` と、`skk/` の `engine` `romaji` `kana` `dict` `user_dict` `dictionaries` `encoding`、それらのテストだけ。実行ファイルはまだない。3章の構成は予定の形。
+**現状（2026-12-28）**: あるのは `app/` の `toml` `action` `keymap` `config` `problems` と、`skk/` の `engine` `romaji` `kana` `dict` `user_dict` `dictionaries` `encoding`、`vt/` の `parser`、それらのテストだけ。実行ファイルはまだない。3章の構成は予定の形。
 
 ## 1. 目標
 

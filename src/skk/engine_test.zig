@@ -12,6 +12,7 @@ const Keymap = @import("../app/keymap.zig").Keymap;
 const Chord = @import("../app/keymap.zig").Chord;
 const Problems = @import("../app/problems.zig").Problems;
 const skk_app = @import("../app/skk.zig");
+const Composer = @import("../app/composer.zig").Composer;
 
 const dictionary_text =
     \\;; okuri-ari entries.
@@ -58,7 +59,7 @@ const Fixture = struct {
     keymap: Keymap,
     dictionary: FakeDictionary,
     env: engine.Env,
-    engine: Engine,
+    composer: Composer,
     /// シェルに届いたもの。文字以外のキーは `<enter>` のように書く
     shell: std.ArrayList(u8) = .empty,
 
@@ -71,14 +72,14 @@ const Fixture = struct {
             .options = options,
             .dictionary = self.dictionary.interface(),
         };
-        self.engine = .init(testing.allocator, &self.env);
-        self.engine.mode = .hiragana;
+        self.composer = .init(testing.allocator, &self.env);
+        self.composer.root.mode = .hiragana;
         self.shell = .empty;
     }
 
     fn deinit(self: *Fixture) void {
         self.shell.deinit(testing.allocator);
-        self.engine.deinit();
+        self.composer.deinit();
         self.env.table.deinit();
         self.dictionary.log.deinit(testing.allocator);
         self.dictionary.dict.deinit(testing.allocator);
@@ -100,27 +101,33 @@ const Fixture = struct {
     }
 
     fn pressChord(self: *Fixture, chord: Chord) !void {
-        const step = try skk_app.press(&self.engine, &self.keymap, chord);
+        const step = try self.composer.press(&self.keymap, chord);
         try self.shell.appendSlice(testing.allocator, step.commit);
-        if (step.request == .confirm_delete) try self.engine.deleteCandidate();
         switch (step.next) {
             .done => return,
-            .pass => {},
-            .shell, .text => unreachable, // 既定値の SKK の文脈にはない
+            .confirm_delete => return self.composer.deleteCandidate(),
+            .pass => if (self.composer.topLine() != null) return,
+            .shell, .text, .action, .accept, .cancel => unreachable, // 既定の割り当てにはない
         }
-        const plain = std.meta.eql(chord.mods, .{});
-        const char: ?u21 = switch (chord.key) {
-            .char => |c| if (plain) c else null,
-            .named => |named| if (plain and named == .space) ' ' else null,
-        };
-        if (char) |c| {
+        if (skk_app.charOf(chord)) |c| {
             try self.shell.print(testing.allocator, "{u}", .{c});
         } else try self.shell.print(testing.allocator, "<{f}>", .{chord});
     }
 
-    fn display(self: *const Fixture, out: *std.ArrayList(u8)) !void {
+    /// 登録中は、元の表示の後に欄を続けて書く
+    fn display(self: *Fixture, out: *std.ArrayList(u8)) !void {
         const gpa = testing.allocator;
-        const view = self.engine.view();
+        try show(&self.composer.root, out);
+        if (self.composer.levels.items.len == 0) return;
+        const line = self.composer.topLine().?;
+        try out.print(gpa, " {s}{s}", .{ self.composer.prompt(), line.before() });
+        try show(self.composer.top(), out);
+        try out.appendSlice(gpa, line.after());
+    }
+
+    fn show(e: *const Engine, out: *std.ArrayList(u8)) !void {
+        const gpa = testing.allocator;
+        const view = e.view();
         switch (view.state) {
             .direct => {},
             .preedit => {
@@ -137,7 +144,7 @@ const Fixture = struct {
         try out.appendSlice(gpa, view.pending);
     }
 
-    fn expect(self: *const Fixture, shell: []const u8, shown: []const u8) !void {
+    fn expect(self: *Fixture, shell: []const u8, shown: []const u8) !void {
         var out: std.ArrayList(u8) = .empty;
         defer out.deinit(testing.allocator);
         try self.display(&out);
@@ -249,8 +256,8 @@ test "送り仮名" {
         .{ "qKaKu", "", "▼描ク" },
         .{ "qKanji space", "", "▼漢字" },
         .{ "qKanji space ctrl+g", "", "▽カンジ" },
-        // 候補がなければ、見出しにつなげて▽に残す
-        .{ "MiRu", "", "▽みる" },
+        // 候補がなければ登録に入り、やめると見出しにつなげて▽に残す
+        .{ "MiRu ctrl+g", "", "▽みる" },
     });
 }
 
@@ -262,7 +269,7 @@ test "▼" {
         .{ "Kanji space backspace", "漢", "" },
         .{ "KaKi space backspace", "掛", "" },
         .{ "Kanji space space", "", "▼感じ" },
-        .{ "Kanji space space space space", "", "▼幹事" },
+        .{ "Kanji space space space space ctrl+g", "", "▼幹事" },
         .{ "Kanji space space x", "", "▼漢字" },
         .{ "Kanji space x", "", "▽かんじ" },
         .{ "Kanji space ctrl+p", "", "▽かんじ" },
@@ -286,7 +293,7 @@ test "候補一覧" {
         .{ "Ka space space space space", "", "▼四" },
         .{ "Ka space space space space space", "", "▼[五六七八九十百]" },
         .{ "Ka space space space space space space", "", "▼[千万]" },
-        .{ "Ka space space space space space space space", "", "▼[千万]" },
+        .{ "Ka space space space space space space space ctrl+g", "", "▼[千万]" },
         .{ "Ka space space space space space space x", "", "▼[五六七八九十百]" },
         .{ "Ka space space space space space ctrl+p", "", "▼四" },
         .{ "Ka space space space space space backspace", "", "▼四" },
@@ -295,7 +302,7 @@ test "候補一覧" {
         .{ "Ka space space space space space space s", "万", "" },
         .{ "Ka space space space space space space d", "", "▼[千万]" },
         .{ "Ka space space space space space z", "", "▼[五六七八九十百]" },
-        .{ "Ka space space space space space .", "", "▼[五六七八九十百]" },
+        .{ "Ka space space space space space . ctrl+g", "", "▼[五六七八九十百]" },
         .{ "Ka space space space space space enter ctrl+j", "", "▼[五六七八九十百]" },
         .{ "Ka space space space space space ctrl+g", "", "▽か" },
     });
@@ -316,7 +323,7 @@ test "自動で始まる変換" {
         .{ "Kanjiwo space", "", "▼感じを" },
         .{ "Kanjiwo ctrl+g", "", "▽かんじを" },
         .{ "Wo", "", "▽を" },
-        .{ "Miwo", "", "▽みを" },
+        .{ "Miwo ctrl+g", "", "▽みを" },
     });
     try runCases(.{ .auto_start_henkan = false }, &.{
         .{ "Kanjiwo", "", "▽かんじを" },
@@ -386,26 +393,81 @@ test "学習と削除を辞書に伝える" {
     }
 }
 
+test "辞書登録" {
+    try runCases(.{}, &.{
+        // 入り方
+        .{ "Mi space", "", "▽み [辞書登録] み: " },
+        .{ "qMi space", "", "▽ミ [辞書登録] み: " },
+        .{ "MiRu", "", "▽み*る [辞書登録] み*る: " },
+        .{ "Miwo", "", "▽み [辞書登録] み: " },
+        .{ "/x space", "", "▽x [辞書登録] x: " },
+        .{ "Kanji space space space space", "", "▼幹事 [辞書登録] かんじ: " },
+        .{ "Ka space space space space space .", "", "▼[五六七八九十百] [辞書登録] か: " },
+        .{ "Ka space space space space space space space", "", "▼[千万] [辞書登録] か: " },
+        // 決めると、送り仮名や句読点を付けて確定する
+        .{ "Mi space qmiq enter ka", "ミか", "" },
+        .{ "MiRu Kanji space enter", "漢字る", "" },
+        .{ "Miwo Kanji space enter", "漢字を", "" },
+        .{ "Ka space space space space space . a space enter", "あ", "" },
+        // 末尾の空白は除く。空ならやめたのと同じ
+        .{ "Mi space a space L space enter", "あ", "" },
+        .{ "Mi space space enter", "", "▽み" },
+        .{ "Kanji space space space space enter", "", "▼幹事" },
+        // 登録の途中でも SKK が先に受け、使わなければ欄の編集になる
+        .{ "Mi space Kanji ctrl+g", "", "▽み [辞書登録] み: " },
+        .{ "Mi space Kanji space", "", "▽み [辞書登録] み: ▼漢字" },
+        .{ "Mi space ab backspace backspace i", "", "▽み [辞書登録] み: い" },
+        .{ "Mi space aiu left left Kanji", "", "▽み [辞書登録] み: あ▽かんじいう" },
+        .{ "Mi space a up tab", "", "▽み [辞書登録] み: あ" },
+        // 重ねる
+        .{ "Mi space Yo space", "", "▽み [[辞書登録]] よ: " },
+        .{ "Mi space a Yo space i enter", "", "▽み [辞書登録] み: あい" },
+        .{ "Mi space a Yo space i enter enter", "あい", "" },
+        .{ "Mi space a Yo space ctrl+g", "", "▽み [辞書登録] み: あ▽よ" },
+        .{ "Mi space a Yo space ctrl+g ctrl+g ctrl+g", "", "▽み" },
+    });
+    for ([_][2][]const u8{
+        .{ "MiRu Kanji space enter", "+かんじ//漢字 +みr/る/漢字 " },
+        .{ "Mi space l;a/b enter", "+み//;a/b " },
+        .{ "Mi space Yo space a enter i enter", "+よ//あ +み//あい " },
+        .{ "Mi space a ctrl+g", "" },
+    }) |case| {
+        var f: Fixture = undefined;
+        try f.init(.{});
+        defer f.deinit();
+        try f.press(case[0]);
+        try testing.expectEqualStrings(case[1], f.dictionary.log.items);
+    }
+}
+
+test "登録は重ねすぎると断る" {
+    var f: Fixture = undefined;
+    try f.init(.{});
+    defer f.deinit();
+    for (0..Composer.max_levels) |_| try f.press("Mi space");
+    try testing.expectEqual(Composer.max_levels, f.composer.levels.items.len);
+    try f.press("Mi space");
+    try testing.expectEqual(Composer.max_levels, f.composer.levels.items.len);
+    try testing.expectEqual(engine.Notice.too_deep, f.composer.top().view().notice);
+    try testing.expectEqualStrings("み", f.composer.top().view().midashi);
+}
+
 test "知らせ、注釈、入切" {
     var f: Fixture = undefined;
     try f.init(.{});
     defer f.deinit();
-    try f.press("Mi space");
-    try testing.expectEqual(engine.Notice.no_candidate, f.engine.view().notice);
-    try f.press("/");
-    try testing.expectEqual(engine.Notice.already_preedit, f.engine.view().notice);
+    try f.press("Mi /");
+    try testing.expectEqual(engine.Notice.already_preedit, f.composer.top().view().notice);
     try f.press("ctrl+g Kanji space");
-    try testing.expectEqual(engine.Notice.none, f.engine.view().notice);
-    try testing.expectEqualStrings("kanji", f.engine.view().candidate.?.annotation);
-    try f.press("space space space");
-    try testing.expectEqual(engine.Notice.no_more_candidate, f.engine.view().notice);
+    try testing.expectEqual(engine.Notice.none, f.composer.top().view().notice);
+    try testing.expectEqualStrings("kanji", f.composer.top().view().candidate.?.annotation);
 
     // 切るときは確定する
-    _ = try f.engine.feed(.{ .action = .@"skk.toggle" });
-    try testing.expectEqual(null, f.engine.context());
-    try testing.expect(!(try f.engine.feed(.{ .char = 'K' })).consumed);
-    try testing.expect((try f.engine.feed(.{ .action = .@"skk.toggle" })).consumed);
-    try testing.expect(f.engine.context() == .@"skk.kana");
+    _ = try f.composer.top().feed(.{ .action = .@"skk.toggle" });
+    try testing.expectEqual(null, f.composer.top().context());
+    try testing.expect(!(try f.composer.top().feed(.{ .char = 'K' })).consumed);
+    try testing.expect((try f.composer.top().feed(.{ .action = .@"skk.toggle" })).consumed);
+    try testing.expect(f.composer.top().context() == .@"skk.kana");
 }
 
 test "起動直後は ascii" {

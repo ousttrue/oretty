@@ -7,6 +7,7 @@ const std = @import("std");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
 const Pane = @import("pane.zig").Pane;
+const Composer = @import("composer.zig").Composer;
 
 pub const Direction = enum(c_int) { left, right, up, down };
 
@@ -25,6 +26,10 @@ pub const Tab = struct {
     /// 配置の保存に使うので、次に起動しても同じ番号になる
     id: c_int,
     pane: *Pane,
+    /// 利用者が付けた名前。空なら、シェルから届いたタイトルを使う
+    name: std.ArrayList(u8) = .empty,
+    /// 名前を打っている間の入力欄
+    rename: ?Composer = null,
     /// 開く場所。画面に出したら null に戻す
     place: ?Place = null,
     // ---- 最後に描いたときの様子 ----
@@ -37,6 +42,40 @@ pub const Tab = struct {
     order: c_int = 0,
     /// 選ばれた順。大きいほど新しい
     used: u64 = 0,
+
+    /// キーを受ける入力
+    pub fn input(self: *Tab) *Composer {
+        return if (self.rename) |*r| r else &self.pane.skk;
+    }
+
+    /// 今の名前を直すところから始める
+    pub fn beginRename(self: *Tab, gpa: Allocator) void {
+        if (self.rename != null) return;
+        var composer: Composer = .init(gpa, self.pane.skk.env);
+        composer.line = .{};
+        _ = composer.insert(self.name.items);
+        self.rename = composer;
+    }
+
+    pub fn endRename(self: *Tab, gpa: Allocator, accept: bool) void {
+        if (self.rename) |*r| {
+            if (accept) Pane.cleanTitle(gpa, &self.name, r.line.?.text.items);
+            r.deinit();
+        }
+        self.rename = null;
+    }
+
+    pub fn title(self: *const Tab) []const u8 {
+        return if (self.name.items.len > 0) self.name.items else self.pane.title.items;
+    }
+
+    /// pane も片付ける
+    pub fn destroy(self: *Tab, gpa: Allocator) void {
+        self.endRename(gpa, false);
+        self.name.deinit(gpa);
+        self.pane.destroy();
+        gpa.destroy(self);
+    }
 
     pub const Place = struct {
         /// このタブと同じ枠か、その隣
@@ -58,10 +97,7 @@ pub const Tabs = struct {
     pub fn deinit(self: *Tabs) void {
         // 先に全部へ伝えておくと、待つ時間が重ならない
         for (self.list.items) |tab| tab.pane.shell.beginClose();
-        for (self.list.items) |tab| {
-            tab.pane.destroy();
-            self.gpa.destroy(tab);
-        }
+        for (self.list.items) |tab| tab.destroy(self.gpa);
         self.list.deinit(self.gpa);
     }
 
@@ -161,45 +197,50 @@ pub const Tabs = struct {
     }
 };
 
-/// 保存した配置。1行目にタブの番号（選ばれていたものが先頭）、残りに ImGui の設定が入る
+/// 保存した配置。1行に1つずつ「番号 名前」が並び（選ばれていたものが先頭）、空行の後に ImGui の設定が入る
 pub const Layout = struct {
-    ids: []const c_int,
+    tabs: []const Saved,
     docks: []const u8,
 
-    const magic = "oretty-layout 1 ";
+    const magic = "oretty-layout 2 ";
+    pub const Saved = struct { id: c_int, name: []const u8 };
     /// 壊れたファイルのために、際限なくシェルを起動しない
     pub const max_tabs = 32;
     const max_id = 1_000_000;
 
     /// 壊れているか、タブがなければ null。ImGui は誤った配置で止まることがあるので、
     /// 書いたときのままであることを確かめる。結果は text を指す
-    pub fn parse(text: []const u8, ids: *[max_tabs]c_int) ?Layout {
+    pub fn parse(text: []const u8, buf: *[max_tabs]Saved) ?Layout {
         if (!std.mem.startsWith(u8, text, magic)) return null;
         const rest = text[magic.len..];
         if (rest.len < 9 or rest[8] != ' ') return null;
         const sum = std.fmt.parseInt(u32, rest[0..8], 16) catch return null;
         const body = rest[9..];
         if (std.hash.Crc32.hash(body) != sum) return null;
-        const end = std.mem.indexOfScalar(u8, body, '\n') orelse return null;
         var count: usize = 0;
-        var it = std.mem.tokenizeScalar(u8, body[0..end], ' ');
-        while (it.next()) |word| {
-            const id = std.fmt.parseInt(c_int, word, 10) catch return null;
+        var at: usize = 0;
+        while (true) {
+            const end = std.mem.indexOfScalarPos(u8, body, at, '\n') orelse return null;
+            const line = body[at..end];
+            at = end + 1;
+            if (line.len == 0) break;
+            const space = std.mem.indexOfScalar(u8, line, ' ') orelse return null;
+            const id = std.fmt.parseInt(c_int, line[0..space], 10) catch return null;
             if (id < 1 or id > max_id or count == max_tabs) return null;
-            if (std.mem.indexOfScalar(c_int, ids[0..count], id) != null) return null;
-            ids[count] = id;
+            for (buf[0..count]) |saved| if (saved.id == id) return null;
+            buf[count] = .{ .id = id, .name = line[space + 1 ..] };
             count += 1;
         }
         if (count == 0) return null;
-        return .{ .ids = ids[0..count], .docks = body[end + 1 ..] };
+        return .{ .tabs = buf[0..count], .docks = body[at..] };
     }
 
     /// タブが1つもなければ、次は1つだけで始まる
     pub fn format(gpa: Allocator, tabs: *const Tabs, docks: []const u8) error{ OutOfMemory, WriteFailed }![]u8 {
         var body: Io.Writer.Allocating = .init(gpa);
         defer body.deinit();
-        if (tabs.focused) |tab| try body.writer.print("{d}", .{tab.id});
-        for (tabs.list.items) |tab| if (tab != tabs.focused) try body.writer.print(" {d}", .{tab.id});
+        if (tabs.focused) |tab| try body.writer.print("{d} {s}\n", .{ tab.id, tab.name.items });
+        for (tabs.list.items) |tab| if (tab != tabs.focused) try body.writer.print("{d} {s}\n", .{ tab.id, tab.name.items });
         try body.writer.print("\n{s}", .{docks});
         return std.fmt.allocPrint(gpa, magic ++ "{x:0>8} {s}", .{ std.hash.Crc32.hash(body.written()), body.written() });
     }
@@ -303,11 +344,16 @@ test Layout {
     const b = try f.add(1, 1, .{}, false);
     _ = try f.add(2, 0, .{}, true);
     f.tabs.touch(b);
+    Pane.cleanTitle(gpa, &b.name, "名前 1\n## ");
+    defer b.name.deinit(gpa);
     const text = try Layout.format(gpa, &f.tabs, "[Docking][Data]\nx\n");
     defer gpa.free(text);
-    var ids: [Layout.max_tabs]c_int = undefined;
+    var ids: [Layout.max_tabs]Layout.Saved = undefined;
     const layout = Layout.parse(text, &ids).?;
-    try testing.expectEqualSlices(c_int, &.{ 2, 1, 3 }, layout.ids);
+    for ([_]c_int{ 2, 1, 3 }, [_][]const u8{ "名前 1## ", "", "" }, layout.tabs) |id, name, saved| {
+        try testing.expectEqual(id, saved.id);
+        try testing.expectEqualStrings(name, saved.name);
+    }
     try testing.expectEqualStrings("[Docking][Data]\nx\n", layout.docks);
 
     // 1文字でも違えば使わない

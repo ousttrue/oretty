@@ -2,9 +2,11 @@
 
 test {
     _ = @import("app/action.zig");
+    _ = @import("app/composer.zig");
     _ = @import("app/config.zig");
     _ = @import("app/input_router.zig");
     _ = @import("app/keymap.zig");
+    _ = @import("app/line_edit.zig");
     _ = @import("app/selection.zig");
     _ = @import("app/skk.zig");
     _ = @import("app/tabs.zig");

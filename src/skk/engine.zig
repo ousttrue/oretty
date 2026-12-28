@@ -1,7 +1,8 @@
 //! SKK の状態機械。キー入力を受け取り、シェルへ送る文字列と画面に出す内容を返す。
 //!
 //! OS、ウィンドウ、時刻、ファイルに依存しない。基準は DDSKK の既定の動作（CLAUDE.md 7章）。
-//! 辞書登録、補完、接頭辞・接尾辞、`@`、`\` は P4 で作る。それまでの扱いは `unsupported` を参照。
+//! 辞書登録の入力は受けず、始めてほしいと頼むだけ。登録する語は `finishRegistration` で受け取る。
+//! 補完、接頭辞・接尾辞、`@`、`\` は P4 で作る。それまでの扱いは `unsupported` を参照。
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -64,16 +65,17 @@ pub const Result = struct {
         none,
         /// 候補を消してよいか利用者に確かめ、よければ `deleteCandidate` を呼ぶ
         confirm_delete,
+        /// 辞書に登録する語を尋ね、`finishRegistration` か `cancelRegistration` を呼ぶ。
+        /// それまで `feed` は呼ばない。見出しは `registration`
+        register,
     };
 };
 
 /// 画面に短く出す知らせ
 pub const Notice = enum {
     none,
-    /// 候補がない
-    no_candidate,
-    /// これ以上候補がない
-    no_more_candidate,
+    /// 辞書登録を重ねすぎた
+    too_deep,
     /// すでに▽にいる
     already_preedit,
     /// 一覧にないキー
@@ -143,6 +145,8 @@ pub const Engine = struct {
     candidates: dict.Candidates,
     /// 今の候補。`list` ではページの先頭
     index: usize = 0,
+    /// 辞書登録の答えを待っている
+    registering: bool = false,
 
     out: std.ArrayList(u8) = .empty,
     /// ローマ字変換の出力を一時的に受ける
@@ -188,6 +192,11 @@ pub const Engine = struct {
         };
     }
 
+    /// 未確定のものがあるか
+    pub fn composing(self: *const Engine) bool {
+        return self.enabled and (self.state != .direct or self.converter.len > 0);
+    }
+
     pub fn view(self: *const Engine) View {
         var v: View = .{
             .mode = self.mode,
@@ -219,6 +228,7 @@ pub const Engine = struct {
 
     /// 割り当てのないキーも渡すこと。矢印キーなどを打つと、■で溜まっている `n` を `ん` にする。
     pub fn feed(self: *Engine, input: Input) Allocator.Error!Result {
+        std.debug.assert(!self.registering);
         self.out.clearRetainingCapacity();
         self.notice = .none;
         if (!self.enabled) {
@@ -250,8 +260,38 @@ pub const Engine = struct {
         self.reset();
     }
 
+    /// 登録する語の見出し。次の `feed` まで有効。
+    pub fn registration(self: *const Engine) dict.Query {
+        std.debug.assert(self.registering);
+        return self.query();
+    }
+
+    /// 語を登録して確定する。シェルへ送る文字列を返す。
+    pub fn finishRegistration(self: *Engine, word: []const u8) Allocator.Error![]const u8 {
+        std.debug.assert(self.registering and word.len > 0);
+        self.out.clearRetainingCapacity();
+        // 失敗しても、登録の前に戻って続けられるようにする
+        errdefer self.cancelRegistration();
+        try self.dictionary().vtable.learn(self.dictionary().ptr, self.query(), .{ .word = word, .annotation = "" });
+        for ([_][]const u8{ word, self.okuri.items, self.suffix.items }) |text| try self.out.appendSlice(self.gpa, text);
+        self.registering = false;
+        self.reset();
+        return self.out.items;
+    }
+
+    /// 登録をやめる。候補があれば最後に見せていたものへ、なければ▽へ戻る。
+    pub fn cancelRegistration(self: *Engine) void {
+        self.registering = false;
+        self.notice = .none;
+        if (self.state == .preedit) self.backToPreedit() catch self.reset();
+    }
+
     fn result(self: *const Engine, outcome: Outcome) Result {
-        return .{ .consumed = outcome != .pass, .commit = self.out.items };
+        return .{
+            .consumed = outcome != .pass,
+            .commit = self.out.items,
+            .request = if (self.registering) .register else .none,
+        };
     }
 
     // ---- 操作 ----
@@ -329,6 +369,10 @@ pub const Engine = struct {
                 .direct, .preedit => return .as_char,
                 .select, .list => try self.previous(),
             },
+            .@"skk.register_word" => switch (self.state) {
+                .direct, .preedit => return .as_char,
+                .select, .list => self.registering = true,
+            },
             .@"skk.toggle_annotation" => self.show_annotation = !self.show_annotation,
             // jisx0201 はまだ作っていない。無効なときと同じく、シェルへ回す
             .@"skk.toggle_halfwidth_kana" => return .pass,
@@ -338,7 +382,6 @@ pub const Engine = struct {
             .@"skk.complete_and_henkan",
             .@"skk.next_completion",
             .@"skk.previous_completion",
-            .@"skk.register_word",
             .@"skk.insert_date",
             .@"skk.input_by_code",
             => return self.unsupported(has_char),
@@ -483,9 +526,7 @@ pub const Engine = struct {
         self.candidates = .init(self.gpa);
         try self.dictionary().vtable.search(self.dictionary().ptr, self.query(), &self.candidates);
         if (self.candidates.items().len == 0) {
-            // P4 ではここで辞書登録に入る
-            try self.backToPreedit();
-            self.notice = .no_candidate;
+            self.registering = true;
             return;
         }
         self.index = 0;
@@ -495,8 +536,7 @@ pub const Engine = struct {
     fn next(self: *Engine) Allocator.Error!void {
         const step = if (self.state == .list) self.pageSize() else 1;
         if (self.index + step >= self.candidates.items().len) {
-            // P4 ではここで辞書登録に入る
-            self.notice = .no_more_candidate;
+            self.registering = true;
             return;
         }
         self.index += step;

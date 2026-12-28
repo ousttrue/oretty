@@ -26,13 +26,18 @@ pub const Step = struct {
     };
 };
 
+/// 文字を打つキーなら、その文字。空白も含む
+pub fn charOf(chord: Chord) ?u21 {
+    if (!std.meta.eql(chord.mods, .{})) return null;
+    return switch (chord.key) {
+        .char => |c| c,
+        .named => |named| if (named == .space) ' ' else null,
+    };
+}
+
 /// キーを1つ SKK に渡す。
 pub fn press(e: *engine.Engine, keymap: *const Keymap, chord: Chord) Allocator.Error!Step {
-    const plain = std.meta.eql(chord.mods, .{});
-    var input: engine.Input = .{ .char = switch (chord.key) {
-        .char => |c| if (plain) c else null,
-        .named => |named| if (plain and named == .space) ' ' else null,
-    } };
+    var input: engine.Input = .{ .char = charOf(chord) };
     if (e.context()) |context| if (keymap.get(context, chord)) |binding| switch (binding) {
         .action => |action| input.action = action,
         .none => return .{},

@@ -12,7 +12,7 @@ const Chord = @import("keymap.zig").Chord;
 const selection_mod = @import("selection.zig");
 const Selection = selection_mod.Selection;
 const skk_engine = @import("../skk/engine.zig");
-const Engine = skk_engine.Engine;
+const Composer = @import("composer.zig").Composer;
 const Place = @import("../vt/grid.zig").Place;
 
 pub const Options = struct {
@@ -34,7 +34,7 @@ pub const Pane = struct {
     grid: Grid,
     images: Images,
     size: pty.Size,
-    skk: Engine,
+    skk: Composer,
     /// 履歴を見ているとき、一番上に見せる行の番号。null なら最新に追従する
     top: ?u64 = null,
     cursor_shape: ?core.CursorShape = null,
@@ -108,17 +108,22 @@ pub const Pane = struct {
     }
 
     fn setTitle(self: *Pane, text: []const u8) void {
-        self.title.clearRetainingCapacity();
+        cleanTitle(self.gpa, &self.title, text);
+        self.title_changed = true;
+    }
+
+    /// タブ名に使える文字だけを、out に入れる
+    pub fn cleanTitle(gpa: Allocator, out: *std.ArrayList(u8), text: []const u8) void {
+        out.clearRetainingCapacity();
         var it = (std.unicode.Utf8View.init(text) catch return).iterator();
         while (it.nextCodepointSlice()) |bytes| {
-            if (self.title.items.len + bytes.len > max_title) break;
+            if (out.items.len + bytes.len > max_title) break;
             switch (std.unicode.utf8Decode(bytes) catch continue) {
                 // 制御文字と、並び順を変えて別の名前に見せる文字
                 0...0x1F, 0x7F...0x9F, 0x200B...0x200F, 0x2028...0x202E, 0x2060...0x206F, 0xFEFF => {},
-                else => self.title.appendSlice(self.gpa, bytes) catch break,
+                else => out.appendSlice(gpa, bytes) catch break,
             }
         }
-        self.title_changed = true;
     }
 
     /// 届いた出力を最大 limit バイト反映する。まだ残っていそうなら true

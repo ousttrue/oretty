@@ -250,7 +250,7 @@ pub const App = struct {
 
     fn composing(self: *const App) bool {
         if (self.confirming != null) return true;
-        for (self.tabs.list.items) |tab| if (skk_view.active(&tab.pane.skk.view())) return true;
+        for (self.tabs.list.items) |tab| if (tab.pane.skk.busy() or tab.input().busy()) return true;
         return false;
     }
 
@@ -326,15 +326,16 @@ pub const App = struct {
         const path = self.layout_path orelse return false;
         const text = std.Io.Dir.cwd().readFileAlloc(self.io, path, self.gpa, .limited(1024 * 1024)) catch return false;
         defer self.gpa.free(text);
-        var ids: [Layout.max_tabs]c_int = undefined;
-        const layout = Layout.parse(text, &ids) orelse return false;
+        var saved: [Layout.max_tabs]Layout.Saved = undefined;
+        const layout = Layout.parse(text, &saved) orelse return false;
         im.im_layout_load(layout.docks.ptr, layout.docks.len);
-        for (layout.ids) |id| {
-            self.open(id, null);
+        for (layout.tabs) |t| {
+            self.open(t.id, null);
             // 同じ理由で失敗し続けるだけなので、残りは試さない
-            if (self.tabs.byId(id) == null) break;
+            const tab = self.tabs.byId(t.id) orelse break;
+            Pane.cleanTitle(self.gpa, &tab.name, t.name);
         }
-        if (self.tabs.byId(layout.ids[0])) |tab| self.focusTab(tab);
+        if (self.tabs.byId(layout.tabs[0].id)) |tab| self.focusTab(tab);
         return true;
     }
 
@@ -410,8 +411,7 @@ pub const App = struct {
         const was_focused = self.tabs.focused == tab;
         im.im_tab_remove(tab.id);
         self.tabs.detach(tab);
-        tab.pane.destroy();
-        self.gpa.destroy(tab);
+        tab.destroy(self.gpa);
         self.unsettle();
         const next = self.tabs.focused orelse {
             self.quit = true;
@@ -435,7 +435,7 @@ pub const App = struct {
     fn updateTitle(self: *App) void {
         const tab = self.tabs.focused orelse return;
         var buf: [300]u8 = undefined;
-        const title = if (tab.pane.title.items.len == 0) "oretty" else tab.pane.title.items;
+        const title = if (tab.title().len == 0) "oretty" else tab.title();
         glfw.glfwSetWindowTitle(self.window, std.fmt.bufPrintSentinel(&buf, "{s}", .{title}, 0) catch "oretty");
     }
 
@@ -583,7 +583,7 @@ pub const App = struct {
             if (state.focused) reported = tab;
         }
         im.im_draw_front();
-        if (self.confirming) |tab| if (tab.pane.skk.view().candidate) |c| self.drawConfirm(c.word, window.width, window.height);
+        if (self.confirming) |tab| if (tab.input().top().view().candidate) |c| self.drawConfirm(c.word, window.width, window.height);
         self.drawNotices(window.width, window.height);
         im.im_render();
         glfw.glfwSwapBuffers(self.window);
@@ -613,14 +613,17 @@ pub const App = struct {
         const reverse = pane.vt.modes().reverse;
         im.im_rect(tab.area.x, tab.area.y, tab.area.x + tab.area.width, tab.area.y + tab.area.height, color(if (reverse) grid_view.default_fg else grid_view.default_bg));
         const pos = pane.vt.cursor();
-        const skk = pane.skk.view();
-        const typing = pane.skk.enabled and skk_view.active(&skk);
+        const input = tab.input();
+        const base = pane.skk.root.view();
+        const top = input.top().view();
+        const line = input.topLine();
+        const typing = pane.skk.busy();
         const cursor: ?grid_view.Cursor = if (pane.vt.modes().cursor_visible and !typing) .{
             .line = pane.grid.firstVisible() + pos.row,
             .col = @min(pos.col, pane.grid.size.cols - 1),
             .shape = pane.cursor_shape orelse .block,
-            .focused = self.focused and tab == self.tabs.focused,
-            .color = if (pane.skk.enabled) skk_view.cursorColor(&skk) else null,
+            .focused = self.focused and tab == self.tabs.focused and line == null,
+            .color = if (pane.skk.root.enabled) skk_view.cursorColor(&base) else null,
         } else null;
         grid_view.draw(&self.fonts, &pane.grid, pane.visibleTop(), x, y, reverse, cursor, pane.selectedRange(), .{
             .cache = &self.textures,
@@ -632,7 +635,17 @@ pub const App = struct {
             .cell_width = self.fonts.cell_width,
             .cell_height = self.fonts.cell_height,
         });
-        if (pane.skk.enabled) skk_view.draw(&self.fonts, &skk, self.config.skk.candidate_keys, .{
+        // 名前を打っている間は、シェルのほうの未確定文字列は出さない
+        const renaming = tab.rename != null;
+        skk_view.draw(&self.fonts, .{
+            .base = if (pane.skk.root.enabled and !renaming) &base else null,
+            .line = if (line) |l| .{
+                .prompt = if (input.prompt().len > 0) input.prompt() else "タブ名: ",
+                .before = l.before(),
+                .after = l.after(),
+            } else null,
+            .top = if (input.top().enabled) &top else null,
+        }, self.config.skk.candidate_keys, .{
             .x = x,
             .y = y,
             .cols = pane.grid.size.cols,
@@ -647,7 +660,7 @@ pub const App = struct {
     /// ImGui は `##` から後ろを隠し、`###` から後ろで見分ける
     fn tabName(tab: *const Tab, buf: *[Pane.max_title + 32]u8) [:0]const u8 {
         var numbered: [32]u8 = undefined;
-        const title = if (tab.pane.title.items.len > 0) tab.pane.title.items else std.fmt.bufPrint(&numbered, "シェル {d}", .{tab.id}) catch unreachable;
+        const title = if (tab.title().len > 0) tab.title() else std.fmt.bufPrint(&numbered, "シェル {d}", .{tab.id}) catch unreachable;
         var n: usize = 0;
         for (title) |c| {
             if (c == '#' and n > 0 and buf[n - 1] == '#') continue;
@@ -697,39 +710,51 @@ pub const App = struct {
         }
         if (self.confirming) |tab| return self.confirm(tab, chord);
         const pane = if (self.tabs.focused) |tab| tab.pane else null;
-        if (pane) |p| if (self.pressSkk(p, chord)) return;
+        if (self.tabs.focused) |tab| if (self.compose(tab, chord)) return;
+        // 欄に打っている間は、使わなかったキーもシェルへ送らない
+        const editing = if (self.tabs.focused) |tab| tab.input().topLine() != null else false;
         const scrolled = if (pane) |p| p.top != null else false;
-        // 1行入力の文脈は、それを作るときに足す
         for ([_]@import("action.zig").Context{ .scrollback, .global }) |context| {
             if (context == .scrollback and !scrolled) continue;
             switch (self.config.keymap.get(context, chord) orelse continue) {
                 .action => |action| return self.perform(action),
-                .send_text => |text| return if (pane) |p| p.send(text),
+                .send_text => |text| return if (self.tabs.focused) |tab| self.sendText(tab, text),
                 .none => return,
                 .pass => break,
             }
         }
-        if (pane) |p| p.sendKey(chord);
+        if (!editing) if (pane) |p| p.sendKey(chord);
     }
 
-    /// SKK がキーを使ったら true
-    fn pressSkk(self: *App, pane: *Pane, chord: Chord) bool {
+    /// SKK か1行入力がキーを使ったら true
+    fn compose(self: *App, tab: *Tab, chord: Chord) bool {
+        const pane = tab.pane;
+        const input = tab.input();
         // メモリが足りなければ、そのキーはなかったことにする
-        const step = skk_mod.press(&pane.skk, &self.config.keymap, chord) catch return true;
+        const step = input.press(&self.config.keymap, chord) catch return true;
         self.dirty = true;
         self.skk.schedule(glfw.glfwGetTime());
         if (step.commit.len > 0) pane.send(step.commit);
+        // 未確定文字列と登録の欄はカーソルの位置に出るので、履歴から戻る
+        if (step.next == .done and pane.top != null and pane.skk.busy()) pane.scrollTo(null);
         switch (step.next) {
             .pass => return false,
+            .done => {},
             .shell => pane.sendKey(chord),
             .text => |text| pane.send(text),
-            .done => {
-                if (step.request == .confirm_delete) self.confirming = self.tabs.focused;
-                // 未確定文字列はカーソルの位置に出るので、履歴から戻る
-                if (pane.top != null and skk_view.active(&pane.skk.view())) pane.scrollTo(null);
+            .action => |action| self.perform(action),
+            .confirm_delete => self.confirming = tab,
+            .accept, .cancel => {
+                tab.endRename(self.gpa, step.next == .accept);
+                self.updateTitle();
             },
         }
         return true;
+    }
+
+    fn sendText(self: *App, tab: *Tab, text: []const u8) void {
+        if (!tab.input().insert(text)) tab.pane.send(text);
+        self.dirty = true;
     }
 
     /// 答えるまで、ほかのキーは受けない
@@ -738,7 +763,7 @@ pub const App = struct {
         if (binding != .action) return;
         switch (binding.action) {
             .@"confirm.yes" => {
-                tab.pane.skk.deleteCandidate() catch {};
+                tab.input().deleteCandidate() catch {};
                 self.skk.schedule(glfw.glfwGetTime());
             },
             .@"confirm.no" => {},
@@ -761,7 +786,12 @@ pub const App = struct {
             },
             .paste => {
                 const text = glfw.glfwGetClipboardString(self.window) orelse return;
-                pane.paste(std.mem.span(text));
+                if (!tab.input().insert(std.mem.span(text))) pane.paste(std.mem.span(text));
+                self.dirty = true;
+            },
+            .@"tab.rename" => {
+                tab.beginRename(self.gpa);
+                self.dirty = true;
             },
             .@"tab.close" => self.closeTab(tab),
             .@"tab.next" => self.focusTab(self.tabs.beside(tab, .next)),

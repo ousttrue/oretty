@@ -1,0 +1,153 @@
+//! VT コアの境界。バイト列を受け取り、画面に起きた変化を通知する。画面の中身は持たない。
+//!
+//! 通知する位置と範囲は、必ず画面内に収まっている。
+
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+const Parser = @import("parser.zig").Parser;
+const State = @import("state.zig").State;
+
+/// 桁数と行数の上限
+pub const max_size = 4096;
+
+pub const Size = struct { cols: u16, rows: u16 };
+
+pub const Pos = struct { row: u16 = 0, col: u16 = 0 };
+
+/// bottom と right は範囲に含まない。空の範囲は通知しない
+pub const Rect = struct { top: u16, left: u16, bottom: u16, right: u16 };
+
+pub const Color = union(enum) {
+    default,
+    indexed: u8,
+    rgb: [3]u8,
+};
+
+pub const Underline = enum { none, single, double, curly, dotted, dashed };
+
+pub const Pen = struct {
+    fg: Color = .default,
+    bg: Color = .default,
+    underline_color: Color = .default,
+    underline: Underline = .none,
+    bold: bool = false,
+    faint: bool = false,
+    italic: bool = false,
+    blink: bool = false,
+    reverse: bool = false,
+    conceal: bool = false,
+    strike: bool = false,
+    overline: bool = false,
+    /// selective の消去で残る（DECSCA）
+    protected: bool = false,
+};
+
+pub const CursorShape = enum { block, underline, bar };
+
+pub const Prop = union(enum) {
+    /// 正しい UTF-8。`##` や方向制御文字は残っているので、表示する側で除く
+    title: []const u8,
+    /// true にした直後には、画面全体の erase が続く
+    alt_screen: bool,
+    /// 画面全体の白黒反転
+    reverse: bool,
+    cursor_visible: bool,
+    cursor_blink: bool,
+    /// null は利用者の設定に従う
+    cursor_shape: ?CursorShape,
+};
+
+/// スライスは呼び出しの間だけ有効
+pub const Event = union(enum) {
+    /// 文字を1つ置く。結合文字が後から届くと、同じ位置にもう一度送る
+    put: struct { pos: Pos, text: []const u21, width: u2 },
+    /// この行の続きが次の行にある
+    wrap: u16,
+    /// 範囲の中身を上と左へ動かす。負なら下と右。空いた所は今の背景色で消す
+    scroll: struct { rect: Rect, up: i32 = 0, left: i32 = 0 },
+    /// 今の背景色で消す。selective なら protected の文字を残す
+    erase: struct { rect: Rect, selective: bool = false },
+    clear_scrollback,
+    /// 以降の put、scroll、erase に使う属性
+    pen: Pen,
+    prop: Prop,
+    bell,
+    /// PTY へ返す
+    reply: []const u8,
+    /// 大きさを変える。行を減らすときは、先に各画面を up 行だけ上へ送る
+    resize: struct { size: Size, up_primary: u16, up_alternate: u16 },
+};
+
+pub const Sink = struct {
+    context: *anyopaque,
+    send: *const fn (context: *anyopaque, event: Event) void,
+};
+
+pub const Mouse = enum { none, click, drag, motion };
+
+/// キーやマウスの変換と表示が参照する
+pub const Modes = struct {
+    app_cursor: bool = false,
+    app_keypad: bool = false,
+    bracketed_paste: bool = false,
+    mouse: Mouse = .none,
+    mouse_sgr: bool = false,
+    focus_report: bool = false,
+    /// 代替画面では、ホイールを矢印キーとして送る
+    alternate_scroll: bool = true,
+    newline: bool = false,
+    insert: bool = false,
+    autowrap: bool = true,
+    origin: bool = false,
+    alt_screen: bool = false,
+    reverse: bool = false,
+    cursor_visible: bool = true,
+    cursor_blink: bool = true,
+};
+
+pub const Options = struct {
+    size: Size,
+    /// 0、1、2 を返すこと
+    width: *const fn (u21) u2 = @import("width.zig").provisional,
+};
+
+pub const VtCore = struct {
+    parser: Parser,
+    state: State,
+
+    pub fn init(gpa: Allocator, options: Options, sink: Sink) VtCore {
+        return .{ .parser = .init(gpa), .state = .init(options, sink) };
+    }
+
+    pub fn deinit(self: *VtCore) void {
+        self.parser.deinit();
+        self.* = undefined;
+    }
+
+    pub fn write(self: *VtCore, bytes: []const u8) void {
+        self.parser.feed(bytes, &self.state);
+    }
+
+    pub fn resize(self: *VtCore, size: Size) void {
+        self.state.resize(size);
+    }
+
+    pub fn modes(self: *const VtCore) Modes {
+        return self.state.modes;
+    }
+
+    pub fn cursor(self: *const VtCore) Pos {
+        return self.state.cursor;
+    }
+
+    /// 1セルの画素数。画像を出すアプリの問い合わせに使う
+    pub fn setCellPixels(self: *VtCore, width: u16, height: u16) void {
+        self.state.cell_pixels = .{ width, height };
+    }
+
+    /// 既定の文字色と背景色。アプリが明暗を調べるときに答える
+    pub fn setDefaultColors(self: *VtCore, fg: [3]u8, bg: [3]u8) void {
+        self.state.default_fg = fg;
+        self.state.default_bg = bg;
+    }
+};

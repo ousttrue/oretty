@@ -8,7 +8,7 @@ oretty（オレッティ）は、Linux（Wayland）と Windows で動く自作�
 名前は「俺の tty」から。私用なので、自分の使い方に合うことを汎用性より優先する。
 この文書が設計の正とする。実装と食い違ったら、先にここを直す。
 
-**現状（2026-12-28）**: あるのは `app/` の `toml` `action` `keymap` `config` `problems` と、`skk/` の `engine` `romaji` `kana` `dict` `user_dict` `dictionaries` `encoding`、`vt/` の `parser`、それらのテストだけ。実行ファイルはまだない。3章の構成は予定の形。
+**現状（2026-12-28）**: あるのは `app/` の `toml` `action` `keymap` `config` `problems` と、`skk/` の `engine` `romaji` `kana` `dict` `user_dict` `dictionaries` `encoding`、`vt/` の `core` `parser` `state` `width`（仮の判定）、それらのテストだけ。実行ファイルはまだない。3章の構成は予定の形。
 
 ## 1. 目標
 
@@ -156,20 +156,23 @@ VtCore はバイト列を解釈して「何が起きたか」を通知するだ�
 pub const VtCore = struct {
     // 実体は parser.zig と state.zig。差し替えはこの型の裏だけで済ませる
     pub fn write(self: *VtCore, bytes: []const u8) void;
-    pub fn resize(self: *VtCore, cols: u16, rows: u16) void;
+    pub fn resize(self: *VtCore, size: Size) void;
     pub fn modes(self: *const VtCore) Modes; // bracketed paste, mouse, alt screen ...
+    pub fn cursor(self: *const VtCore) Pos;  // カーソルの移動は通知しない。必要なときに読む
 };
 
-// VtCore が Grid に送る通知
+// VtCore が Grid に送る通知。位置と範囲は必ず画面内（詳しくは core.zig）
 pub const Event = union(enum) {
-    put: struct { pos: Pos, text: []const u21, width: u2 },
-    move_cursor: Pos,
-    scroll: struct { rect: Rect, down: i32, right: i32 }, // 範囲内の移動
-    erase: struct { rect: Rect, selective: bool },         // selective は保護された文字を残す
-    pen: PenAttr,
-    prop: TermProp, // タイトル、カーソル形状、代替画面など
+    put: struct { pos: Pos, text: []const u21, width: u2 }, // 結合文字が届くと、同じ位置に送り直す
+    wrap: u16,                                              // この行の続きが次の行にある
+    scroll: struct { rect: Rect, up: i32, left: i32 },
+    erase: struct { rect: Rect, selective: bool },          // selective は保護された文字を残す
+    clear_scrollback,
+    pen: Pen,
+    prop: Prop,        // タイトル、カーソル形状、代替画面など
     bell,
     reply: []const u8, // PTY へ返す
+    resize: struct { size: Size, up_primary: u16, up_alternate: u16 }, // 縮める前に上へ送る行数
 };
 ```
 
@@ -195,7 +198,9 @@ Windows では ConPTY 側の幅計算とも揃える必要がある（`PSEUDOCON
 - **入力はすべて信用しない**。引数の数、数値、文字列の長さ、結合文字の数に上限を置き、超えた分は捨てる。桁あふれは飽和させる。
 - カーソルと範囲は、操作のたびに画面内へ収める。画面の大きさを変えたときは、保存済みカーソルとスクロール範囲も収める。
 - Grid に渡す位置と範囲は、必ず画面内にする。幅 0 や負の文字でカーソルを動かさない。
-- クリップボードの読み出し（OSC 52 の問い合わせ）には応えない。
+- クリップボードの読み出し（OSC 52 の問い合わせ）には応えない。書き込みも今は対応しない。
+- 左右の余白（DECLRMM）、倍幅の行、ウィンドウ操作（`CSI t` のうち大きさの問い合わせ以外）には対応しない。
+- 行を減らすときは、カーソルのある行が残るように上へ送る。スクロール範囲は画面全体に戻す。
 - `third_party/AUDIT.md` にある libvterm の欠陥8件を、最初の回帰テストにする。
 
 ## 6. フォント

@@ -4,7 +4,10 @@ const std = @import("std");
 const im = @import("imshim.zig");
 const Fonts = @import("grid_view.zig").Fonts;
 const engine = @import("../skk/engine.zig");
-const width_of = @import("../vt/width.zig").provisional;
+const width = @import("../vt/width.zig");
+
+/// 描いているペインに合わせる。`draw` が決める
+var width_of: width.Fn = width.narrow;
 
 const Rgb = [3]u8;
 
@@ -36,9 +39,9 @@ const Flow = struct {
     fn put(self: *Flow, text: []const u8, kind: Kind) void {
         var it = (std.unicode.Utf8View.init(text) catch return).iterator();
         while (it.nextCodepoint()) |c| {
-            const width: u16 = width_of(c);
-            if (width > self.cols or self.len == self.items.len) return;
-            if (width == 0) {
+            const cells: u16 = width_of(c);
+            if (cells > self.cols or self.len == self.items.len) return;
+            if (cells == 0) {
                 // 結合文字は、前の文字に重ねる
                 if (self.len == 0) continue;
                 var item = self.items[self.len - 1];
@@ -46,9 +49,9 @@ const Flow = struct {
                 self.push(item);
                 continue;
             }
-            if (self.col + width > self.cols) self.newline();
-            self.push(.{ .row = self.row, .col = self.col, .width = width, .char = c, .kind = kind });
-            self.col += width;
+            if (self.col + cells > self.cols) self.newline();
+            self.push(.{ .row = self.row, .col = self.col, .width = cells, .char = c, .kind = kind });
+            self.col += cells;
         }
     }
 
@@ -62,9 +65,9 @@ const Flow = struct {
         self.col = 0;
     }
 
-    /// 次の width セルが行の途中で切れるなら、先に折り返す
-    fn keep(self: *Flow, width: usize) void {
-        if (self.col > 0 and self.col + width > self.cols) self.newline();
+    /// 次の cells セルが行の途中で切れるなら、先に折り返す
+    fn keep(self: *Flow, cells: usize) void {
+        if (self.col > 0 and self.col + cells > self.cols) self.newline();
     }
 
     fn slice(self: *Flow) []Item {
@@ -264,6 +267,7 @@ pub const Place = struct {
     cursor: ?struct { row: u16, col: u16 },
     /// モードと知らせを出すか
     status: bool = true,
+    width: width.Fn,
 };
 
 pub const Shown = struct {
@@ -275,6 +279,7 @@ pub const Shown = struct {
 };
 
 pub fn draw(fonts: *Fonts, shown: Shown, keys: []const u8, place: Place) void {
+    width_of = place.width;
     var base: ?Layout = null;
     var line: ?Layout = null;
     if (place.cursor) |c| if (shown.base) |v| {

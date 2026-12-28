@@ -3,7 +3,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Action = @import("action.zig").Action;
-const width_of = @import("../vt/width.zig").provisional;
+const width_of = @import("../vt/width.zig").narrow;
 
 pub const LineEdit = struct {
     text: std.ArrayList(u8) = .empty,

@@ -53,6 +53,12 @@ fn tryBundled(gpa: std.mem.Allocator, io: std.Io, dir: []const u8) !bool {
 const load_library_search_system32 = 0x800;
 /// 幅を1文字ずつ決める。width.zig と同じ考え方
 const glyph_width_wcswidth = 0x10;
+const ambiguous_is_wide = 0x20;
+
+/// OS 標準のものは、曖昧幅の指定を知らない
+pub fn supportsAmbiguousWide() bool {
+    return active.flags != 0;
+}
 
 const StartupInfoEx = extern struct {
     info: windows.STARTUPINFOW,
@@ -103,8 +109,9 @@ pub const Backend = struct {
         errdefer if (output_open) windows.CloseHandle(output);
         defer windows.CloseHandle(console_out);
 
+        const flags = if (spec.ambiguous_wide and api.flags != 0) api.flags | ambiguous_is_wide else api.flags;
         var created: ?HPCON = null;
-        if (api.create(coord(spec.size), console_in, console_out, api.flags, &created) < 0) return error.PtyUnavailable;
+        if (api.create(coord(spec.size), console_in, console_out, flags, &created) < 0) return error.PtyUnavailable;
         const console = created orelse return error.PtyUnavailable;
         // 失敗したときは読む相手がいないので、先に出力を閉じて、待たされないようにする
         errdefer {

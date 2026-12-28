@@ -140,3 +140,25 @@ ImGui の設定で定義するもの（`src/ui/imconfig_oretty.h`）:
 - 画像の後も、PowerShell のプロンプトはずれない。
 
 `third_party/conpty/` に入れたもの: 上の表の2ファイルと、ソースの `LICENSE`、`NOTICE.md`。x64 だけ。
+
+## Unicode の公開データ 16.0.0（文字幅）
+
+監査日: 2026-12-29。判定: **採用**。
+
+- 入手元: `https://www.unicode.org/Public/16.0.0/ucd/`。Unicode コンソーシアムが公開する、文字の性質の正式な一覧。
+  同じ場所の `UCD.zip` に入っているものと、2ファイルとも同一。公式のハッシュは見当たらないので、照合は HTTPS と zip だけ。
+- 最新は 18.0.0。同梱の ConPTY の表が 16.0.0 から作られているので、そろえた。
+- ライセンスは Unicode License V3（`https://www.unicode.org/license.txt`）。使用、改変、再配布ができ、著作権と許諾の文を添える。
+- 中身は文字データで、実行されるコードはない。データの行がすべて `範囲 ; 値 # 注釈` の形であること、見えない文字や双方向制御文字がないこと
+  （タブはある）を機械で確かめ、見出しの説明文を読んだ。AI への指示文はない。
+
+| ファイル | SHA-256 |
+|---|---|
+| `EastAsianWidth.txt` | `43adc76c0686a42cb370764eb8cfe2b2a45b10b855e5572a2db4a0eecce15d5b` |
+| `DerivedGeneralCategory.txt` | `7676ab755a41ef82108460238569e60ad65c191ddafe61b36c6765ec1353f293` |
+| `LICENSE` | `e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96` |
+
+読むのは `tools/width_table.zig` だけで、`zig build width-table` のときに動く。形の違う行や知らない値があれば止まる。
+
+作った表は、同梱の ConPTY と実機で比べた。214,919 文字（第0〜3面のほぼ全部と、ほかの面の抜き取り）の幅と、
+文字を混ぜた 4,000 行のカーソル位置が、曖昧幅を1にしても2にしてもすべて一致した。

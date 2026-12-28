@@ -24,6 +24,12 @@ pub fn useBundledConpty(gpa: Allocator, io: Io, dir: []const u8) bool {
     return @import("conpty.zig").useBundled(gpa, io, dir);
 }
 
+/// 曖昧幅を2にしても、擬似端末と幅がずれないか。`useBundledConpty` の後に呼ぶ
+pub fn supportsAmbiguousWide() bool {
+    if (builtin.os.tag != .windows) return true;
+    return @import("conpty.zig").supportsAmbiguousWide();
+}
+
 pub const Size = struct {
     cols: u16,
     rows: u16,
@@ -38,6 +44,8 @@ pub const Spec = struct {
     /// null なら自分と同じ
     cwd: ?[]const u8 = null,
     size: Size,
+    /// 曖昧幅の文字を2セルと数えさせる。効くのは `supportsAmbiguousWide` のときだけ
+    ambiguous_wide: bool = false,
 };
 
 pub const StartError = error{

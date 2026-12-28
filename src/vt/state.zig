@@ -33,6 +33,7 @@ const Saved = struct {
 pub const State = struct {
     sink: core.Sink,
     width: *const fn (u21) u2,
+    lone_mark_cell: bool,
     size: core.Size,
 
     cursor: Pos = .{},
@@ -71,7 +72,7 @@ pub const State = struct {
 
     pub fn init(options: core.Options, sink: core.Sink) State {
         const size = clampSize(options.size);
-        return .{ .sink = sink, .width = options.width, .size = size, .bottom = size.rows };
+        return .{ .sink = sink, .width = options.width, .lone_mark_cell = options.lone_mark_cell, .size = size, .bottom = size.rows };
     }
 
     fn clampSize(size: core.Size) core.Size {
@@ -349,7 +350,11 @@ pub const State = struct {
     }
 
     fn combine(self: *State, c: u21) void {
-        if (self.cluster_len == 0 or self.cluster_len == max_cluster) return;
+        if (self.cluster_len == 0) {
+            if (!self.lone_mark_cell or self.cursor.col != 0) return;
+            self.place(' ');
+        }
+        if (self.cluster_len == max_cluster) return;
         self.cluster[self.cluster_len] = c;
         self.cluster_len += 1;
         self.putCluster();

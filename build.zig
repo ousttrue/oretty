@@ -30,6 +30,17 @@ pub fn build(b: *std.Build) void {
         test_step.dependOn(&run.step);
     }
 
+    // 表はリポジトリに入れてあるので、データを替えたときだけ動かす
+    const table = b.addRunArtifact(b.addExecutable(.{
+        .name = "width_table",
+        .root_module = b.createModule(.{ .root_source_file = b.path("tools/width_table.zig"), .target = b.graph.host }),
+    }));
+    table.addFileArg(b.path("third_party/unicode/EastAsianWidth.txt"));
+    table.addFileArg(b.path("third_party/unicode/DerivedGeneralCategory.txt"));
+    const update = b.addUpdateSourceFiles();
+    update.addCopyFileToSource(table.addOutputFileArg("width_table.zig"), "src/vt/width_table.zig");
+    b.step("width-table", "文字幅の表 src/vt/width_table.zig を作り直す").dependOn(&update.step);
+
     const run_step = b.step("run", "oretty を起動する");
     if (target.result.os.tag != .windows) {
         // Wayland の対応はこれから

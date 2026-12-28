@@ -120,8 +120,9 @@ pub const Modes = struct {
 
 pub const Options = struct {
     size: Size,
-    /// 0、1、2 を返すこと
-    width: *const fn (u21) u2 = @import("width.zig").provisional,
+    width: @import("width.zig").Fn = @import("width.zig").narrow,
+    /// 行頭に幅 0 の文字が来たら、空白に重ねて1セル進める。ConPTY に合わせるためのもの
+    lone_mark_cell: bool = false,
 };
 
 pub const VtCore = struct {

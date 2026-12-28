@@ -8,7 +8,7 @@ oretty（オレッティ）は、Linux（Wayland）と Windows で動く自作�
 名前は「俺の tty」から。私用なので、自分の使い方に合うことを汎用性より優先する。
 この文書が設計の正とする。実装と食い違ったら、先にここを直す。
 
-**現状（2026-12-29）**: Windows で、タブと画面分割を使って複数のシェルが動く（`zig build run`）。3章の構成は予定の形で、まだないのは `locate_linux`。SKK は P4 の範囲まで使える。Kitty 画像は P3 の範囲を、Windows のシェルから出せる。文字幅は仮の判定。Linux の実行ファイルはまだない。
+**現状（2026-12-29）**: Windows で、タブと画面分割を使って複数のシェルが動く（`zig build run`）。3章の構成は予定の形で、まだないのは `locate_linux`。SKK は P4 の範囲まで使える。Kitty 画像は P3 の範囲を、Windows のシェルから出せる。Linux の実行ファイルはまだない。
 
 ## 1. 目標
 
@@ -84,7 +84,7 @@ src/
                       console.zig（コマンドとしての出力）, skk.zig（キーの受け渡し、辞書の読み込みと保存）,
                       clock.zig（今日の日付）, composer.zig（SKK と1行入力を重ねる。辞書登録もここ）, line_edit.zig（欄の中身）
   pty/                pty.zig（待ち行列とスレッド）, command.zig（シェルと環境変数）, posix.zig, conpty.zig
-  vt/                 core.zig（境界）, parser.zig, state.zig, width.zig, splitter.zig, grid.zig,
+  vt/                 core.zig（境界）, parser.zig, state.zig, width.zig, width_table.zig（生成物）, splitter.zig, grid.zig,
                       line.zig（1行分のセル）, reflow.zig（幅に合わせた並べ直し）, key_encoder.zig, mouse_encoder.zig
   font/               font_file.zig（寸法の読み取り）, locate_linux.zig, locate_windows.zig
   gfx/                images.zig（ペイン1つ分の画像。文字との順序をそろえる）, kitty.zig（命令の解釈）, png.zig,
@@ -94,6 +94,7 @@ src/
                       dictionaries.zig（個人とシステムをまとめる）, encoding.zig
   ui/                 imshim.cpp / .h / .zig, imconfig_oretty.h, glfw.zig（使う API の宣言）, grid_view.zig,
                       box_drawing.zig（罫線とブロック要素）, image_view.zig（テクスチャ）, skk_view.zig
+tools/                width_table.zig（文字幅の表を作る）
 third_party/          バージョン固定したソース。監査記録は third_party/AUDIT.md
 ```
 
@@ -120,6 +121,7 @@ third_party/          バージョン固定したソース。監査記録は thi
 | libghostty-vt | vt-1.1.0 `58deb5fb` | **保留（現状は採用不可）** | 下記 |
 | ConPTY パッケージ | 1.25.261221001 | **監査済み・採用** | Microsoft 配布、MIT。署名とハッシュを確認。実行ファイルなので全部は読めていない |
 | Nerd Fonts（Symbols Only、Mono） | 3.5.1 | **監査済み・採用可** | ハッシュ照合済み。元のアイコン集ごとに別ライセンスがあるので、出典の一覧と各ライセンス文を添える。`third_party/nerd-fonts/SOURCES.md` に、まだ足りない文を記した |
+| Unicode の公開データ（文字幅） | 16.0.0 | **監査済み・採用** | Unicode License V3。`EastAsianWidth.txt` と `DerivedGeneralCategory.txt` だけ。実行されるコードはない。同梱の ConPTY と同じ版 |
 | DDSKK | `e8bf68b2` | 組み込まない | 動作の確認にだけ使う資料。GPL なので、コードや表を写さず動作仕様から書く |
 | SKK 辞書 | — | 同梱しない | SKK-JISYO.L は GPL v2 以降。利用者が用意したファイルを読む |
 
@@ -209,8 +211,15 @@ ConPTY も自分の画面を並べ直すので、**同じ結果にしないと�
 シェルが表示している最中に幅を変えると、入力中の行が二重に出ることがある。シェルが古い幅のまま描くためで、次のプロンプトから直る。
 
 **文字幅**: 曖昧幅（`…` `○` など）は既定で1、設定で2にできる。
-Windows では ConPTY 側の幅計算とも揃える必要がある（`PSEUDOCONSOLE_GLYPH_WIDTH_*`、`PSEUDOCONSOLE_AMBIGUOUS_IS_WIDE`）。
-幅の表は `width.zig` に置き、Unicode の公開データから作る。データを取り込む前に4章の表へ行を加える。
+表は `third_party/unicode/` のデータから `zig build width-table` で作り、`width_table.zig` に置く。
+
+- 1文字ずつ決め、並びでは変えない。同梱の ConPTY にも同じ数え方をさせる（`PSEUDOCONSOLE_GLYPH_WIDTH_WCSWIDTH`、`PSEUDOCONSOLE_AMBIGUOUS_IS_WIDE`）。
+  ZWJ でつないだ絵文字や国旗は部品の幅の合計になり、U+FE0F は幅を変えない。
+- **ConPTY と食い違うと、その後の文字の位置がずれる**。同梱の ConPTY を替えるときは、Unicode の版もそろえて比べ直す。
+- 罫線とブロック要素は、曖昧幅でもいつも1。Nerd Font のアイコンは曖昧幅なので、2にすると全角になる。
+- 行頭に幅 0 の文字が来ると、ConPTY は1セル進める。Windows ではこれに合わせる（`lone_mark_cell`）。
+- 曖昧幅の2は次に開くタブから効く。OS 標準の ConPTY には指定できないので、使えないことを知らせて1のまま動く。
+- 濁点と半濁点が別の文字で来たら、描くときだけ1文字にまとめる。
 
 ### VT コアの作り方
 
@@ -484,7 +493,7 @@ jisx0201 = false
 - 保存を検知して読み直す。誤りがあれば行番号付きで画面に出し、**直前の正しい設定で動き続ける**。
   - 1秒ごとに更新時刻、大きさ、ファイル番号を見て、変わっていれば 0.2 秒落ち着くのを待つ。OS の変更通知は使わない（置き換え保存やリンクで動きが違うため）。
   - SKK の変換中と確認中は読み直さず、終わってから反映する。
-  - `terminal.shell` と `terminal.scrollback` は、次に開くタブから効く。
+  - `[terminal]` の設定は、次に開くタブから効く。
 - `oretty --dump-config` で、既定値を含む全項目と全キーを TOML で出力する。Action の一覧もここから作り、文書と実装がずれないようにする。
   誤りがあれば標準エラーに出し、終了コード 1 で終わる。Windows でファイルに保存するときは `cmd /c "oretty --dump-config > 保存先"` とする（PowerShell は画面を持つアプリの終わりを待たないので、`>` では空のファイルになる）。
 
@@ -562,12 +571,14 @@ GLFW、ImGui、Nerd Fonts の監査は済み。P1 はすべて始められる。
 zig build test
 zig build test -Dtest-filter="テーブルの配列"   # 名前に一致するテストだけ
 zig build test --fuzz=200K                      # Linux のみ。Zig 0.17.1 は Windows 未対応
-zig fmt --check build.zig build.zig.zon src
+zig fmt --check build.zig build.zig.zon src tools
 
 # 実行ファイルは、今は Windows 向けだけ
 zig build run
 zig build -Doptimize=ReleaseSafe               # 配布用。zig-out/bin/oretty.exe
 zig build -Dtarget=x86_64-windows-gnu
+
+zig build width-table                          # 文字幅の表を作り直す。third_party/unicode を替えたときだけ
 ```
 
 - Windows の `zig build test` は、全テストを OS 標準と同梱の両方の ConPTY で動かす（同梱は環境変数 `ORETTY_TEST_CONPTY` で指定）。

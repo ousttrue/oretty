@@ -1,10 +1,12 @@
 //! シェル1つ分。擬似端末、VT コア、画面の中身をつなぐ。
 
 const std = @import("std");
+const builtin = @import("builtin");
 const Allocator = std.mem.Allocator;
 const pty = @import("../pty/pty.zig");
 const core = @import("../vt/core.zig");
 const Grid = @import("../vt/grid.zig").Grid;
+const width = @import("../vt/width.zig");
 const key_encoder = @import("../vt/key_encoder.zig");
 const Images = @import("../gfx/images.zig").Images;
 const mouse_encoder = @import("../vt/mouse_encoder.zig");
@@ -18,6 +20,8 @@ const Place = @import("../vt/grid.zig").Place;
 pub const Options = struct {
     size: pty.Size,
     scrollback: usize,
+    /// 曖昧幅の文字を2セルにするか
+    ambiguous_wide: bool = false,
     command: *const pty.Command,
     env: *const std.process.Environ.Map,
     wake: pty.Wake,
@@ -34,6 +38,7 @@ pub const Pane = struct {
     grid: Grid,
     images: Images,
     size: pty.Size,
+    width: width.Fn,
     skk: Composer,
     /// 履歴を見ているとき、一番上に見せる行の番号。null なら最新に追従する
     top: ?u64 = null,
@@ -54,10 +59,12 @@ pub const Pane = struct {
         const self = try gpa.create(Pane);
         errdefer gpa.destroy(self);
         const size: core.Size = .{ .cols = options.size.cols, .rows = options.size.rows };
+        const width_of = width.of(options.ambiguous_wide);
         self.* = .{
             .gpa = gpa,
             .shell = undefined,
-            .vt = .init(gpa, .{ .size = size }, .{ .context = self, .send = receive }),
+            .width = width_of,
+            .vt = .init(gpa, .{ .size = size, .width = width_of, .lone_mark_cell = builtin.os.tag == .windows }, .{ .context = self, .send = receive }),
             .grid = undefined,
             .images = .init(gpa),
             .size = options.size,
@@ -68,7 +75,7 @@ pub const Pane = struct {
         self.vt.setDefaultColors(options.fg, options.bg);
         self.grid = try .init(gpa, size, options.scrollback);
         errdefer self.grid.deinit();
-        self.shell = try .start(gpa, io, .{ .command = options.command, .env = options.env, .size = options.size }, options.wake);
+        self.shell = try .start(gpa, io, .{ .command = options.command, .env = options.env, .size = options.size, .ambiguous_wide = options.ambiguous_wide }, options.wake);
         return self;
     }
 

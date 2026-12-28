@@ -29,13 +29,17 @@ pub const Command = struct {
             const shell = try defaultShell(a, env);
             const argv = try a.allocSentinel(?[*:0]const u8, 1, null);
             argv[0] = shell;
-            return .{ .arena = arena, .path = shell, .argv = argv, .line = try std.fmt.allocPrint(a, "\"{s}\"", .{shell}) };
+            const line = try std.fmt.allocPrint(a, "\"{s}\"", .{shell});
+            return .{ .arena = arena, .path = shell, .argv = argv, .line = line };
         }
         const words = try split(a, trimmed);
         if (words.len == 0 or words[0].len == 0) return error.EmptyCommand;
         const argv = try a.allocSentinel(?[*:0]const u8, words.len, null);
         for (argv, words) |*out, word| out.* = word;
-        return .{ .arena = arena, .path = try find(a, io, env, words[0]), .argv = argv, .line = try a.dupe(u8, trimmed) };
+        const path = try find(a, io, env, words[0]);
+        const line = try a.dupe(u8, trimmed);
+        // arena を写すのは最後。写した後に確保した分は、返されない
+        return .{ .arena = arena, .path = path, .argv = argv, .line = line };
     }
 
     pub fn deinit(self: *Command) void {
@@ -133,6 +137,15 @@ test "実行ファイルは PATH の絶対パスからだけ探す" {
     try testing.expectEqualStrings(if (windows) "C:\\Windows\\System32\\cmd.exe" else "/bin/sh", found.path);
     try testing.expectEqualStrings(name ++ " -x", found.line);
     try testing.expectEqual(2, found.argv.len);
+
+    // 長くても、確保したものをすべて返す
+    for ([_]usize{ 100, 1000, 10_000 }) |len| {
+        const long = try std.mem.concat(testing.allocator, u8, &.{ name, " ", &@as([10_000]u8, @splat('x')) });
+        defer testing.allocator.free(long);
+        var command = try Command.init(testing.allocator, testing.io, &env, long[0 .. name.len + 1 + len]);
+        defer command.deinit();
+        try testing.expectEqual(name.len + 1 + len, command.line.len);
+    }
 
     try testing.expectError(error.CommandNotFound, Command.init(testing.allocator, testing.io, &env, "./" ++ name));
     try testing.expectError(error.CommandNotFound, Command.init(testing.allocator, testing.io, &env, "no-such-command-xyz"));

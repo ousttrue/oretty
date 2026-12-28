@@ -201,6 +201,17 @@ test "結合文字は前の文字に重ねる" {
     try testing.expectEqual(8, s.last_cluster);
 }
 
+test "ConPTY に合わせると、行頭の結合文字は1セルになる" {
+    const s = try Screen.create(10, 2);
+    defer s.destroy();
+    s.vt.state.lone_mark_cell = true;
+    s.write("\u{0301}\u{0302}");
+    try testing.expectEqual(3, s.last_cluster); // 空白に重ねる
+    try s.expectCursor(0, 1);
+    s.write("\x1b[1;5H\u{0301}"); // 行頭でなければ進まない
+    try s.expectCursor(0, 4);
+}
+
 test "カーソルの移動" {
     try run(&.{
         .{ "\x1b[3;4H", "", 2, 3 },

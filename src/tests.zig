@@ -31,6 +31,7 @@ test {
     _ = @import("skk/romaji.zig");
     _ = @import("skk/user_dict.zig");
     _ = @import("ui/box_drawing.zig");
+    _ = @import("ui/grid_view.zig");
     _ = @import("ui/skk_view.zig");
     _ = @import("vt/grid_test.zig");
     _ = @import("vt/key_encoder.zig");

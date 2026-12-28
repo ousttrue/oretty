@@ -291,8 +291,10 @@ pub const App = struct {
             self.skk.dictionaries.clearSystem();
             self.loadSystemDictionaries();
         }
-        if (!eql(old.terminal.shell, new.terminal.shell) or old.terminal.scrollback != new.terminal.scrollback) {
-            self.configNotice("terminal の shell と scrollback は、次に開くタブから使います", .{});
+        if (!eql(old.terminal.shell, new.terminal.shell) or old.terminal.scrollback != new.terminal.scrollback or
+            old.terminal.ambiguous_width != new.terminal.ambiguous_width)
+        {
+            self.configNotice("terminal の設定は、次に開くタブから使います", .{});
         }
         self.noticeUnsupported();
     }
@@ -307,7 +309,9 @@ pub const App = struct {
     /// まだ作っていないので、書いても効かないもの
     fn noticeUnsupported(self: *App) void {
         if (self.config.skk.jisx0201) self.configNotice("skk.jisx0201 はまだ使えません", .{});
-        if (self.config.terminal.ambiguous_width != 1) self.configNotice("terminal.ambiguous_width はまだ使えません", .{});
+        if (self.config.terminal.ambiguous_width != 1 and !pty.supportsAmbiguousWide()) {
+            self.configNotice("terminal.ambiguous_width = 2 は、同梱の ConPTY がないと使えません", .{});
+        }
     }
 
     // ---- タブ ----
@@ -368,6 +372,7 @@ pub const App = struct {
         const pane: *Pane = try .create(self.gpa, self.io, .{
             .size = size,
             .scrollback = self.config.terminal.scrollback,
+            .ambiguous_wide = self.config.terminal.ambiguous_width == 2 and pty.supportsAmbiguousWide(),
             .command = &command,
             .env = &env,
             .wake = .{ .func = wake },
@@ -653,6 +658,7 @@ pub const App = struct {
             // 履歴を見ている間は、カーソルは画面の外にある
             .cursor = if (pane.top == null) .{ .row = pos.row, .col = @min(pos.col, pane.grid.size.cols - 1) } else null,
             .status = self.confirming == null,
+            .width = pane.width,
         });
         return state;
     }

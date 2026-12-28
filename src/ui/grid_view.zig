@@ -5,7 +5,7 @@ const Allocator = std.mem.Allocator;
 const im = @import("imshim.zig");
 const core = @import("../vt/core.zig");
 const Grid = @import("../vt/grid.zig").Grid;
-const width_of = @import("../vt/width.zig").provisional;
+const width_of = @import("../vt/width.zig").narrow;
 const selection = @import("../app/selection.zig");
 const box_drawing = @import("box_drawing.zig");
 const ImageView = @import("image_view.zig").ImageView;
@@ -115,6 +115,10 @@ pub const Fonts = struct {
         return found;
     }
 
+    fn has(self: *Fonts, c: u21) bool {
+        return self.choose(c) != none;
+    }
+
     /// (x, y) はセルの左上。セル cells 個分に収める
     pub fn draw(self: *Fonts, c: u21, x: f32, y: f32, cells: f32, color: u32, bold: bool) void {
         const available = self.cell_width * cells;
@@ -167,6 +171,43 @@ pub const Fonts = struct {
         }
     }
 };
+
+/// かなと、重ねる濁点か半濁点を1文字にしたもの。描くときだけ使い、中身は変えない
+fn voicedKana(base: u21, mark: u21) ?u21 {
+    if (mark != 0x3099 and mark != 0x309A) return null;
+    if (mark == 0x3099) switch (base) {
+        'ワ'...'ヲ' => return base + ('ヷ' - 'ワ'),
+        else => {},
+    };
+    const shift: u21 = if (base >= 'ァ' and base <= 'ヾ') 'ァ' - 'ぁ' else 0;
+    const kana = base - shift;
+    const voiced: u21 = switch (kana) {
+        'は', 'ひ', 'ふ', 'へ', 'ほ' => if (mark == 0x309A) kana + 2 else kana + 1,
+        'か', 'き', 'く', 'け', 'こ', 'さ', 'し', 'す', 'せ', 'そ', 'た', 'ち', 'つ', 'て', 'と', 'ゝ' => kana + 1,
+        'う' => 'ゔ',
+        else => return null,
+    };
+    if (mark == 0x309A and (kana < 'は' or kana > 'ほ')) return null;
+    return voiced + shift;
+}
+
+test voicedKana {
+    const testing = std.testing;
+    for ([_][3]u21{
+        .{ 'か', 0x3099, 'が' },
+        .{ 'つ', 0x3099, 'づ' },
+        .{ 'は', 0x3099, 'ば' },
+        .{ 'ほ', 0x309A, 'ぽ' },
+        .{ 'ト', 0x3099, 'ド' },
+        .{ 'ヘ', 0x309A, 'ペ' },
+        .{ 'ウ', 0x3099, 'ヴ' },
+        .{ 'ヲ', 0x3099, 'ヺ' },
+        .{ 'ゝ', 0x3099, 'ゞ' },
+        .{ 'ヽ', 0x3099, 'ヾ' },
+    }) |case| try testing.expectEqual(case[2], voicedKana(case[0], case[1]).?);
+    for ([_][2]u21{ .{ 'あ', 0x3099 }, .{ 'か', 0x309A }, .{ 'a', 0x3099 }, .{ 'か', 0x301 }, .{ 'っ', 0x3099 } }) |case|
+        try testing.expectEqual(null, voicedKana(case[0], case[1]));
+}
 
 /// 罫線の描き先
 const Ink = struct {
@@ -261,8 +302,16 @@ pub fn draw(fonts: *Fonts, grid: *const Grid, top: u64, x: f32, y: f32, reverse:
             };
             drawDecoration(fonts, view.pen, x0, y0, cells * cw, color);
             if (view.char <= ' ' or view.pen.conceal) continue;
-            fonts.draw(view.char, x0, y0, cells, pack(color), view.pen.bold);
-            for (view.rest) |c| fonts.draw(c, x0, y0, cells, pack(color), view.pen.bold);
+            var rest = view.rest;
+            var char = view.char;
+            // 日本語のフォントの多くは、重ねるための濁点を持たない
+            if (rest.len > 0) if (voicedKana(char, rest[0])) |kana| {
+                char = kana;
+                rest = rest[1..];
+            };
+            fonts.draw(char, x0, y0, cells, pack(color), view.pen.bold);
+            // 見えない文字も混じるので、字形がなければ何も描かない
+            for (rest) |c| if (fonts.has(c)) fonts.draw(c, x0, y0, cells, pack(color), view.pen.bold);
         }
     }
 }

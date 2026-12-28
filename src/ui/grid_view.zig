@@ -8,6 +8,7 @@ const Grid = @import("../vt/grid.zig").Grid;
 const width_of = @import("../vt/width.zig").provisional;
 const selection = @import("../app/selection.zig");
 const box_drawing = @import("box_drawing.zig");
+const ImageView = @import("image_view.zig").ImageView;
 
 pub const Rgb = [3]u8;
 
@@ -186,15 +187,16 @@ const Look = struct {
 };
 
 /// top は一番上に見せる行の番号
-pub fn draw(fonts: *Fonts, grid: *const Grid, top: u64, x: f32, y: f32, reverse: bool, cursor: ?Cursor, selected: ?selection.Range) void {
+pub fn draw(fonts: *Fonts, grid: *const Grid, top: u64, x: f32, y: f32, reverse: bool, cursor: ?Cursor, selected: ?selection.Range, images: ImageView) void {
     const cw = fonts.cell_width;
     const ch = fonts.cell_height;
+    images.draw(.behind_background);
+    // 背景を先に全部塗る。字形はセルから少しはみ出すことがあり、画像は背景と文字の間にも入る
     for (0..grid.size.rows) |row| {
         const number = top + row;
         const line = grid.line(number) orelse continue;
         const y0 = y + @as(f32, @floatFromInt(row)) * ch;
         const chosen = if (selected) |r| selection.columns(grid, r, number) else null;
-        // 背景を先に全部塗る。字形はセルから少しはみ出すことがある
         var start: usize = 0;
         while (start < grid.size.cols) {
             const bg = Look.of(line.get(start).pen, reverse).bg;
@@ -208,6 +210,14 @@ pub fn draw(fonts: *Fonts, grid: *const Grid, top: u64, x: f32, y: f32, reverse:
         if (chosen) |c| {
             im.im_rect(x + @as(f32, @floatFromInt(c.from)) * cw, y0, x + @as(f32, @floatFromInt(c.to)) * cw, y0 + ch, pack(selected_bg));
         }
+    }
+    images.draw(.behind_text);
+    defer images.draw(.front);
+    for (0..grid.size.rows) |row| {
+        const number = top + row;
+        const line = grid.line(number) orelse continue;
+        const y0 = y + @as(f32, @floatFromInt(row)) * ch;
+        const chosen = if (selected) |r| selection.columns(grid, r, number) else null;
         for (0..grid.size.cols) |col| {
             const view = line.get(col);
             if (view.width == 0) continue;

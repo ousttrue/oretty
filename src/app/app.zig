@@ -21,6 +21,7 @@ const Unit = @import("selection.zig").Unit;
 const config_mod = @import("config.zig");
 const skk_mod = @import("skk.zig");
 const skk_view = @import("../ui/skk_view.zig");
+const image_view = @import("../ui/image_view.zig");
 
 /// 1回の描画までに反映する出力の上限。大量の出力の最中でも、入力と描画を止めない
 const pump_limit = 128 * 1024;
@@ -44,6 +45,7 @@ pub const App = struct {
     fonts: grid_view.Fonts,
     font_size: f32,
     router: Router = .{},
+    textures: image_view.Cache,
     skk: skk_mod.Skk,
     pane: ?*Pane = null,
     /// SKK の候補を消してよいか尋ねている
@@ -91,6 +93,7 @@ pub const App = struct {
             .config = config,
             .arena = .init(gpa),
             .fonts = .{ .gpa = gpa },
+            .textures = .{ .gpa = gpa },
             .skk = undefined,
             .font_size = @floatCast(std.math.clamp(config.font.size, min_font_size, max_font_size)),
         };
@@ -122,6 +125,7 @@ pub const App = struct {
         self.skk.saveNow(self.io);
         if (self.pane) |pane| pane.destroy();
         self.skk.deinit();
+        self.textures.deinit();
         im.im_shutdown();
         glfw.glfwDestroyWindow(self.window);
         glfw.glfwTerminate();
@@ -313,6 +317,7 @@ pub const App = struct {
         const reverse = if (self.pane) |pane| pane.vt.modes().reverse else false;
         im.im_rect(0, 0, width, height, color(if (reverse) grid_view.default_fg else grid_view.default_bg));
         if (self.pane) |pane| {
+            self.textures.sweep(&pane.images.layers);
             const pos = pane.vt.cursor();
             const skk = pane.skk.view();
             const typing = pane.skk.enabled and skk_view.active(&skk);
@@ -323,7 +328,16 @@ pub const App = struct {
                 .focused = self.focused,
                 .color = if (pane.skk.enabled) skk_view.cursorColor(&skk) else null,
             } else null;
-            grid_view.draw(&self.fonts, &pane.grid, pane.visibleTop(), padding, padding, reverse, cursor, pane.selectedRange());
+            grid_view.draw(&self.fonts, &pane.grid, pane.visibleTop(), padding, padding, reverse, cursor, pane.selectedRange(), .{
+                .cache = &self.textures,
+                .layer = pane.images.active(&pane.grid),
+                .size = pane.grid.size,
+                .top = pane.visibleTop(),
+                .x = padding,
+                .y = padding,
+                .cell_width = self.fonts.cell_width,
+                .cell_height = self.fonts.cell_height,
+            });
             if (pane.skk.enabled) skk_view.draw(&self.fonts, &skk, self.config.skk.candidate_keys, .{
                 .x = padding,
                 .y = padding,

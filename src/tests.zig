@@ -10,6 +10,9 @@ test {
     _ = @import("app/toml.zig");
     _ = @import("font/font_file.zig");
     if (@import("builtin").os.tag == .windows) _ = @import("font/locate_windows.zig");
+    _ = @import("gfx/kitty_test.zig");
+    _ = @import("gfx/png.zig");
+    _ = @import("gfx/png_test.zig");
     _ = @import("pty/command.zig");
     _ = @import("pty/pty_test.zig");
     _ = @import("skk/dict.zig");
@@ -25,6 +28,7 @@ test {
     _ = @import("vt/key_encoder.zig");
     _ = @import("vt/mouse_encoder.zig");
     _ = @import("vt/parser.zig");
+    _ = @import("vt/splitter.zig");
     _ = @import("vt/state_test.zig");
     _ = @import("vt/width.zig");
 }

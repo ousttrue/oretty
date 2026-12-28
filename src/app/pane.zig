@@ -6,6 +6,7 @@ const pty = @import("../pty/pty.zig");
 const core = @import("../vt/core.zig");
 const Grid = @import("../vt/grid.zig").Grid;
 const key_encoder = @import("../vt/key_encoder.zig");
+const Images = @import("../gfx/images.zig").Images;
 const mouse_encoder = @import("../vt/mouse_encoder.zig");
 const Chord = @import("keymap.zig").Chord;
 const selection_mod = @import("selection.zig");
@@ -31,6 +32,7 @@ pub const Pane = struct {
     shell: *pty.Pty,
     vt: core.VtCore,
     grid: Grid,
+    images: Images,
     size: pty.Size,
     skk: Engine,
     /// 履歴を見ているとき、一番上に見せる行の番号。null なら最新に追従する
@@ -57,6 +59,7 @@ pub const Pane = struct {
             .shell = undefined,
             .vt = .init(gpa, .{ .size = size }, .{ .context = self, .send = receive }),
             .grid = undefined,
+            .images = .init(gpa),
             .size = options.size,
             .skk = .init(gpa, options.skk),
         };
@@ -73,6 +76,7 @@ pub const Pane = struct {
         self.shell.destroy();
         self.skk.deinit();
         self.vt.deinit();
+        self.images.deinit();
         self.grid.deinit();
         self.title.deinit(self.gpa);
         self.gpa.destroy(self);
@@ -80,7 +84,7 @@ pub const Pane = struct {
 
     fn receive(context: *anyopaque, event: core.Event) void {
         const self: *Pane = @ptrCast(@alignCast(context));
-        self.grid.apply(event);
+        self.images.applyTo(&self.grid, event);
         switch (event) {
             .reply => |bytes| self.shell.write(bytes) catch {},
             .bell => self.bell = true,
@@ -92,6 +96,11 @@ pub const Pane = struct {
             },
             else => {},
         }
+    }
+
+    fn sendReply(context: *anyopaque, text: []const u8) void {
+        const self: *Pane = @ptrCast(@alignCast(context));
+        self.shell.write(text) catch {};
     }
 
     fn setTitle(self: *Pane, text: []const u8) void {
@@ -115,7 +124,10 @@ pub const Pane = struct {
         while (done < limit) {
             const n = self.shell.read(&buf);
             if (n == 0) return false;
-            self.vt.write(buf[0..n]);
+            self.images.write(&self.vt, &self.grid, buf[0..n], .{ self.size.cell_width, self.size.cell_height }, .{
+                .context = self,
+                .send = sendReply,
+            });
             self.dirty = true;
             done += n;
         }

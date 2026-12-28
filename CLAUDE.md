@@ -8,7 +8,7 @@ oretty（オレッティ）は、Linux（Wayland）と Windows で動く自作�
 名前は「俺の tty」から。私用なので、自分の使い方に合うことを汎用性より優先する。
 この文書が設計の正とする。実装と食い違ったら、先にここを直す。
 
-**現状（2026-12-28）**: Windows で、1つのウィンドウに1つのシェルが動く（`zig build run`）。3章の構成は予定の形で、まだないのは `tabs` `line_edit` `splitter` `gfx/` `locate_linux`。SKK は P2 の範囲が画面で使える。設定の再読み込みと `--dump-config` もこれから。文字幅は仮の判定、ConPTY は OS 標準のもの。Linux の実行ファイルはまだない。
+**現状（2026-12-28）**: Windows で、1つのウィンドウに1つのシェルが動く（`zig build run`）。3章の構成は予定の形で、まだないのは `tabs` `line_edit` `locate_linux`。SKK は P2 の範囲が画面で使える。Kitty 画像は P3 の範囲を描けるが、OS 標準の ConPTY がデータを捨てるので、Windows のシェルからはまだ出せない。設定の再読み込みと `--dump-config` もこれから。文字幅は仮の判定、ConPTY は OS 標準のもの。Linux の実行ファイルはまだない。
 
 ## 1. 目標
 
@@ -83,11 +83,12 @@ src/
   vt/                 core.zig（境界）, parser.zig, state.zig, width.zig, splitter.zig, grid.zig,
                       line.zig（1行分のセル）, key_encoder.zig, mouse_encoder.zig
   font/               font_file.zig（寸法の読み取り）, locate_linux.zig, locate_windows.zig
-  gfx/                kitty.zig, png.zig, image_layer.zig
+  gfx/                images.zig（ペイン1つ分の画像。文字との順序をそろえる）, kitty.zig（命令の解釈）, png.zig,
+                      image_layer.zig（置き場所と追従）
   skk/                engine.zig, romaji.zig, kana.zig, dict.zig, user_dict.zig,
                       dictionaries.zig（個人とシステムをまとめる）, encoding.zig
   ui/                 imshim.cpp / .h / .zig, imconfig_oretty.h, glfw.zig（使う API の宣言）, grid_view.zig,
-                      box_drawing.zig（罫線とブロック要素）, skk_view.zig
+                      box_drawing.zig（罫線とブロック要素）, image_view.zig（テクスチャ）, skk_view.zig
 third_party/          バージョン固定したソース。監査記録は third_party/AUDIT.md
 ```
 
@@ -181,7 +182,8 @@ Grid の責務:
 
 - 行ごとに、増え続ける**通し行番号**を付ける。画像、選択範囲、検索結果はすべてこの番号で位置を持つ。
 - 画面の最上行からのスクロールだけをスクロールバックに積む。領域内のスクロールと代替画面では積まない。
-- 範囲内のスクロールなどで中身の番号が変わるときは、`Mark`（目印）を一緒に動かす。画像と選択範囲の端は `Mark` で持つ。行がなくなれば失効する。
+- 範囲内のスクロールなどで中身の番号が変わるときは、`Mark`（目印）を一緒に動かす。選択範囲の端は `Mark` で持つ。行がなくなれば失効する。
+  画像は一部だけ見える状態があるので `Mark` を使わず、`image_layer.zig` が同じ規則で行番号を動かし、範囲の端で切り取る。
 - 通常画面と代替画面を別々に持ち、画像もそれぞれに持つ。
 - 行に「次の行へ折り返した」印を付ける。
 - メモリが足りないときは、履歴や属性を諦めて動き続ける。
@@ -443,11 +445,14 @@ APC より前のバイトを VtCore に渡し切ってから画像を処理し�
 | P3 | `a=t,T,p,d,q`、`f=24,32,100`、`t=d`、`m=` 分割、`o=z`、`c,r,x,y,w,h,X,Y,z`、`q=` |
 | P5 | Unicode プレースホルダ（tmux や Neovim 用）、アニメーション |
 
+- `a=f,a,c`（アニメーション）、`U=1`、`P` `Q`（相対配置）には `ENOTSUP` を返す。
+- 大きさはセル単位で持つので、文字を拡大すると画像も拡大される。置いた後のカーソルは画像の最後の行の右隣に進み、右端で止まる。
 - 画像の位置は Grid の通し行番号で持つ（5章）。スクロール、消去、代替画面に追従させる。幅の変更への追従は P5。
 - **安全**: ファイル渡し（`t=f,t,s`）は、出力を表示しただけで手元のファイルを読んだり消したりできるため、初期は拒否する。
-- 1枚の画素数、1回の受信量、総メモリに上限を置く。`o=z` と PNG は展開後の大きさも検査する。
+- 1枚の画素数（一辺 10000、合計 4000万）、1回の受信量（圧縮データで 64 MiB）、総メモリ（画面ごとに 256 MiB）に上限を置く。総メモリを超えたら、置かれていない古い画像から捨てる。`o=z` と PNG は展開後の大きさも検査する。
+- 展開はメインスレッドで行う。3840x2160 の PNG で約160ミリ秒（`ReleaseSafe`）、その間は画面が止まる。困るようなら別スレッドにする。
 
-### ConPTY の制約（2026-12 時点の調査。実機未確認）
+### ConPTY の制約（2026-12 時点の調査。OS 標準が画像データを捨てることだけ、実機で確認済み）
 
 | 経路 | OS 標準 | 同梱する新しい ConPTY |
 |---|---|---|

@@ -23,6 +23,10 @@ float im_font_advance(int font, float size, uint32_t c);
 
 // 色は 0xAABBGGRR
 void im_rect(float x0, float y0, float x1, float y1, uint32_t color);
+// RGBA。失敗したら 0
+uint32_t im_texture_create(int width, int height, const void *pixels);
+void im_texture_destroy(uint32_t texture);
+void im_image(uint32_t texture, float x0, float y0, float x1, float y1, float u0, float v0, float u1, float v1);
 void im_glyph(int font, float size, float x, float y, uint32_t color, uint32_t c);
 
 #ifdef __cplusplus

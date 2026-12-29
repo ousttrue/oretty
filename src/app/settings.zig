@@ -34,6 +34,7 @@ pub fn label(setting: Setting) []const u8 {
         .@"font.size" => "文字の大きさ",
         .@"font.color_emoji" => "絵文字を色付きにする",
         .@"font.line_height" => "行の高さ（倍）",
+        .@"font.icon_scale" => "アイコンの大きさ（倍）",
         .@"padding.left" => "左",
         .@"padding.top" => "上",
         .@"padding.right" => "右",
@@ -100,6 +101,7 @@ fn range(setting: Setting) Range {
     return switch (setting) {
         .@"font.size" => .{ .min = 4, .max = 96 },
         .@"font.line_height" => .{ .min = 0.5, .max = 3, .step = 0.1 },
+        .@"font.icon_scale" => .{ .min = 1, .max = 2, .step = 0.1 },
         .@"padding.left", .@"padding.top", .@"padding.right", .@"padding.bottom" => .{ .min = 0, .max = config_mod.Padding.max },
         .@"terminal.scrollback" => .{ .min = 0, .max = 1_000_000, .step = 1000 },
         .@"terminal.ambiguous_width" => .{ .min = 1, .max = 2 },

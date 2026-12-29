@@ -58,6 +58,8 @@ pub const Fonts = struct {
     /// 絵文字の色付きの字形だけを持つもの
     color: ?Font = null,
     color_emoji: bool = true,
+    /// 右隣が空白のときに、アイコンを広げる倍率
+    icon_scale: f32 = 1,
     /// どのフォントに字形があるか。none はどれにもない
     chosen: std.AutoHashMapUnmanaged(u21, u8) = .empty,
     /// 色付きの字形があるか
@@ -218,21 +220,20 @@ pub const Fonts = struct {
         if (style.bold) im.im_glyph(font.id, size, left + 1, top, color, c);
     }
 
-    /// 内蔵のアイコンは、1セルに収まるように縮めてある。2セルに広げる。縦に長くて広げられなければ false
+    /// 内蔵のアイコンを、1セルに収めた大きさの icon_scale 倍で描く。左端はそのままで、右隣のセルへ広げる。
+    /// 縦に長くて広げられなければ false
     fn drawLargeIcon(self: *Fonts, c: u21, x: f32, y: f32, color: u32) bool {
         const font = self.list.items[self.symbols.?];
-        const available = self.cell_width * 2;
+        const advance = im.im_font_advance(font.id, font.size, c);
+        if (advance <= 0) return false;
+        const fitted = font.size * @min(1, self.cell_width / advance);
         var box = Box.of(font.id, font.size, c);
-        if (box.width() <= 0 or box.height() <= 0) return false;
-        // いっぱいに広げると、次の文字に触れる
-        const scale = @min(1.7, available * 0.85 / box.width(), self.text_height / box.height());
-        const size = @floor(font.size * scale);
-        if (size <= font.size) return false;
+        if (box.height() <= 0) return false;
+        const size = @floor(@min(fitted * self.icon_scale, font.size * self.text_height / box.height()));
+        if (size <= fitted) return false;
         box = .of(font.id, size, c);
-        if (box.width() <= self.cell_width) return false;
-        const left = x + @round((available - box.width()) / 2 - box.x0);
         const top = y + @round((self.cell_height - box.height()) / 2 - box.y0);
-        im.im_glyph(font.id, size, left, top, color, c);
+        im.im_glyph(font.id, size, x, top, color, c);
         return true;
     }
 
@@ -246,10 +247,6 @@ pub const Fonts = struct {
             var box: Box = undefined;
             im.im_glyph_box(font, size, c, &box.x0, &box.y0, &box.x1, &box.y1);
             return box;
-        }
-
-        fn width(self: Box) f32 {
-            return self.x1 - self.x0;
         }
 
         fn height(self: Box) f32 {

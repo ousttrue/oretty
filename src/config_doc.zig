@@ -40,6 +40,7 @@ fn help(setting: Setting) []const u8 {
         .@"font.fallback" => "<code>font.family</code> にない文字を探すフォント。前にあるものを優先する。ここにもなければ、環境の日本語フォント、内蔵のアイコン、絵文字用フォントの順に探す。",
         .@"font.size" => "文字の大きさ（ポイント）。キーで一時的に変えた大きさは保存しない。",
         .@"font.line_height" => "行の高さ。フォントの本来の高さに掛ける。1.2 なら行の間が2割広がり、文字は行の中央に来る。罫線は広げてもつながる。",
+        .@"font.icon_scale" => "Nerd Font のアイコンの大きさ。右隣が空白のときだけ、1文字分の幅に収めた大きさに掛ける。<code>1</code> なら広げない。<code>2</code> で2文字分の幅いっぱいになる。行の高さは超えない。",
         .@"padding.left" => "ペインの左端と文字の間。画面の拡大率が 100% のときの画素数で、拡大率に合わせて広がる。",
         .@"padding.top" => "ペインの上端と文字の間。",
         .@"padding.right" => "ペインの右端と文字の間。1文字に満たない端数も右に空く。",
@@ -88,6 +89,7 @@ fn example(setting: Setting) Value {
         .@"font.fallback" => .{ .list = &.{ "BIZ UDGothic", "MS Gothic" } },
         .@"font.size" => .{ .number = 14 },
         .@"font.line_height" => .{ .number = 1.2 },
+        .@"font.icon_scale" => .{ .number = 1.5 },
         .@"padding.left", .@"padding.top", .@"padding.right", .@"padding.bottom" => .{ .integer = 8 },
         .@"colors.scheme" => .{ .choice = "nord" },
         .@"colors.black" => .{ .color = .{ 0x00, 0x00, 0x00 } },
@@ -129,6 +131,7 @@ fn limits(setting: Setting) ?Limits {
     return switch (setting) {
         .@"font.size" => .{ .min = 4, .max = 200 },
         .@"font.line_height" => .{ .min = 0.5, .max = 3 },
+        .@"font.icon_scale" => .{ .min = 1, .max = 2 },
         .@"padding.left", .@"padding.top", .@"padding.right", .@"padding.bottom" => .{ .min = 0, .max = config_mod.Padding.max },
         .@"terminal.scrollback" => .{ .min = 0, .max = 1_000_000 },
         .@"terminal.ambiguous_width" => .{ .min = 1, .max = 2 },

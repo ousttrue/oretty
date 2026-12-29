@@ -298,6 +298,7 @@ pub const App = struct {
         fonts.symbols = @intCast(fonts.list.items.len - 1);
         for (locate.symbol_families) |family| _ = self.addFont(a, &fonts, family);
         fonts.color_emoji = font.color_emoji;
+        fonts.icon_scale = @floatCast(font.icon_scale);
         return .{ arena, fonts };
     }
 
@@ -383,6 +384,7 @@ pub const App = struct {
             } else |_| self.configNotice("使えるフォントがないので、前のフォントのままです", .{});
         }
         self.fonts.color_emoji = new.font.color_emoji;
+        self.fonts.icon_scale = @floatCast(new.font.icon_scale);
         self.updateColors();
         // 書き換えていなければ、キーで変えた大きさを保つ
         if (old.font.size != new.font.size) {

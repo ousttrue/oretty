@@ -30,6 +30,8 @@ pub const Font = struct {
     size: f64 = 12.0,
     /// 行の高さ。フォントの本来の高さに掛ける
     line_height: f64 = 1.0,
+    /// 右隣が空白のときの、アイコンの大きさ。1セルに収めた大きさに掛ける
+    icon_scale: f64 = 1.3,
     /// 絵文字を色付きで出す。フォントに色のデータがなければ白黒になる
     color_emoji: bool = true,
 };
@@ -368,6 +370,9 @@ pub const Config = struct {
         }
         if (!(self.font.line_height >= 0.5 and self.font.line_height <= 3)) {
             try problems.add(.err, lineOf(root, &.{ "font", "line_height" }), "font.line_height は 0.5 から 3 までです", .{});
+        }
+        if (!(self.font.icon_scale >= 1 and self.font.icon_scale <= 2)) {
+            try problems.add(.err, lineOf(root, &.{ "font", "icon_scale" }), "font.icon_scale は 1 から 2 までです", .{});
         }
         inline for (comptime std.meta.fieldNames(Padding)) |name| {
             if (@field(self.padding, name) > Padding.max) {
@@ -933,6 +938,9 @@ test "誤りがあれば設定を返さず、行番号を示す" {
     try expectProblem(2, "[font]\nfallback = [\"a\", 1]");
     try expectProblem(2, "[font]\nline_height = 0.4");
     try expectProblem(2, "[font]\nline_height = nan");
+    try expectProblem(2, "[font]\nicon_scale = 0.9");
+    try expectProblem(2, "[font]\nicon_scale = 2.1");
+    try expectProblem(2, "[font]\nicon_scale = nan");
     try expectProblem(3, "[padding]\nleft = 0\nbottom = 501");
     for ([_][]const u8{ "ff0000", "#ff000", "#ff00000", "#+f0000", "#ff_000", "red" }) |bad| {
         var buf: [64]u8 = undefined;

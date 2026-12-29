@@ -1,11 +1,11 @@
-//! 罫線とブロック要素（U+2500–259F）、プロンプトの区切りの矢印（U+E0B0–E0B3）を、フォントを使わずに描く。
+//! 罫線とブロック要素（U+2500–259F）、プロンプトの区切り（U+E0B0–E0BF。矢印、半円、斜め）を、フォントを使わずに描く。
 //!
 //! セルの端までぴったり描くので、隣とのあいだに隙間が出ない。
 
 const std = @import("std");
 
 pub fn covers(c: u21) bool {
-    return (c >= 0x2500 and c <= 0x259F) or (c >= 0xE0B0 and c <= 0xE0B3);
+    return (c >= 0x2500 and c <= 0x259F) or (c >= 0xE0B0 and c <= 0xE0BF);
 }
 
 /// 左、右、上、下の線の種類。0 なし、1 細い、2 太い、3 二重。空はここで扱わない文字
@@ -50,10 +50,20 @@ pub fn draw(c: u21, x: f32, y: f32, w: f32, h: f32, sink: anytype) void {
             cell.diagonal(sink, false);
         },
         0x2580...0x259F => cell.block(sink, c),
-        0xE0B0 => cell.triangle(sink, false),
+        0xE0B0 => cell.fill(sink, .arrow, false),
         0xE0B1 => cell.chevron(sink, false),
-        0xE0B2 => cell.triangle(sink, true),
+        0xE0B2 => cell.fill(sink, .arrow, true),
         0xE0B3 => cell.chevron(sink, true),
+        0xE0B4 => cell.fill(sink, .round, false),
+        0xE0B5 => cell.bow(sink, false),
+        0xE0B6 => cell.fill(sink, .round, true),
+        0xE0B7 => cell.bow(sink, true),
+        0xE0B8 => cell.fill(sink, .lower, false),
+        0xE0BA => cell.fill(sink, .lower, true),
+        0xE0BC => cell.fill(sink, .upper, false),
+        0xE0BE => cell.fill(sink, .upper, true),
+        0xE0B9, 0xE0BF => cell.diagonal(sink, false),
+        0xE0BB, 0xE0BD => cell.diagonal(sink, true),
         else => cell.lines(sink, arms[c - 0x2500]),
     }
 }
@@ -191,16 +201,64 @@ const Cell = struct {
         }
     }
 
-    /// 塗った三角。flip なら左向き
-    fn triangle(self: Cell, sink: anytype, flip: bool) void {
+    const Shape = enum {
+        arrow,
+        round,
+        /// 下の辺、上の辺が広い直角三角
+        lower,
+        upper,
+
+        /// 上から v の所での、根元の辺からの幅。どちらも 0 から 1
+        fn extent(self: Shape, v: f32) f32 {
+            const u = @abs(2 * v - 1);
+            return switch (self) {
+                .arrow => 1 - u,
+                .round => @sqrt(@max(0, 1 - u * u)),
+                .lower => v,
+                .upper => 1 - v,
+            };
+        }
+    };
+
+    /// 左の辺を根元にして塗る。flip なら右の辺
+    fn fill(self: Cell, sink: anytype, shape: Shape, flip: bool) void {
         var py: f32 = 0;
         while (py < self.h) : (py += 1) {
-            const extent = self.w * (1 - @abs(2 * (py + 0.5) / self.h - 1));
-            const full = @floor(extent);
+            // 丸の上下は1行で幅が大きく変わるので、行を分けて平均する
+            var extents: [4]f32 = undefined;
+            for (&extents, 0..) |*e, i| {
+                e.* = self.w * shape.extent((py + (@as(f32, @floatFromInt(i)) + 0.5) / 4) / self.h);
+            }
+            const full = @floor(std.mem.min(f32, &extents));
             const y = self.y + py;
             const x0 = if (flip) self.x + self.w - full else self.x;
             if (full > 0) sink.rect(x0, y, x0 + full, y + 1, 1);
-            if (full < self.w) dot(sink, if (flip) x0 - 1 else x0 + full, y, extent - full);
+            var px = full;
+            while (px < self.w) : (px += 1) {
+                var alpha: f32 = 0;
+                for (extents) |e| alpha += std.math.clamp(e - px, 0, 1) / 4;
+                dot(sink, if (flip) self.x + self.w - px - 1 else self.x + px, y, alpha);
+            }
+        }
+    }
+
+    /// 半円の縁だけ
+    fn bow(self: Cell, sink: anytype, flip: bool) void {
+        // 線の太さが切れないように、少し内側に描く
+        const a = self.w - self.t / 2;
+        const b = (self.h - self.t) / 2;
+        var py: f32 = 0;
+        while (py < self.h) : (py += 1) {
+            const my = (py + 0.5 - self.h / 2) / b;
+            var px: f32 = 0;
+            while (px < self.w) : (px += 1) {
+                const mx = (if (flip) self.w - px - 0.5 else px + 0.5) / a;
+                // 楕円までの距離の近似
+                const q = @sqrt(mx * mx + my * my);
+                const slope = @sqrt(mx * mx / (a * a) + my * my / (b * b));
+                if (slope == 0) continue;
+                dot(sink, self.x + px, self.y + py, self.t / 2 + 0.5 - @abs(q - 1) * q / slope);
+            }
         }
     }
 
@@ -386,7 +444,7 @@ test "どの大きさでも、セルからはみ出さない" {
     };
     for ([_][2]f32{ .{ 6, 12 }, .{ 7, 15 }, .{ 11, 22 }, .{ 17, 34 }, .{ 40, 77 } }) |size| {
         var c: u21 = 0x2500;
-        while (c <= 0xE0B3) : (c = if (c == 0x259F) 0xE0B0 else c + 1) {
+        while (c <= 0xE0BF) : (c = if (c == 0x259F) 0xE0B0 else c + 1) {
             var sink: Sink = .{ .w = size[0], .h = size[1] };
             draw(c, 5, 7, size[0], size[1], &sink);
             testing.expect(sink.ok) catch |err| {
@@ -404,6 +462,23 @@ test "矢印は、隣の色と隙間なくつながる" {
     try testing.expect(Canvas.of(0xE0B0).on[Canvas.h / 2][Canvas.w - 2]);
     try testing.expectEqual(1, Canvas.of(0xE0B1).pieces());
     try testing.expectEqual(1, Canvas.of(0xE0B3).pieces());
+}
+
+test "半円と斜めの区切りは、隣の色と隙間なくつながる" {
+    try testing.expect(Canvas.of(0xE0B4).edges()[0] >= Canvas.h - 2);
+    try testing.expect(Canvas.of(0xE0B6).edges()[1] >= Canvas.h - 2);
+    try testing.expect(Canvas.of(0xE0B4).on[Canvas.h / 2][Canvas.w - 1]);
+    try testing.expect(Canvas.of(0xE0B6).on[Canvas.h / 2][0]);
+    try testing.expectEqual(1, Canvas.of(0xE0B5).pieces());
+    try testing.expectEqual(1, Canvas.of(0xE0B7).pieces());
+    // 左下、右下、左上、右上。埋まる角と、空く角
+    for ([_]u21{ 0xE0B8, 0xE0BA, 0xE0BC, 0xE0BE }, 0..) |c, i| {
+        const on = Canvas.of(c).on;
+        const x: usize = if (i & 1 == 0) 0 else Canvas.w - 1;
+        const y: usize = if (i < 2) Canvas.h - 1 else 0;
+        try testing.expect(on[y][x]);
+        try testing.expect(!on[Canvas.h - 1 - y][Canvas.w - 1 - x]);
+    }
 }
 
 test "丸い角は、隣の直線とつながる" {

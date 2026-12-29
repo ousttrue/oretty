@@ -8,7 +8,7 @@ oretty（オレッティ）は、Linux（Wayland）と Windows で動く自作�
 名前は「俺の tty」から。私用なので、自分の使い方に合うことを汎用性より優先する。MIT ライセンスで公開するが、積極的には配らない。
 この文書が設計の正とする。実装と食い違ったら、先にここを直す。
 
-**現状（2026-12-29）**: Windows と Linux（Wayland）で、タブと画面分割を使って複数のシェルが動く（`zig build run`）。SKK は P4 の範囲まで、Kitty 画像は P3 の範囲を使える。Linux は WSL（Ubuntu 24.04）でビルドし、WSLg で動かしただけで、ふつうのデスクトップでの動作は未確認。
+**現状（2026-12-29）**: Windows と Linux（Wayland）で、タブと画面分割を使って複数のシェルが動く（`zig build run`）。SKK は P4 の範囲まで、Kitty 画像は P3 の範囲を使える。Linux は、WSL（Ubuntu 24.04、WSLg）でテストしている。Gentoo の labwc + Noctalia でも、起動とアイコンの登録を確認した。
 
 ## 1. 目標
 
@@ -750,7 +750,7 @@ zig build width-table                          # 文字幅の表を作り直す�
 - Linux 向けのビルドには `wayland-client.h` などのヘッダーが要る（Ubuntu では `libwayland-dev`）。Linux 以外からは、それを写したフォルダを `-Dwayland-headers` で渡す。ライブラリは実行時に読むので、ビルドには要らない。
 - `src/ui/wayland/*-client-protocol*.h` は `tools/wayland_protocols.sh` が作ったもの。手で直さない。GLFW の版を上げたら作り直す。
 - ファズテストは `app/toml` `vt/parser` `vt/state_test` `gfx/kitty_test` `gfx/png_test` `skk/dict` `skk/user_dict` にある。`-Doptimize=ReleaseSafe` を付けないと `pcs_len was zero` で止まる（既定のコード生成が、経路の計測に対応していない）。
-- 未確認: ふつうの Linux デスクトップ（GNOME など）、画面の拡大率が1以外の Wayland。
+- 未確認: GNOME と KDE、画面の拡大率が1以外の Wayland。
 - `zig build` は、配布に添えるライセンス文を `zig-out/licenses/` に置く。依存を足したら、`build.zig` の `installLicenses` と `third_party/LICENSES.md` にも足す。
 - アイコンは `tools/icon.zig` の図形から作り、`src/icon/` に置く。24px 以下は文字が潰れるので、`skk` を ▽ に替えた別の絵にする。
   Windows は exe のリソース（GLFW が `GLFW_ICON` の名前で読む）、ページは `favicon.ico`。Wayland ではアプリから付けられず、`.desktop` を置くと出る（`--xdg-entry`）。

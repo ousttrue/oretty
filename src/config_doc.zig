@@ -145,7 +145,7 @@ fn write(gpa: Allocator, version: []const u8, kind: Kind, w: *Writer) !void {
         \\<a class="home" href="./"><img src="oretty.svg" alt="" width="28" height="28">oretty</a>
         \\<a href="config.html"{s}>設定</a>
         \\<a href="commands.html"{s}>コマンド</a>
-        \\<a href="https://github.com/ousttrue/oretty">GitHub</a>
+        \\<a class="github" href="https://github.com/ousttrue/oretty">GitHub</a>
         \\</header>
         \\<div class="with-toc">
         \\<nav class="toc" aria-label="目次">

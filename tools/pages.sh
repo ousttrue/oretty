@@ -64,7 +64,7 @@ row() { # 名前 ファイル
 <a class="home" href="./" aria-current="page"><img src="oretty.svg" alt="" width="28" height="28">oretty</a>
 <a href="config.html">設定</a>
 <a href="commands.html">コマンド</a>
-<a href="https://github.com/ousttrue/oretty">GitHub</a>
+<a class="github" href="https://github.com/ousttrue/oretty">GitHub</a>
 </header>
 <main>
 <h1><img src="oretty.svg" alt="" width="72" height="72" style="vertical-align: middle"> oretty</h1>

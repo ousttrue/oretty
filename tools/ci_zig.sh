@@ -19,7 +19,7 @@ cd "$RUNNER_TEMP"
 curl -fsSL --retry 3 -o "$file" "https://ziglang.org/download/$version/$file"
 echo "$sum *$file" | sha256sum -c -
 case "$file" in
-*.zip) unzip -q "$file" ;;
+*.zip) "$SYSTEMROOT/System32/tar.exe" -xf "$file" ;; # Git Bash に unzip があるとは限らない
 *) tar -xf "$file" ;;
 esac
 echo "$RUNNER_TEMP/$name" >> "$GITHUB_PATH"

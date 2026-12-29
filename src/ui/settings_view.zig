@@ -39,7 +39,7 @@ pub const Shown = struct {
 
 pub const text_color = 0xFFF0F0F0;
 pub const dim_color = 0xFFB8A8A0;
-const warn_color = 0xFF80C8FF;
+pub const warn_color = 0xFF80C8FF;
 
 /// セル単位の横の位置
 const value_col = 32;
@@ -165,7 +165,7 @@ fn drawField(row: Row, text: []const u8, color: u32, width: f32, editing: bool, 
 }
 
 fn drawFooter(settings: *Settings) void {
-    var text: []const u8 = "変えると、すぐ config.toml に保存します。キーの割り当ては、ファイルで変えます";
+    var text: []const u8 = "変えると、すぐ config.toml に保存します。キーは、コマンドパレットで変えます";
     var color: u32 = dim_color;
     if (settings.message.items.len > 0) {
         text = settings.message.items;

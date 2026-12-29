@@ -114,6 +114,26 @@ pub const Chord = struct {
         }
     }
 
+    /// 設定のキー名として書く
+    pub fn writeToml(self: Chord, writer: *Writer) Writer.Error!void {
+        var buf: [64]u8 = undefined; // 修飾4つと最長のキー名でも足りる
+        try toml.writeString(writer, std.fmt.bufPrint(&buf, "{f}", .{self}) catch unreachable);
+    }
+
+    /// 画面で global に割り当ててよいか。Enter や矢印だけを割り当てると、シェルで使えなくなる
+    pub fn fitsGlobal(self: Chord) bool {
+        if (!self.mods.onlyShiftOrNone()) return true;
+        return switch (self.key) {
+            .char => false,
+            .named => |named| named != .space and (self.mods.shift or isFunction(named)),
+        };
+    }
+
+    fn isFunction(named: Named) bool {
+        const name = @tagName(named);
+        return name.len > 1 and name[0] == 'f' and std.ascii.isDigit(name[1]);
+    }
+
     /// 普通に文字を打つときのキーか。global に割り当てると、その文字が打てなくなる。
     fn typesText(self: Chord) bool {
         if (!self.mods.onlyShiftOrNone()) return false;
@@ -132,6 +152,29 @@ pub const Binding = union(enum) {
     none,
     /// 以降の文脈を飛ばしてシェルへ送る
     pass,
+
+    pub fn eql(a: Binding, b: Binding) bool {
+        if (std.meta.activeTag(a) != std.meta.activeTag(b)) return false;
+        return switch (a) {
+            .action => |action| action == b.action,
+            .send_text => |text| std.mem.eql(u8, text, b.send_text),
+            .none, .pass => true,
+        };
+    }
+
+    /// 設定の値として書く
+    pub fn writeToml(self: Binding, writer: *Writer) Writer.Error!void {
+        switch (self) {
+            .action => |action| try toml.writeString(writer, @tagName(action)),
+            .send_text => |text| {
+                try writer.writeAll("{ action = \"send_text\", text = ");
+                try toml.writeString(writer, text);
+                try writer.writeAll(" }");
+            },
+            .none => try writer.writeAll("\"none\""),
+            .pass => try writer.writeAll("\"pass\""),
+        }
+    }
 };
 
 pub const Keymap = struct {
@@ -168,6 +211,32 @@ pub const Keymap = struct {
         return self.tables.getPtrConst(context).get(chord);
     }
 
+    /// `binding` の文字列は、Keymap より長く残しておくこと
+    pub fn put(self: *Keymap, context: Context, chord: Chord, binding: Binding) Allocator.Error!void {
+        try self.tables.getPtr(context).put(self.arena.allocator(), chord, binding);
+    }
+
+    /// 並びと、global の `pass`（書かないのと同じ）は比べない
+    pub fn sameAs(a: *const Keymap, b: *const Keymap) bool {
+        return a.within(b) and b.within(a);
+    }
+
+    fn within(a: *const Keymap, b: *const Keymap) bool {
+        for (std.enums.values(Context)) |context| {
+            var it = a.iterator(context);
+            while (it.next()) |entry| {
+                if (context == .global and entry.value_ptr.* == .pass) {
+                    const other = b.get(context, entry.key_ptr.*) orelse continue;
+                    if (other != .pass) return false;
+                    continue;
+                }
+                const other = b.get(context, entry.key_ptr.*) orelse return false;
+                if (!other.eql(entry.value_ptr.*)) return false;
+            }
+        }
+        return true;
+    }
+
     /// 画面に出すために、操作に割り当てたキーを1つ探す
     pub fn find(self: *const Keymap, context: Context, action: Action) ?Chord {
         var it = self.tables.getPtrConst(context).iterator();
@@ -198,20 +267,9 @@ pub const Keymap = struct {
             try writer.print("\n[keys.{s}]\n", .{@tagName(context)});
             var it = self.tables.getPtrConst(context).iterator();
             while (it.next()) |entry| {
-                var buf: [64]u8 = undefined; // 修飾4つと最長のキー名でも足りる
-                const name = std.fmt.bufPrint(&buf, "{f}", .{entry.key_ptr.*}) catch unreachable;
-                try toml.writeString(writer, name);
+                try entry.key_ptr.writeToml(writer);
                 try writer.writeAll(" = ");
-                switch (entry.value_ptr.*) {
-                    .action => |action| try toml.writeString(writer, @tagName(action)),
-                    .send_text => |text| {
-                        try writer.writeAll("{ action = \"send_text\", text = ");
-                        try toml.writeString(writer, text);
-                        try writer.writeAll(" }");
-                    },
-                    .none => try writer.writeAll("\"none\""),
-                    .pass => try writer.writeAll("\"pass\""),
-                }
+                try entry.value_ptr.writeToml(writer);
                 try writer.writeByte('\n');
             }
         }

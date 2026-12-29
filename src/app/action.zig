@@ -22,6 +22,8 @@ pub const Context = enum {
     settings,
     /// コマンドパレット
     palette,
+    /// パレットで、割り当てるキーを待っている間
+    key_capture,
     scrollback,
     global,
 };
@@ -62,6 +64,10 @@ pub const Action = enum {
     @"palette.open",
     @"palette.up",
     @"palette.down",
+    @"palette.assign_key",
+
+    @"key_capture.cancel",
+    @"key_capture.clear",
 
     @"settings.open",
     @"settings.close",
@@ -145,6 +151,9 @@ pub const Action = enum {
             .@"palette.open" => "コマンドパレットを開く。開いていれば閉じる",
             .@"palette.up" => "上の操作へ",
             .@"palette.down" => "下の操作へ",
+            .@"palette.assign_key" => "選んだ操作にキーを割り当てる",
+            .@"key_capture.cancel" => "割り当てをやめる",
+            .@"key_capture.clear" => "操作のキーを外す",
             .@"settings.open" => "設定画面を開く。開いていれば閉じる",
             .@"settings.close" => "設定画面を閉じる",
             .@"settings.up" => "上の項目へ",
@@ -206,6 +215,7 @@ pub const Action = enum {
         if (std.mem.startsWith(u8, name, "line_edit.")) return context == .line_edit;
         if (std.mem.startsWith(u8, name, "settings.")) return context == .settings;
         if (std.mem.startsWith(u8, name, "palette.")) return context == .palette;
+        if (std.mem.startsWith(u8, name, "key_capture.")) return context == .key_capture;
         return true;
     }
 

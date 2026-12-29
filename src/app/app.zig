@@ -395,6 +395,8 @@ pub const App = struct {
     fn handlePalette(self: *App, p: *Palette, chord: Chord) void {
         self.dirty = true;
         const keymap = &self.config.keymap;
+        if (p.capturing) return self.capture(p, chord);
+        p.message.clearRetainingCapacity();
         // メモリが足りなければ、そのキーはなかったことにする
         const step = p.editor.press(keymap, chord) catch return;
         self.skk.schedule(glfw.glfwGetTime());
@@ -422,6 +424,7 @@ pub const App = struct {
         switch (action) {
             .@"palette.up" => p.move(false),
             .@"palette.down" => p.move(true),
+            .@"palette.assign_key" => p.capturing = p.chosen() != null,
             .paste => self.perform(.paste), // 欄に入る
             .@"palette.open" => self.closePalette(),
             else => {
@@ -429,6 +432,46 @@ pub const App = struct {
                 self.perform(action);
             },
         }
+    }
+
+    /// 押されたキーを、選んだ操作に割り当てる
+    fn capture(self: *App, p: *Palette, chord: Chord) void {
+        const action = p.chosen() orelse return;
+        const keymap = &self.config.keymap;
+        if (keymap.get(.key_capture, chord)) |binding| if (binding == .action) switch (binding.action) {
+            .@"key_capture.cancel" => {
+                p.capturing = false;
+                return;
+            },
+            .@"key_capture.clear" => return self.assign(p, action, null),
+            else => {},
+        };
+        if (!chord.fitsGlobal()) return; // 使えるキーが押されるまで待つ
+        self.assign(p, action, chord);
+    }
+
+    fn assign(self: *App, p: *Palette, action: Action, chord: ?Chord) void {
+        p.capturing = false;
+        const before = if (chord) |c| self.config.keymap.get(.global, c) else null;
+        if (before) |b| if (b == .action and b.action == .@"palette.open") {
+            return p.say("コマンドパレットを開くキーなので、使えません", .{});
+        };
+        const path = self.watcher.path orelse return p.say("設定ファイルの場所が決まりません", .{});
+        var problems: Problems = .init(self.gpa);
+        defer problems.deinit();
+        const saved = Config.editFile(self.gpa, self.io, path, .{ .key = .{ action, chord } }, &problems) catch |err| {
+            return p.say("保存できません: {s}", .{@errorName(err)});
+        };
+        if (!saved) {
+            for (problems.list.items) |problem| if (problem.severity == .err) return p.say("{s}", .{problem.message});
+            return;
+        }
+        self.stale = true;
+        const c = chord orelse return p.say("キーを外しました", .{});
+        if (before) |b| if (b == .action and b.action != action) {
+            return p.say("{f} を割り当てました。「{s}」からは外れました", .{ c, b.action.description() });
+        };
+        p.say("{f} を割り当てました", .{c});
     }
 
     fn insertPalette(self: *App, p: *Palette, text: []const u8) void {
@@ -559,7 +602,7 @@ pub const App = struct {
         const path = self.watcher.path orelse return s.say("設定ファイルの場所が決まりません", .{});
         var problems: Problems = .init(self.gpa);
         defer problems.deinit();
-        const saved = Config.editFile(self.gpa, self.io, path, c.setting, c.value, &problems) catch |err| {
+        const saved = Config.editFile(self.gpa, self.io, path, .{ .setting = .{ c.setting, c.value } }, &problems) catch |err| {
             return s.say("保存できません: {s}", .{@errorName(err)});
         };
         if (saved) {
@@ -573,7 +616,7 @@ pub const App = struct {
     /// 貼り付けなど、SKK を通さない文字を欄に入れる。欄がなければ false
     fn insertText(self: *App, text: []const u8) bool {
         if (self.palette) |*p| {
-            self.insertPalette(p, text);
+            if (!p.capturing) self.insertPalette(p, text);
             return true;
         }
         if (self.activeSettings()) |s| {
@@ -960,7 +1003,12 @@ pub const App = struct {
         if (self.palette) |*p| if (self.confirming == null) {
             if (listed.clicked) |i| {
                 p.selected = i;
+                p.capturing = false;
                 self.runChosen(p);
+            } else if (listed.assign) |i| {
+                p.selected = i;
+                p.capturing = true;
+                self.unsettle();
             } else if (listed.close) self.closePalette();
         };
     }

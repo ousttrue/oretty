@@ -25,6 +25,10 @@ pub const Palette = struct {
     selected: usize = 0,
     /// 選んだ行が見えるところまで送る
     reveal: bool = true,
+    /// 選んだ操作に割り当てるキーを待っている
+    capturing: bool = false,
+    /// 下に出す知らせ。空なら操作の説明を出す
+    message: std.ArrayList(u8) = .empty,
 
     /// `env` は Palette より長く残しておくこと
     pub fn init(gpa: Allocator, env: *const Env, used: *const Used) Palette {
@@ -35,8 +39,14 @@ pub const Palette = struct {
     }
 
     pub fn deinit(self: *Palette) void {
+        self.message.deinit(self.editor.gpa);
         self.editor.deinit();
         self.* = undefined;
+    }
+
+    pub fn say(self: *Palette, comptime fmt: []const u8, args: anytype) void {
+        self.message.clearRetainingCapacity();
+        self.message.print(self.editor.gpa, fmt, args) catch {};
     }
 
     pub fn matches(self: *const Palette) []const Action {

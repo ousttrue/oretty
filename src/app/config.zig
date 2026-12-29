@@ -12,6 +12,8 @@ const Problems = @import("problems.zig").Problems;
 const Context = @import("action.zig").Context;
 const Keymap = @import("keymap.zig").Keymap;
 const Chord = @import("keymap.zig").Chord;
+const Binding = @import("keymap.zig").Binding;
+const Action = @import("action.zig").Action;
 const romaji = @import("../skk/romaji.zig");
 
 /// エディタの言語サーバーが読む JSON Schema。`config_doc.zig` が作る
@@ -183,8 +185,63 @@ pub const Config = struct {
         return text;
     }
 
-    /// `edit` の結果をファイルに書く。ファイルがなければ作る。false なら、理由が `problems` に入っている
-    pub fn editFile(gpa: Allocator, io: std.Io, path: []const u8, setting: Setting, value: Value, problems: *Problems) !bool {
+    /// `[keys.global]` で、action のキーを chord だけにした `source` を返す。chord が null なら、すべて外す。
+    /// 既定にないキーは行ごと消し、既定のキーは `"pass"` にしてシェルへ届くようにする。null の意味は `edit` と同じ
+    pub fn editKey(gpa: Allocator, source: []const u8, action: Action, chord: ?Chord, problems: *Problems) Allocator.Error!?[]u8 {
+        var expected = try load(gpa, source, problems) orelse return null;
+        defer expected.deinit();
+        problems.clear();
+        var defaults: Keymap = try .load(gpa, null, problems);
+        defer defaults.deinit();
+
+        var changed: std.array_hash_map.Auto(Chord, void) = .empty;
+        defer changed.deinit(gpa);
+        var it = expected.keymap.iterator(.global);
+        while (it.next()) |entry| {
+            if (entry.value_ptr.* == .action and entry.value_ptr.action == action) try changed.put(gpa, entry.key_ptr.*, {});
+        }
+        if (chord) |c| try changed.put(gpa, c, {});
+
+        var text = try gpa.dupe(u8, source);
+        var done = false;
+        defer if (!done) gpa.free(text);
+        for (changed.keys()) |c| {
+            const usual = defaults.get(.global, c);
+            const its_default = if (usual) |b| b == .action and b.action == action else false;
+            const wanted: Binding = if (chord != null and std.meta.eql(chord.?, c))
+                .{ .action = action }
+            else if (its_default) .pass else usual orelse .pass;
+            const remove = if (usual) |u| u.eql(wanted) else wanted == .pass;
+            const next = try rewriteKey(gpa, text, c, wanted, remove);
+            gpa.free(text);
+            text = next;
+            try expected.keymap.put(.global, c, wanted);
+        }
+        var result = try load(gpa, text, problems) orelse return null;
+        defer result.deinit();
+        const right = expected.keymap.sameAs(&result.keymap);
+        // キーのほかは、変わっていないこと
+        var rest = result;
+        rest.keymap = expected.keymap;
+        const a = try expected.toText(gpa);
+        defer gpa.free(a);
+        const b = try rest.toText(gpa);
+        defer gpa.free(b);
+        if (!right or !std.mem.eql(u8, a, b)) {
+            try problems.add(.err, 0, "この書き方の設定ファイルは、ここからは変えられません", .{});
+            return null;
+        }
+        done = true;
+        return text;
+    }
+
+    pub const Edit = union(enum) {
+        setting: struct { Setting, Value },
+        key: struct { Action, ?Chord },
+    };
+
+    /// `edit` か `editKey` の結果をファイルに書く。ファイルがなければ作る。false なら、理由が `problems` に入っている
+    pub fn editFile(gpa: Allocator, io: std.Io, path: []const u8, wanted: Edit, problems: *Problems) !bool {
         const cwd = std.Io.Dir.cwd();
         // シンボリックリンクなら、リンクを残して先のファイルを置き換える
         const target = cwd.realPathFileAlloc(io, path, gpa) catch |err| switch (err) {
@@ -197,7 +254,10 @@ pub const Config = struct {
             else => |e| return e,
         };
         defer gpa.free(source);
-        const text = try edit(gpa, source, setting, value, problems) orelse return false;
+        const text = switch (wanted) {
+            .setting => |e| try edit(gpa, source, e[0], e[1], problems),
+            .key => |e| try editKey(gpa, source, e[0], e[1], problems),
+        } orelse return false;
         defer gpa.free(text);
         if (std.mem.eql(u8, source, text)) return true;
 
@@ -555,34 +615,93 @@ pub fn writeValue(writer: *Writer, value: Value) Writer.Error!void {
 
 /// 位置だけを頼りに書き換える。正しくできたかは、呼び出し側が読み直して確かめる
 fn rewrite(gpa: Allocator, source: []const u8, setting: Setting, value: Value) Allocator.Error![]u8 {
+    var doc = try parseAgain(gpa, source);
+    defer doc.deinit();
+    const table = tableAt(doc.root, &.{sectionOf(setting)});
+    var text: Writer.Allocating = .init(gpa);
+    defer text.deinit();
+    writeValue(&text.writer, value) catch return error.OutOfMemory;
+    const old = if (table) |t| t.get(nameOf(setting)) else null;
+    return rewriteItem(gpa, source, .{
+        .header = sectionOf(setting),
+        .table = table,
+        .name = nameOf(setting),
+        .old = if (old) |v| v.span else null,
+        .text = text.written(),
+        .remove = value.eql(defaultOf(setting)),
+    });
+}
+
+/// `[keys.global]` の1つを書き換える
+fn rewriteKey(gpa: Allocator, source: []const u8, chord: Chord, binding: Binding, remove: bool) Allocator.Error![]u8 {
+    var doc = try parseAgain(gpa, source);
+    defer doc.deinit();
+    const table = tableAt(doc.root, &.{ "keys", "global" });
+    var text: Writer.Allocating = .init(gpa);
+    defer text.deinit();
+    binding.writeToml(&text.writer) catch return error.OutOfMemory;
+    var name: Writer.Allocating = .init(gpa);
+    defer name.deinit();
+    chord.writeToml(&name.writer) catch return error.OutOfMemory;
+    var old: ?toml.Span = null;
+    // 修飾キーの順番が違うなど、別の書き方のこともある
+    if (table) |t| for (t.entries.keys(), t.entries.values()) |key, value| {
+        const its = Chord.parse(key) catch continue;
+        if (std.meta.eql(its, chord)) old = value.span;
+    };
+    return rewriteItem(gpa, source, .{ .header = "keys.global", .table = table, .name = name.written(), .old = old, .text = text.written(), .remove = remove });
+}
+
+fn parseAgain(gpa: Allocator, source: []const u8) Allocator.Error!toml.Document {
     var diag: toml.Diagnostic = .{};
-    var doc = toml.parse(gpa, source, &diag) catch |err| switch (err) {
+    return toml.parse(gpa, source, &diag) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
         error.InvalidToml => unreachable, // 呼び出し側が読めている
     };
-    defer doc.deinit();
-    const table: ?*const toml.Table = if (doc.root.get(sectionOf(setting))) |v| (if (v.data == .table) v.data.table else null) else null;
+}
 
+fn tableAt(root: *const toml.Table, path: []const []const u8) ?*const toml.Table {
+    var table = root;
+    for (path) |name| {
+        const value = table.get(name) orelse return null;
+        if (value.data != .table) return null;
+        table = value.data.table;
+    }
+    return table;
+}
+
+const Item = struct {
+    /// 表がなければ、この見出しで作る
+    header: []const u8,
+    table: ?*const toml.Table,
+    name: []const u8,
+    /// すでに書かれていれば、その位置
+    old: ?toml.Span,
+    text: []const u8,
+    /// 既定に戻すので、行ごと消す。同じ行にほかのものがあれば、消さずに text を書く
+    remove: bool,
+};
+
+fn rewriteItem(gpa: Allocator, source: []const u8, item: Item) Allocator.Error![]u8 {
     var from: usize = source.len;
     var to: usize = source.len;
     var out: Writer.Allocating = .init(gpa);
     defer out.deinit();
     const w = &out.writer;
     const newline = if (std.mem.indexOf(u8, source, "\r\n") != null) "\r\n" else "\n";
-    const old = if (table) |t| if (t.get(nameOf(setting))) |v| v.span else null else null;
     write: {
-        if (old) |span| {
+        if (item.old) |span| {
             from = span.start;
             to = span.end;
-            if (value.eql(defaultOf(setting))) if (wholeLines(source, span)) |lines| {
+            if (item.remove) if (wholeLines(source, span)) |lines| {
                 from, to = lines;
                 break :write;
             };
-            writeValue(w, value) catch return error.OutOfMemory;
+            w.writeAll(item.text) catch return error.OutOfMemory;
             break :write;
         }
-        if (value.eql(defaultOf(setting))) break :write;
-        const body = if (table) |t| t.body else null;
+        if (item.remove) break :write;
+        const body = if (item.table) |t| t.body else null;
         if (body) |start| {
             from = lineEnd(source, start);
             // --init が書いた「#size = 12.0」があれば、その下に置く
@@ -593,8 +712,8 @@ fn rewrite(gpa: Allocator, source: []const u8, setting: Setting, value: Value) A
                 if (line.len > 0 and line[0] == '[') break;
                 // エディタの整形で「# size = 12.0」になっていることもある
                 const comment = std.mem.trimStart(u8, if (line.len > 0 and line[0] == '#') line[1..] else "", " ");
-                if (std.mem.startsWith(u8, comment, nameOf(setting)) and
-                    std.mem.startsWith(u8, std.mem.trimStart(u8, comment[nameOf(setting).len..], " "), "="))
+                if (std.mem.startsWith(u8, comment, item.name) and
+                    std.mem.startsWith(u8, std.mem.trimStart(u8, comment[item.name.len..], " "), "="))
                 {
                     from = end;
                     break;
@@ -605,10 +724,8 @@ fn rewrite(gpa: Allocator, source: []const u8, setting: Setting, value: Value) A
         }
         const starts_line = from == 0 or source[from - 1] == '\n';
         if (!starts_line) w.writeAll(newline) catch return error.OutOfMemory;
-        if (body == null) w.print("{s}[{s}]{s}", .{ if (from == 0) "" else newline, sectionOf(setting), newline }) catch return error.OutOfMemory;
-        w.print("{s} = ", .{nameOf(setting)}) catch return error.OutOfMemory;
-        writeValue(w, value) catch return error.OutOfMemory;
-        w.writeAll(newline) catch return error.OutOfMemory;
+        if (body == null) w.print("{s}[{s}]{s}", .{ if (from == 0) "" else newline, item.header, newline }) catch return error.OutOfMemory;
+        w.print("{s} = {s}{s}", .{ item.name, item.text, newline }) catch return error.OutOfMemory;
     }
     return std.mem.concat(gpa, u8, &.{ source[0..from], out.written(), source[to..] });
 }
@@ -836,6 +953,59 @@ test "1つの項目だけを書き換え、ほかは残す" {
     try expectEdit("", size, .{ .text = "14" }, null);
 }
 
+fn expectKey(source: []const u8, action: Action, chord: ?[]const u8, expected: ?[]const u8) !void {
+    var problems: Problems = .init(testing.allocator);
+    defer problems.deinit();
+    errdefer std.debug.print("入力: {s}\n", .{source});
+    const got = try Config.editKey(testing.allocator, source, action, if (chord) |c| try Chord.parse(c) else null, &problems);
+    defer if (got) |text| testing.allocator.free(text);
+    if (expected) |text| return testing.expectEqualStrings(text, got orelse return error.TestUnexpectedResult);
+    try testing.expectEqual(null, got);
+    try testing.expect(problems.hasErrors());
+}
+
+test "キーを割り当て、外す" {
+    const rename: Action = .@"tab.rename";
+    const close: Action = .@"tab.close"; // 既定は ctrl+shift+w
+    try expectKey("", rename, "f2", "[keys.global]\n\"f2\" = \"tab.rename\"\n");
+    try expectKey("# a\n[keys.global]\n\"f2\" = \"tab.rename\" # b\n\"f3\" = \"copy\"\n", rename, "f4", "# a\n[keys.global]\n\"f4\" = \"tab.rename\"\n\"f2\" = \"pass\" # b\n\"f3\" = \"copy\"\n");
+    // 自分で足したものは消し、既定のものは外す
+    try expectKey("[keys.global]\n\"f2\" = \"tab.rename\"\n", rename, null, "[keys.global]\n");
+    try expectKey("", close, null, "[keys.global]\n\"ctrl+shift+w\" = \"pass\"\n");
+    try expectKey("", close, "f2", "[keys.global]\n\"f2\" = \"tab.close\"\n\"ctrl+shift+w\" = \"pass\"\n");
+    // 既定に戻る
+    try expectKey("[keys.global]\n\"shift+ctrl+w\" = \"pass\"\n\"f2\" = \"tab.close\"\n", close, "ctrl+shift+w", "[keys.global]\n");
+    try expectKey("", close, "ctrl+shift+w", "");
+    // ほかの操作のキーを取り、返す
+    try expectKey("", rename, "ctrl+shift+w", "[keys.global]\n\"ctrl+shift+w\" = \"tab.rename\"\n");
+    try expectKey("[keys.global]\n\"ctrl+shift+w\" = \"tab.rename\"\n", rename, null, "[keys.global]\n");
+    // --init のひな形では、同じキーの行の下。ほかの場面には触らない
+    try expectKey("[keys.global]\n#\"ctrl+shift+w\" = \"tab.close\"\n#x\n[keys.settings]\n\"f2\" = \"settings.up\"\n", close, null, "[keys.global]\n#\"ctrl+shift+w\" = \"tab.close\"\n\"ctrl+shift+w\" = \"pass\"\n#x\n[keys.settings]\n\"f2\" = \"settings.up\"\n");
+    try expectKey("keys.global.f2 = \"copy\"\n", rename, "f3", null);
+    try expectKey("[keys", rename, "f3", null);
+}
+
+test "どの操作も、キーを割り当てて外せる" {
+    for (std.enums.values(Action)) |action| {
+        if (!action.inPalette()) continue;
+        errdefer std.debug.print("{s}\n", .{@tagName(action)});
+        var problems: Problems = .init(testing.allocator);
+        defer problems.deinit();
+        const f9 = try Chord.parse("f9");
+        const one = (try Config.editKey(testing.allocator, "[skk]\n", action, f9, &problems)).?;
+        defer testing.allocator.free(one);
+        var config = (try Config.load(testing.allocator, one, &problems)).?;
+        defer config.deinit();
+        try testing.expectEqual(f9, config.keymap.find(.global, action).?);
+        const none = (try Config.editKey(testing.allocator, one, action, null, &problems)).?;
+        defer testing.allocator.free(none);
+        var after = (try Config.load(testing.allocator, none, &problems)).?;
+        defer after.deinit();
+        try testing.expectEqual(null, after.keymap.find(.global, action));
+        try testing.expectEqual(0, problems.list.items.len);
+    }
+}
+
 test "どの項目も、書き換えて元に戻せる" {
     for (std.enums.values(Setting)) |setting| {
         const changed: Value = switch (defaultOf(setting)) {
@@ -867,9 +1037,9 @@ test "設定ファイルを書き換える" {
     var buf: [256]u8 = undefined;
     const path = try std.fmt.bufPrint(&buf, ".zig-cache/tmp/{s}/new/config.toml", .{&tmp.sub_path});
     for ([_]Value{ .{ .number = 14 }, .{ .number = 15 } }) |value| {
-        try testing.expect(try Config.editFile(testing.allocator, io, path, .@"font.size", value, &problems));
+        try testing.expect(try Config.editFile(testing.allocator, io, path, .{ .setting = .{ .@"font.size", value } }, &problems));
     }
-    try testing.expect(!try Config.editFile(testing.allocator, io, path, .@"font.size", .{ .number = 0 }, &problems));
+    try testing.expect(!try Config.editFile(testing.allocator, io, path, .{ .setting = .{ .@"font.size", .{ .number = 0 } } }, &problems));
     const text = try tmp.dir.readFileAlloc(io, "new/config.toml", testing.allocator, .unlimited);
     defer testing.allocator.free(text);
     try testing.expectEqualStrings("[font]\nsize = 15.0\n", text);
@@ -880,6 +1050,8 @@ fn editAndDiscard(gpa: Allocator) !void {
     defer problems.deinit();
     const text = try Config.edit(gpa, "[font]\nsize = 13\n", .@"font.fallback", .{ .list = &.{"a"} }, &problems);
     gpa.free(text.?);
+    const key = try Config.editKey(gpa, "[font]\nsize = 13\n", .@"tab.close", try Chord.parse("f2"), &problems);
+    gpa.free(key.?);
 }
 
 test "設定ファイルの場所と ~ の展開" {

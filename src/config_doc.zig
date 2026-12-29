@@ -98,6 +98,7 @@ fn contextHelp(context: Context) []const u8 {
         .line_edit => "タブ名、辞書登録、設定画面などの1行入力",
         .settings => "設定画面",
         .palette => "コマンドパレット。文字の編集と決定は <code>line_edit</code>",
+        .key_capture => "コマンドパレットで、割り当てるキーを待っている間",
         .scrollback => "履歴を見ている間",
         .global => "いつでも。修飾キー付きか機能キーに限る",
     };
@@ -226,7 +227,7 @@ fn writeSettings(page: *Page, config: *const Config) !void {
         const key = try std.fmt.allocPrint(arena, "{f}", .{chord});
         try w.writeAll("<li><kbd>");
         try escape(w, key);
-        try w.writeAll("</kbd> で開く設定画面からも変えられる（キーの割り当てと <code>[skk.romaji]</code> を除く）。</li>\n");
+        try w.writeAll("</kbd> で開く設定画面からも変えられる（<code>[skk.romaji]</code> を除く）。いつでも使うキーは、<a href=\"commands.html#palette.assign_key\">コマンドパレット</a>で変えられる。</li>\n");
     }
     try w.writeAll(
         \\</ul>
@@ -386,6 +387,7 @@ const groups = [_]struct { id: []const u8, title: []const u8 }{
     .{ .id = "scroll", .title = "履歴" },
     .{ .id = "app", .title = "更新" },
     .{ .id = "palette", .title = "コマンドパレット" },
+    .{ .id = "key_capture", .title = "キーの割り当て待ち" },
     .{ .id = "settings", .title = "設定画面" },
     .{ .id = "confirm", .title = "はい / いいえの確認" },
     .{ .id = "line_edit", .title = "1行入力" },
@@ -411,6 +413,8 @@ fn detail(action: Action) ?[]const u8 {
         .@"font.reset" => "設定の <a href=\"config.html#font.size\"><code>font.size</code></a> に戻す。",
         .@"app.update" => "1回目は裏でダウンロードし、2回目で確認してから開き直す。シェルはすべて終わるが、タブの配置は戻る。配布しているビルドだけで使える。",
         .@"palette.open" => "文字を打つと、説明と名前の両方から探す。空白で区切ると、すべてを含むものに絞る。最近使ったものが上に出る。",
+        .@"palette.assign_key" => "割り当てたいキーを押すと、設定ファイルの <a href=\"config.html#keys.global\"><code>[keys.global]</code></a> に保存する。それまでのキーは外れる。",
+        .@"key_capture.clear" => "既定のキーは <code>\"pass\"</code> にして、シェルへ届くようにする。",
         .@"settings.open" => "変えるとすぐ反映し、設定ファイルに保存する。",
         .@"skk.toggle" => "切っている間は、SKK のキーもシェルへ届く。既定のキーはない。",
         .@"skk.enter" => "<a href=\"config.html#skk.egg_like_newline\"><code>skk.egg_like_newline</code></a> が <code>true</code> なら、確定だけする。",
@@ -429,7 +433,7 @@ fn detail(action: Action) ?[]const u8 {
 /// キーの横に添える、短い場面の名前。種類だけで分かるなら null
 fn sceneOf(context: Context) ?[]const u8 {
     return switch (context) {
-        .global, .confirm, .line_edit, .settings, .palette => null,
+        .global, .confirm, .line_edit, .settings, .palette, .key_capture => null,
         .scrollback => "履歴を見ている間",
         .@"skk.ascii" => "ascii",
         .@"skk.zenkaku" => "全角英数",

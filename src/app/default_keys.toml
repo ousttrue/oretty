@@ -128,6 +128,12 @@
 "ctrl+p" = "palette.up"
 "down" = "palette.down"
 "ctrl+n" = "palette.down"
+"f2" = "palette.assign_key"
+
+[keys.key_capture]          # ここにあるキーは、画面からは割り当てられない
+"escape" = "key_capture.cancel"
+"delete" = "key_capture.clear"
+"backspace" = "key_capture.clear"
 
 [keys.scrollback]
 "up" = "scroll.line_up"

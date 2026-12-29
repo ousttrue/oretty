@@ -335,3 +335,13 @@ void im_glyph_box(int font, float size, uint32_t c, float *x0, float *y0, float 
 void im_glyph(int font, float size, float x, float y, uint32_t color, uint32_t c) {
     fonts[font]->RenderChar(target, size, ImVec2(x, y), color, c);
 }
+
+void im_glyph_slanted(int font, float size, float x, float y, uint32_t color, uint32_t c, float slant, float pivot) {
+    const int before = target->VtxBuffer.Size;
+    im_glyph(font, size, x, y, color, c);
+    // 1文字は四角1つ。見えない文字なら、頂点は増えない
+    for (int i = before; i < target->VtxBuffer.Size; i++) {
+        ImVec2 &pos = target->VtxBuffer[i].pos;
+        pos.x += (pivot - pos.y) * slant;
+    }
+}

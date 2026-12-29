@@ -62,13 +62,14 @@ pub const sections = [_]Section{
     .{ .id = "sgr", .title = "文字の色と装飾（SGR）", .text = "<p><code>CSI … m</code> で指定する。</p>\n", .head = .{ "番号", "働き" }, .rows = &.{
         .{ "<code>0</code>", "すべて戻す（リンクは残る）" },
         .{ "<code>1</code> <code>2</code> <code>22</code>", "太字、薄い文字、戻す。太字は少しずらして2度描く" },
+        .{ "<code>3</code> <code>23</code>", "イタリック、戻す。斜体のフォントは使わず、字形を傾けて描く。アイコン、罫線、色付きの絵文字は傾けない" },
         .{ "<code>4</code> <code>4:0</code>–<code>4:5</code> <code>21</code> <code>24</code>", "下線（一重、二重、波線、点線、破線）、戻す" },
         .{ "<code>58</code> <code>59</code>", "下線の色、戻す" },
         .{ "<code>7</code> <code>27</code>、<code>8</code> <code>28</code>", "文字と背景の色を入れ替える、文字を隠す" },
         .{ "<code>9</code> <code>29</code>、<code>53</code> <code>55</code>", "取り消し線、上線" },
         .{ "<code>30</code>–<code>37</code> <code>90</code>–<code>97</code>、<code>40</code>–<code>47</code> <code>100</code>–<code>107</code>", "ANSI の16色。<a href=\"config.html#colors.scheme\">配色</a>で変わる" },
         .{ "<code>38</code> <code>48</code> に <code>;5;n</code> か <code>;2;r;g;b</code>", "256色と RGB。<code>:</code> で区切る形（<code>38:2::r:g:b</code>）も使える" },
-        .{ "まだ効かない", "<code>3</code>（イタリック）と <code>5</code> <code>6</code>（点滅）。受け取るが、見た目は変わらない" },
+        .{ "まだ効かない", "<code>5</code> <code>6</code>（点滅）。受け取るが、見た目は変わらない" },
     } },
     .{ .id = "screen", .title = "カーソルと画面", .rows = &.{
         .{ "<code>CSI A B C D E F G H I Z a d e f j k `</code>", "カーソルの移動。タブ位置を含む" },

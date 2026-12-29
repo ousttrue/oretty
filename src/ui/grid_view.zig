@@ -174,7 +174,10 @@ pub const Fonts = struct {
         return self.choose(c) != none;
     }
 
-    pub const Style = struct { bold: bool = false, faint: bool = false, look: EmojiLook = .auto, widen: bool = false };
+    /// 斜体の傾き。約 11 度
+    const italic_slant = 0.2;
+
+    pub const Style = struct { bold: bool = false, italic: bool = false, faint: bool = false, look: EmojiLook = .auto, widen: bool = false };
 
     /// (x, y) はセルの左上。セル cells 個分に収める。widen なら、収まらない字形を右隣のセルまで広げる
     pub fn draw(self: *Fonts, c: u21, x: f32, y: f32, cells: f32, color: u32, style: Style) void {
@@ -216,8 +219,14 @@ pub const Fonts = struct {
             y + @round((self.cell_height - (ascent - im.im_font_descent(font.id, size))) / 2)
         else
             y + self.ascent - @round(ascent);
-        im.im_glyph(font.id, size, left, top, color, c);
-        if (style.bold) im.im_glyph(font.id, size, left + 1, top, color, c);
+        // 太字は、少しずらして2度描く
+        for (0..if (style.bold) 2 else 1) |i_bold| {
+            const shifted = left + @as(f32, @floatFromInt(i_bold));
+            if (style.italic and self.symbols != i) {
+                // 文字の中ほどを軸にして、左右へ同じくらいはみ出させる
+                im.im_glyph_slanted(font.id, size, shifted, top, color, c, italic_slant, y + self.ascent - @round(self.text_ascent * 0.35));
+            } else im.im_glyph(font.id, size, shifted, top, color, c);
+        }
     }
 
     /// 内蔵のアイコンを、1セルに収めた大きさの icon_scale 倍で描く。左端はそのままで、右隣のセルへ広げる。
@@ -515,8 +524,8 @@ pub fn draw(fonts: *Fonts, colors: *const Colors, grid: *const Grid, top: u64, x
                 char = kana;
                 rest = rest[1..];
             };
-            fonts.draw(char, x0, y0, cells, pack(color), .{ .bold = view.pen.bold, .faint = view.pen.faint, .look = .of(view.rest), .widen = widen });
-            for (rest) |c| if (drawsOver(c) and fonts.has(c)) fonts.draw(c, x0, y0, cells, pack(color), .{ .bold = view.pen.bold, .look = .text });
+            fonts.draw(char, x0, y0, cells, pack(color), .{ .bold = view.pen.bold, .italic = view.pen.italic, .faint = view.pen.faint, .look = .of(view.rest), .widen = widen });
+            for (rest) |c| if (drawsOver(c) and fonts.has(c)) fonts.draw(c, x0, y0, cells, pack(color), .{ .bold = view.pen.bold, .italic = view.pen.italic, .look = .text });
         }
     }
 }

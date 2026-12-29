@@ -67,3 +67,4 @@ pub extern fn im_texture_destroy(texture: u32) void;
 pub extern fn im_image(texture: u32, x0: f32, y0: f32, x1: f32, y1: f32, tu0: f32, tv0: f32, tu1: f32, tv1: f32) void;
 pub extern fn im_glyph_box(font: c_int, size: f32, c: u32, x0: *f32, y0: *f32, x1: *f32, y1: *f32) void;
 pub extern fn im_glyph(font: c_int, size: f32, x: f32, y: f32, color: u32, c: u32) void;
+pub extern fn im_glyph_slanted(font: c_int, size: f32, x: f32, y: f32, color: u32, c: u32, slant: f32, pivot: f32) void;

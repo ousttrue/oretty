@@ -112,6 +112,8 @@ void im_image(uint32_t texture, float x0, float y0, float x1, float y1, float u0
 // 字形のある範囲。im_glyph に渡す (x, y) からの画素数
 void im_glyph_box(int font, float size, uint32_t c, float *x0, float *y0, float *x1, float *y1);
 void im_glyph(int font, float size, float x, float y, uint32_t color, uint32_t c);
+// 斜めに傾ける。高さ pivot の所は動かさず、1画素上がるごとに slant 画素だけ右へずらす
+void im_glyph_slanted(int font, float size, float x, float y, uint32_t color, uint32_t c, float slant, float pivot);
 
 #ifdef __cplusplus
 }

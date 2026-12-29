@@ -125,6 +125,7 @@ fn write(gpa: Allocator, version: []const u8, w: *Writer) !void {
         \\<meta charset="utf-8">
         \\<meta name="viewport" content="width=device-width, initial-scale=1">
         \\<title>oretty の設定</title>
+        \\<link rel="icon" href="favicon.ico">
         \\<style>
         \\:root { color-scheme: light dark; }
         \\body { max-width: 52rem; margin: 3rem auto; padding: 0 1rem; font-family: system-ui, sans-serif; line-height: 1.7; }

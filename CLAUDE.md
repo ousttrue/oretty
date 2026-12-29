@@ -78,6 +78,7 @@ XDG の変数が未設定なら `~/.config`、`~/.local/share` を使う。
 build.zig / build.zig.zon
 src/
   main.zig            起動、イベントループ
+  icon/               アイコン。svg と ico は生成物, oretty.rc（Windows の exe に入れる）, oretty.desktop（Linux 用）
   config_doc.zig      設定の説明（HTML）と JSON Schema を作る。ビルドのときだけ動かす
   app/                app.zig（ウィンドウとループ）, pane.zig（シェル1つ分）, selection.zig,
                       tabs.zig（タブの一覧、移動先の選び方、配置の保存）, input_router, action, keymap, default_keys.toml,
@@ -98,7 +99,7 @@ src/
                       color_font.cpp（色付きの絵文字）, box_drawing.zig（罫線とブロック要素）, image_view.zig（テクスチャ）, skk_view.zig,
                       settings_view.zig（設定画面を描く）,
                       wayland/（wayland-scanner が作ったヘッダーと、xkbcommon の必要な分だけの宣言）
-tools/                width_table.zig（文字幅の表を作る）, wayland_protocols.sh（src/ui/wayland を作る）,
+tools/                width_table.zig（文字幅の表を作る）, icon.zig（アイコンを作る）, wayland_protocols.sh（src/ui/wayland を作る）,
                       pages.sh（配布用にまとめる）, ci_zig.sh（GitHub Actions で Zig を入れる）
 .github/workflows/    pages.yml（push のたびにビルドして公開する）
 third_party/          バージョン固定したソース。監査記録は AUDIT.md、配布に添えるライセンスの一覧は LICENSES.md
@@ -637,6 +638,7 @@ zig build -Dtarget=x86_64-windows-gnu
 zig build -Dtarget=x86_64-linux-gnu -Dwayland-headers=<フォルダ>   # Windows から Linux 向け
 
 zig build config-doc                           # 設定の説明と JSON Schema（zig-out/config.*）
+zig build icon                                 # アイコンを作り直す。tools/icon.zig を替えたときだけ
 zig build width-table                          # 文字幅の表を作り直す。third_party/unicode を替えたときだけ
 ```
 
@@ -649,6 +651,8 @@ zig build width-table                          # 文字幅の表を作り直す�
 - ファズテストは `app/toml` `vt/parser` `vt/state_test` `gfx/kitty_test` `gfx/png_test` `skk/dict` `skk/user_dict` にある。`-Doptimize=ReleaseSafe` を付けないと `pcs_len was zero` で止まる（既定のコード生成が、経路の計測に対応していない）。
 - 未確認: ふつうの Linux デスクトップ（GNOME など）、画面の拡大率が1以外の Wayland。
 - `zig build` は、配布に添えるライセンス文を `zig-out/licenses/` に置く。依存を足したら、`build.zig` の `installLicenses` と `third_party/LICENSES.md` にも足す。
+- アイコンは `tools/icon.zig` の図形から作り、`src/icon/` に置く。24px 以下は文字が潰れるので、`skk` を ▽ に替えた別の絵にする。
+  Windows は exe のリソース（GLFW が `GLFW_ICON` の名前で読む）、ページは `favicon.ico`。Wayland ではアプリから付けられず、`.desktop` を置くと出る。
 - 依存はソースを `third_party/` に固定し、ビルド中にダウンロードしない。
 
 ### ビルド済みの公開

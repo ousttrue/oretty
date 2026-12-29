@@ -26,6 +26,8 @@ zig build -Doptimize=ReleaseSafe -Dtarget=x86_64-windows-gnu --prefix "$work/win
 # 設定の説明。ビルドしたものと同じソースから作る
 zig build config-doc --prefix "$work/doc"
 cp "$work/doc/config.html" "$work/doc/config.schema.json" "$out/"
+cp src/icon/oretty.svg "$out/"
+cp src/icon/oretty.ico "$out/favicon.ico"
 
 # 動いている oretty が、新しい版があるかを知るのにも使う
 printf 'oretty %s (%s) %s\n' "$version" "$commit" "$date" > "$out/VERSION.txt"
@@ -53,13 +55,14 @@ row() { # 名前 ファイル
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>oretty</title>
+<link rel="icon" href="favicon.ico">
 <style>
 :root { color-scheme: light dark; }
 body { max-width: 44rem; margin: 3rem auto; padding: 0 1rem; font-family: system-ui, sans-serif; line-height: 1.7; }
 table { border-collapse: collapse; }
 td { padding: .3rem 1rem .3rem 0; }
 </style>
-<h1>oretty</h1>
+<h1><img src="oretty.svg" alt="" width="64" height="64" style="vertical-align: middle"> oretty</h1>
 <p>日本語入力（SKK）を内蔵したターミナルエミュレータ。</p>
 <h2>最新のビルド</h2>
 <p>$version（$commit）、$date</p>

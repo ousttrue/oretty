@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=oretty
+Comment=Terminal emulator with built-in SKK
+Comment[ja]=日本語入力（SKK）を内蔵したターミナル
+Exec=oretty
+Icon=oretty
+Terminal=false
+Categories=System;TerminalEmulator;

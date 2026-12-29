@@ -41,6 +41,15 @@ pub fn build(b: *std.Build) void {
     update.addCopyFileToSource(table.addOutputFileArg("width_table.zig"), "src/vt/width_table.zig");
     b.step("width-table", "文字幅の表 src/vt/width_table.zig を作り直す").dependOn(&update.step);
 
+    const icon = b.addRunArtifact(b.addExecutable(.{
+        .name = "icon",
+        .root_module = b.createModule(.{ .root_source_file = b.path("tools/icon.zig"), .target = b.graph.host }),
+    }));
+    const update_icon = b.addUpdateSourceFiles();
+    update_icon.addCopyFileToSource(icon.addOutputFileArg("oretty.svg"), "src/icon/oretty.svg");
+    update_icon.addCopyFileToSource(icon.addOutputFileArg("oretty.ico"), "src/icon/oretty.ico");
+    b.step("icon", "アイコン src/icon を作り直す").dependOn(&update_icon.step);
+
     const doc = b.addRunArtifact(b.addExecutable(.{
         .name = "config_doc",
         .root_module = b.createModule(.{ .root_source_file = b.path("src/config_doc.zig"), .target = b.graph.host }),
@@ -60,6 +69,11 @@ pub fn build(b: *std.Build) void {
     const update_url = b.option([]const u8, "update-url", "更新を取ってくる場所（末尾の / はなし）。試すときだけ変える") orelse "https://ousttrue.github.io/oretty";
     const exe = addExe(b, target, optimize, wayland_headers, update_url);
     b.installArtifact(exe);
+    if (target.result.os.tag == .linux) {
+        // Wayland のアイコンは、app_id と同じ名前の .desktop から決まる
+        b.installFile("src/icon/oretty.desktop", "share/applications/oretty.desktop");
+        b.installFile("src/icon/oretty.svg", "share/icons/hicolor/scalable/apps/oretty.svg");
+    }
     if (bundled) for ([_][]const u8{ "conpty.dll", "OpenConsole.exe" }) |name| {
         b.installBinFile(b.fmt("third_party/conpty/x64/{s}", .{name}), name);
     };
@@ -129,6 +143,7 @@ fn addExe(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin
     // アイコン用のフォントを埋め込む
     mod.addAnonymousImport("symbols", .{ .root_source_file = b.path("third_party/nerd-fonts/font.zig") });
 
+    if (target.result.os.tag == .windows) mod.addWin32ResourceFile(.{ .file = b.path("src/icon/oretty.rc") });
     mod.addIncludePath(b.path("third_party/glfw/include"));
     const linux = target.result.os.tag == .linux;
     const glfw_root = b.path("third_party/glfw/src");

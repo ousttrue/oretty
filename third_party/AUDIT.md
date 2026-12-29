@@ -76,7 +76,8 @@ ImGui の設定で定義するもの（`src/ui/imconfig_oretty.h`）:
   OFL 1.1（Pomicons、Weather Icons）、Apache 2.0（Material Design）、MIT、Unlicense。
   **配布するなら、出典の一覧と各ライセンス文を添える**。README の表が元になる。
 - `third_party/nerd-fonts/` には Mono 版のフォントと、同じタグの `src/glyphs/` にあるライセンス文を入れた。
-  ライセンス文は git blob ハッシュが一致し、不審な文字や指示文はない。足りない文は `SOURCES.md` に記した。
+  ライセンス文は git blob ハッシュが一致し、不審な文字や指示文はない。そこにない6件は各出典から取り、全文を読んだ（2026-12-29）。
+  分岐前の Devicons だけは、出典にライセンス文がない（`SOURCES.md`）。
 
 ## libvterm（neovim fork）
 

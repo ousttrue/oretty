@@ -123,7 +123,7 @@ third_party/          バージョン固定したソース。監査記録は thi
 | libvterm（neovim fork） | `934bc2fb` | **監査済み・不採用** | 端末の出力だけでメモリを壊せる欠陥を再現した。リポジトリは凍結済み。代わりに自作する（D5） |
 | libghostty-vt | vt-1.1.0 `58deb5fb` | **保留（現状は採用不可）** | 下記 |
 | ConPTY パッケージ | 1.25.261221001 | **監査済み・採用** | Microsoft 配布、MIT。署名とハッシュを確認。実行ファイルなので全部は読めていない |
-| Nerd Fonts（Symbols Only、Mono） | 3.5.1 | **監査済み・採用可** | ハッシュ照合済み。元のアイコン集ごとに別ライセンスがあるので、出典の一覧と各ライセンス文を添える。`third_party/nerd-fonts/SOURCES.md` に、まだ足りない文を記した |
+| Nerd Fonts（Symbols Only、Mono） | 3.5.1 | **監査済み・採用可** | ハッシュ照合済み。元のアイコン集ごとに別ライセンスがあるので、配布には出典の一覧（`third_party/nerd-fonts/SOURCES.md`）と `licenses/` を添える |
 | Unicode の公開データ（文字幅） | 16.0.0 | **監査済み・採用** | Unicode License V3。`EastAsianWidth.txt` と `DerivedGeneralCategory.txt` だけ。実行されるコードはない。同梱の ConPTY と同じ版 |
 | libwayland、libxkbcommon、EGL、fontconfig | OS のもの | 同梱しない | Linux だけ。実行時に OS のものを読み込む。前の3つは GLFW が、fontconfig は `locate_linux.zig` が使う |
 | DDSKK | `e8bf68b2` | 組み込まない | 動作の確認にだけ使う資料。GPL なので、コードや表を写さず動作仕様から書く |

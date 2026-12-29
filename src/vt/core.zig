@@ -71,6 +71,14 @@ pub const Reflowed = struct {
     done: bool = false,
 };
 
+/// 届いたままの作業フォルダ。中身は調べていない
+pub const Reported = union(enum) {
+    /// OSC 7。`file://ホスト名/パス`
+    url: []const u8,
+    /// OSC 9;9。Windows のパス。`"` で囲まれていることがある
+    path: []const u8,
+};
+
 /// スライスは呼び出しの間だけ有効
 pub const Event = union(enum) {
     /// 文字を1つ置く。結合文字が後から届くと、同じ位置にもう一度送る
@@ -90,6 +98,8 @@ pub const Event = union(enum) {
     reply: []const u8,
     /// クリップボードに入れてほしい文字。Base64 のまま届き、正しいとは限らない
     clipboard: []const u8,
+    /// シェルの作業フォルダ
+    cwd: Reported,
     /// この後の文字に付けるリンク。届くのは開いてよい URL だけ。画面を持つ側が、番号を id に書く
     link: struct { url: []const u8, id: *u16 },
     /// 大きさを変える。行を減らすときは、先に各画面を up 行だけ上へ送る。

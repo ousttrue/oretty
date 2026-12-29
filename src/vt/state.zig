@@ -334,6 +334,9 @@ pub const State = struct {
             0, 1, 2 => if (body.len <= max_title and std.unicode.utf8ValidateSlice(body)) {
                 self.emit(.{ .prop = .{ .title = body } });
             },
+            7 => self.emit(.{ .cwd = .{ .url = body } }),
+            // ほかの 9 は、通知や進み具合
+            9 => if (std.mem.startsWith(u8, body, "9;")) self.emit(.{ .cwd = .{ .path = body[2..] } }),
             8 => {
                 const sep = std.mem.indexOfScalar(u8, body, ';') orelse return;
                 const url = body[sep + 1 ..];

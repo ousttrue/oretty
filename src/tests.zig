@@ -14,6 +14,7 @@ test {
     _ = @import("app/line_edit.zig");
     _ = @import("app/palette.zig");
     _ = @import("app/pane.zig");
+    _ = @import("app/cwd.zig");
     _ = @import("app/search.zig");
     _ = @import("app/selection.zig");
     _ = @import("app/settings.zig");

@@ -74,6 +74,22 @@ SKK の辞書がなければ、取ってくるためのコマンドが表示さ�
 ドラッグ（行）、ダブルクリック（単語）、トリプルクリック（行）で選ぶと、コピーモードに入る。右上の札を押すと、行、矩形、文字の順に選び方が変わる。隣のボタンで、コピーして終わるか、やめる。
 マウスを使うアプリの中でも、Shift を押しながらドラッグすれば選べる。
 
+新しいタブと分割は、シェルが作業フォルダを知らせていれば（OSC 7 か OSC 9;9）、今のタブと同じフォルダで開く。fish は何もしなくても知らせる。ほかのシェルでは、次のように設定する。
+
+```sh
+# ~/.bashrc
+PROMPT_COMMAND='printf "\033]7;file://%s%s\033\\" "$HOSTNAME" "${PWD//%/%25}"'"${PROMPT_COMMAND:+;$PROMPT_COMMAND}"
+# ~/.zshrc
+autoload -Uz add-zsh-hook
+oretty_cwd() { printf '\033]7;file://%s%s\033\\' "$HOST" "${PWD//\%/%25}" }
+add-zsh-hook precmd oretty_cwd
+```
+
+```powershell
+# $PROFILE
+function prompt { "$([char]27)]9;9;$($PWD.ProviderPath)$([char]27)\PS $PWD> " }
+```
+
 ## 設定
 
 | | 設定ファイル |

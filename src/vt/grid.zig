@@ -128,7 +128,7 @@ pub const Grid = struct {
                 l.id.* = self.linkId(l.url);
                 return;
             },
-            .bell, .reply, .clipboard => return,
+            .bell, .reply, .clipboard, .cwd => return,
         }
         self.revision +%= 1;
     }

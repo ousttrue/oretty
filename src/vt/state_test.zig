@@ -99,6 +99,9 @@ const Screen = struct {
                 },
                 else => {},
             },
+            .cwd => |cwd| switch (cwd) {
+                inline else => |text| self.log.appendSlice(testing.allocator, text) catch @panic("メモリ不足"),
+            },
             .reply, .clipboard => |bytes| self.log.appendSlice(testing.allocator, bytes) catch @panic("メモリ不足"),
             .resize => |r| {
                 const whole: core.Rect = .{ .top = 0, .left = 0, .bottom = self.size.rows, .right = self.size.cols };
@@ -398,6 +401,18 @@ test "クリップボードへの書き込み" {
     try s.expectReply("YQ==Yg==Yw==");
     // 選択範囲だけ、中身がない、形が違う
     s.write("\x1b]52;p;YQ==\x07\x1b]52;c;\x07\x1b]52;YQ==\x07");
+    try s.expectReply("");
+}
+
+test "作業フォルダ" {
+    const s = try Screen.create(10, 5);
+    defer s.destroy();
+    s.write("\x1b]7;file://pc/a;b\x07");
+    try s.expectReply("file://pc/a;b");
+    s.write("\x1b]9;9;\"C:\\a\"\x1b\\");
+    try s.expectReply("\"C:\\a\"");
+    // 通知と進み具合
+    s.write("\x1b]9;hello\x07\x1b]9;4;1;50\x07");
     try s.expectReply("");
 }
 

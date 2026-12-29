@@ -22,6 +22,7 @@ const wayland = builtin.os.tag == .linux;
 const font_file = @import("../font/font_file.zig");
 const bitmap_glyphs = @import("../font/bitmap_glyphs.zig");
 const mouse_encoder = @import("../vt/mouse_encoder.zig");
+const cwd_mod = @import("cwd.zig");
 const url_mod = @import("url.zig");
 const Place = @import("../vt/grid.zig").Place;
 const config_mod = @import("config.zig");
@@ -101,6 +102,9 @@ pub const App = struct {
     quit: bool = false,
     /// 終わった後に、もう一度起動する
     relaunch: bool = false,
+    /// この機械の名前
+    host: []const u8,
+    host_buf: cwd_mod.HostBuf = undefined,
     updater: update.Updater,
     /// 自分のあるフォルダ
     folder: []const u8,
@@ -206,11 +210,13 @@ pub const App = struct {
             .textures = .{ .gpa = gpa },
             .tabs = .{ .gpa = gpa },
             .skk = undefined,
+            .host = undefined,
             .updater = .{ .gpa = gpa, .io = io, .env = env, .url = @import("build_options").update_url, .wake = glfw.glfwPostEmptyEvent },
             .installed_fonts = .init(gpa),
             .folder = std.fs.path.dirname(exe_path) orelse "",
             .font_size = @floatCast(std.math.clamp(config.font.size, min_font_size, max_font_size)),
         };
+        self.host = cwd_mod.hostName(env, &self.host_buf);
         errdefer self.arena.deinit();
         self.font_arena, self.fonts = try self.loadFonts(&config.font);
         errdefer self.font_arena.deinit();
@@ -783,7 +789,7 @@ pub const App = struct {
         if (!pty.useBundledConpty(self.gpa, self.io, dir)) {
             self.notice("conpty.dll と OpenConsole.exe が oretty.exe の隣にありません。画像は出ません", .{});
         }
-        if (!self.restoreLayout()) self.open(null, .{ .target = 0 });
+        if (!self.restoreLayout()) self.open(null, .{ .target = 0 }, null);
     }
 
     /// 前に終わったときと同じ配置で開く。できなければ false
@@ -795,7 +801,7 @@ pub const App = struct {
         const layout = Layout.parse(text, &saved) orelse return false;
         im.im_layout_load(layout.docks.ptr, layout.docks.len);
         for (layout.tabs) |t| {
-            self.open(t.id, null);
+            self.open(t.id, null, null);
             // 同じ理由で失敗し続けるだけなので、残りは試さない
             const tab = self.tabs.byId(t.id) orelse break;
             Pane.cleanTitle(self.gpa, &tab.name, t.name);
@@ -831,9 +837,9 @@ pub const App = struct {
         if (self.window_path) |path| self.window_size.save(self.io, path) catch {};
     }
 
-    /// シェルを起動して、選ぶ
-    fn open(self: *App, id: ?c_int, place: ?Tab.Place) void {
-        self.tryOpen(id, place) catch |err| self.notice("シェルを起動できません: {s}", .{switch (err) {
+    /// シェルを起動して、選ぶ。cwd はすでにないこともある
+    fn open(self: *App, id: ?c_int, place: ?Tab.Place, cwd: ?[]const u8) void {
+        self.tryOpen(id, place, if (cwd) |path| if (cwd_mod.exists(self.io, path)) path else null else null) catch |err| self.notice("シェルを起動できません: {s}", .{switch (err) {
             error.CommandNotFound => "コマンドが見つかりません",
             error.EmptyCommand => "terminal.shell が空です",
             error.SpawnFailed => "コマンドを実行できません",
@@ -842,7 +848,7 @@ pub const App = struct {
         }});
     }
 
-    fn tryOpen(self: *App, id: ?c_int, place: ?Tab.Place) !void {
+    fn tryOpen(self: *App, id: ?c_int, place: ?Tab.Place, cwd: ?[]const u8) !void {
         var env = try pty.environment(self.gpa, self.env, @import("build_options").version);
         defer env.deinit();
         var command: pty.Command = try .init(self.gpa, self.io, &env, self.config.terminal.shell);
@@ -855,6 +861,8 @@ pub const App = struct {
             .ambiguous_wide = self.config.terminal.ambiguous_width == 2 and pty.supportsAmbiguousWide(),
             .command = &command,
             .env = &env,
+            .cwd = cwd,
+            .host = self.host,
             .wake = .{ .func = wake },
             .fg = self.colors.foreground,
             .bg = self.colors.background,
@@ -870,9 +878,10 @@ pub const App = struct {
         glfw.glfwPostEmptyEvent();
     }
 
-    /// 選んでいるタブと同じ枠か、枠を分けて開く
+    /// 選んでいるタブと同じ枠か、枠を分けて、同じ作業フォルダで開く
     fn openBeside(self: *App, split: ?tabs_mod.Direction) void {
-        self.open(null, .{ .target = if (self.tabs.focused) |tab| tab.id else 0, .split = split });
+        const tab = self.tabs.focused;
+        self.open(null, .{ .target = if (tab) |t| t.id else 0, .split = split }, if (tab) |t| t.pane.cwd else null);
     }
 
     fn focusTab(self: *App, tab: *Tab) void {

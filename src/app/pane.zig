@@ -10,6 +10,7 @@ const width = @import("../vt/width.zig");
 const key_encoder = @import("../vt/key_encoder.zig");
 const Images = @import("../gfx/images.zig").Images;
 const mouse_encoder = @import("../vt/mouse_encoder.zig");
+const cwd_mod = @import("cwd.zig");
 const Chord = @import("keymap.zig").Chord;
 const selection_mod = @import("selection.zig");
 const Selection = selection_mod.Selection;
@@ -24,6 +25,10 @@ pub const Options = struct {
     ambiguous_wide: bool = false,
     command: *const pty.Command,
     env: *const std.process.Environ.Map,
+    /// 始める作業フォルダ。null なら oretty と同じ
+    cwd: ?[]const u8 = null,
+    /// この機械の名前。Pane より長く残すこと
+    host: []const u8,
     wake: pty.Wake,
     fg: [3]u8,
     bg: [3]u8,
@@ -51,6 +56,9 @@ pub const Pane = struct {
     last_report: core.Pos = .{},
     title: std.ArrayList(u8) = .empty,
     title_changed: bool = false,
+    /// シェルが知らせてきた、この機械の作業フォルダ
+    cwd: ?[]u8 = null,
+    host: []const u8,
     bell: bool = false,
     /// アプリがクリップボードに入れてほしい文字。受け取った側が解放する
     clipboard: ?[]u8 = null,
@@ -73,13 +81,14 @@ pub const Pane = struct {
             .images = .init(gpa),
             .size = options.size,
             .skk = .init(gpa, options.skk),
+            .host = options.host,
         };
         errdefer self.vt.deinit();
         self.vt.setCellPixels(options.size.cell_width, options.size.cell_height);
         self.vt.setDefaultColors(options.fg, options.bg);
         self.grid = try .init(gpa, size, options.scrollback);
         errdefer self.grid.deinit();
-        self.shell = try .start(gpa, io, .{ .command = options.command, .env = options.env, .size = options.size, .ambiguous_wide = options.ambiguous_wide }, options.wake);
+        self.shell = try .start(gpa, io, .{ .command = options.command, .env = options.env, .cwd = options.cwd, .size = options.size, .ambiguous_wide = options.ambiguous_wide }, options.wake);
         return self;
     }
 
@@ -90,6 +99,7 @@ pub const Pane = struct {
         self.images.deinit();
         self.grid.deinit();
         self.title.deinit(self.gpa);
+        if (self.cwd) |path| self.gpa.free(path);
         if (self.clipboard) |text| self.gpa.free(text);
         self.gpa.destroy(self);
     }
@@ -107,6 +117,11 @@ pub const Pane = struct {
             .clipboard => |encoded| if (decodeClipboard(self.gpa, encoded)) |text| {
                 if (self.clipboard) |old| self.gpa.free(old);
                 self.clipboard = text;
+            },
+            // ほかの機械のものなら、手元で最後にいた所を残す
+            .cwd => |reported| if (cwd_mod.parse(self.gpa, reported, self.host)) |path| {
+                if (self.cwd) |old| self.gpa.free(old);
+                self.cwd = path;
             },
             .prop => |prop| switch (prop) {
                 .title => |text| self.setTitle(text),

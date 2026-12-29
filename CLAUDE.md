@@ -86,7 +86,7 @@ src/
                       tabs.zig（タブの一覧、移動先の選び方、配置の保存）, input_router, action, keymap, default_keys.toml,
                       config, schemes.zig（選べる配色）, toml, problems, watcher.zig（設定ファイルの変化を知る）,
                       palette.zig（コマンドパレットの中身）, settings.zig（設定画面の中身）, update.zig（最新のビルドへの入れ替え）,
-                      window_size.zig（ウィンドウの大きさの保存）, copy_mode.zig（コピーモード）, search.zig（文字を探す）, url.zig（URL を見つけて開く）, console.zig（コマンドとしての出力）, setup.zig（`--init`）, xdg_entry.zig（`--xdg-entry`）, skk.zig（キーの受け渡し、辞書の読み込みと保存）,
+                      window_size.zig（ウィンドウの大きさの保存）, copy_mode.zig（コピーモード）, search.zig（文字を探す）, url.zig（URL を見つけて開く）, cwd.zig（シェルの作業フォルダを読む）, console.zig（コマンドとしての出力）, setup.zig（`--init`）, xdg_entry.zig（`--xdg-entry`）, skk.zig（キーの受け渡し、辞書の読み込みと保存）,
                       clock.zig（今日の日付）, composer.zig（SKK と1行入力を重ねる。辞書登録もここ）, line_edit.zig（欄の中身）
   pty/                pty.zig（待ち行列とスレッド）, command.zig（シェルと環境変数）, posix.zig, conpty.zig
   vt/                 core.zig（境界）, parser.zig, state.zig, width.zig, width_table.zig（生成物）, splitter.zig, grid.zig,
@@ -199,6 +199,7 @@ pub const Event = union(enum) {
     bell,
     reply: []const u8, // PTY へ返す
     clipboard: []const u8, // Base64 のまま
+    cwd: Reported,         // シェルの作業フォルダ。OSC 7 と OSC 9;9
     link: struct { url: []const u8, id: *u16 }, // 番号は Grid が書く
     resize: struct { size: Size, up_primary: u16, up_alternate: u16, cursor: *Reflowed }, // 縮める前に上へ送る行数と、並べ直した後のカーソル
 };
@@ -515,6 +516,9 @@ jisx0201 = false
 - `tab.rename`（コマンドパレットから）で名前を付けると、シェルのタイトルより優先する。空にすると元に戻る。欄はタブの一番上の行に出す。
 - シェルのタイトル（OSC 0、1、2）は区別せず、どれもタブ名にする。最後に届いたものを使う。ウィンドウのタイトルには、キーを受けるタブの名前を出す。
 - 枠の中のタブが1つなら、タブ名の帯を隠す（名前はウィンドウのタイトルに出る）。タイトルが届いていないタブは「シェル <番号>」と出す。
+- 新しいタブと分割は、今のタブの作業フォルダで開く。シェルが OSC 7（`file://ホスト名/パス`）か OSC 9;9（Windows のパス）で知らせたものを使う（`cwd.zig`）。知らせないシェルと、フォルダがもうないときは、oretty を起動した所で開く。
+  - **この機械のものだけを使う**。OSC 7 のホスト名が違えば（SSH の先）、手元で最後にいた所を残す。OSC 9;9 にはホスト名がないので、Windows でだけ使う。
+  - Windows で使うのは `C:\` の形だけ。`\\server\share` は、開くだけで相手に認証情報を送ることがある。WSL の中のパスも使わない。
 - 引き出して枠の外で離したタブは、浮かせずに戻す。
 - 終了時に配置を保存し、次の起動で同じ枠とタブを、付けた名前で開く。シェルの中身と作業フォルダは戻さない。
   ImGui は誤った配置で止まることがあるので、チェックサムが合わないファイルは使わない。複数の oretty を使うと、最後に終わったものが残る。

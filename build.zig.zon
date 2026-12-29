@@ -1,6 +1,6 @@
 .{
     .name = .oretty,
-    .version = "0.1.0",
+    .version = "0.2.0",
     .fingerprint = 0xf6f81d54af561e45, // 変えると別パッケージ扱いになる
     .minimum_zig_version = "0.17.1",
     .dependencies = .{},

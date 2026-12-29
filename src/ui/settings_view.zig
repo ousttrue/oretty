@@ -240,10 +240,15 @@ pub fn drawEditor(editor: *Composer, config: *const Config, fonts: *Fonts, field
     if (field.width <= 0) return;
     const line = editor.topLine() orelse return;
     const view = editor.top().view();
-    // 欄は行間を広げずに描く
+    // 欄は、設定画面の文字の大きさで、行間を広げずに描く
     const line_height = fonts.line_height;
-    fonts.setLineHeight(1);
-    defer fonts.setLineHeight(line_height);
+    const em = fonts.em;
+    fonts.line_height = 1;
+    fonts.setSize(fonts.panel.em);
+    defer {
+        fonts.line_height = line_height;
+        fonts.setSize(em);
+    }
     // 候補の一覧は、欄の下に出す。入らなければ上に出す
     const y = field.y + @round((field.height - fonts.cell_height) / 2);
     const above = @max(0, @floor(y / fonts.cell_height));

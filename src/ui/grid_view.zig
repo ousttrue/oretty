@@ -70,8 +70,12 @@ pub const Fonts = struct {
     /// 倍率を掛ける前の高さと、文字の下の線の位置
     text_height: f32 = 16,
     text_ascent: f32 = 12,
+    em: f32 = 12,
+    /// 設定画面とパレットの寸法。`setPanelSize` で変える
+    panel: Panel = .{},
 
     const none = 255;
+    const Panel = struct { em: f32 = 12, cell_width: f32 = 8, text_height: f32 = 16 };
     const Font = struct { id: c_int, height_per_em: f32, size: f32 = 16 };
 
     pub fn deinit(self: *Fonts) void {
@@ -124,6 +128,16 @@ pub const Fonts = struct {
         self.text_height = @max(1, self.text_ascent + @ceil(-im.im_font_descent(first.id, first.size)));
         self.setLineHeight(self.line_height);
         self.cell_width = @max(1, @round(im.im_font_advance(first.id, first.size, 'M')));
+        self.em = em;
+    }
+
+    /// ImGui の部品の大きさ。端末の文字の大きさは変えない。描いている途中では呼ばない
+    pub fn setPanelSize(self: *Fonts, em: f32) void {
+        const before = self.em;
+        self.setSize(em);
+        defer self.setSize(before);
+        self.panel = .{ .em = em, .cell_width = self.cell_width, .text_height = self.text_height };
+        const first = self.list.items[0];
         im.im_font_ui(if (self.ui >= 0) self.ui else first.id, first.size);
     }
 

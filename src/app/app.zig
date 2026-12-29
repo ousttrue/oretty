@@ -83,6 +83,8 @@ pub const App = struct {
     font_arena: std.heap.ArenaAllocator,
     fonts: grid_view.Fonts,
     font_size: f32,
+    /// 設定画面とパレットの文字の大きさ。設定画面を開いている間は変えない
+    panel_font_size: f32 = 12,
     router: Router = .{},
     textures: image_view.Cache,
     skk: skk_mod.Skk,
@@ -319,6 +321,9 @@ pub const App = struct {
         glfw.glfwGetWindowContentScale(self.window, &sx, &sy);
         self.fonts.line_height = @floatCast(self.config.font.line_height);
         self.fonts.setSize(self.font_size * 96.0 / 72.0 * sy);
+        // 設定画面で大きさを変えている間に組み直すと、押しているボタンが動いてしまう
+        if (self.settings == null) self.panel_font_size = self.font_size;
+        self.fonts.setPanelSize(self.panel_font_size * 96.0 / 72.0 * sy);
         inline for (comptime std.meta.fieldNames(Margin)) |name| {
             @field(self.margin, name) = @round(@as(f32, @floatFromInt(@field(self.config.padding, name))) * sy);
         }
@@ -581,6 +586,7 @@ pub const App = struct {
         s.deinit();
         self.settings = null;
         self.settings_area = .{};
+        self.applyFontSize();
         // ImGui が、ほかのタブを選ばないようにする
         self.want_focus = self.tabs.focused;
         self.unsettle();
@@ -1069,13 +1075,13 @@ pub const App = struct {
             panel = settings_view.draw(s, self.config, .{
                 .version = self.version orelse "oretty " ++ @import("build_options").version ++ "（自分でビルドしたもの）",
                 .button = if (self.version == null) null else if (self.updater.package != null) "更新して開き直す" else "新しい版を調べる",
-            }, self.fonts.cell_width, self.fonts.text_height);
+            }, self.fonts.panel.cell_width, self.fonts.panel.text_height);
             const a = panel.area;
             self.settings_area = .{ .x = a.x, .y = a.y, .width = a.width, .height = a.height };
         }
         var listed: palette_view.Shown = .{};
         if (self.palette) |*p| {
-            listed = palette_view.draw(p, &self.config.keymap, self.fonts.cell_width, self.fonts.text_height);
+            listed = palette_view.draw(p, &self.config.keymap, self.fonts.panel.cell_width, self.fonts.panel.text_height);
             const a = listed.area;
             self.palette_area = .{ .x = a.x, .y = a.y, .width = a.width, .height = a.height };
         }

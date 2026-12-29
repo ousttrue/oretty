@@ -98,3 +98,19 @@ test "壊れた入力でも落ちない" {
         }
     }
 }
+
+fn fuzzOne(_: void, smith: *testing.Smith) !void {
+    var buf: [8192]u8 = undefined;
+    const source = try unpack(cases[smith.index(cases.len)].png, &buf);
+    for (0..8) |_| {
+        if (smith.eos()) break;
+        source[smith.index(source.len)] = smith.value(u8);
+    }
+    fixCrc(source);
+    const image = png.decode(testing.allocator, source, .{ .side = 300 }) catch return;
+    testing.allocator.free(image.pixels);
+}
+
+test "ファズ" {
+    try testing.fuzz({}, fuzzOne, .{});
+}

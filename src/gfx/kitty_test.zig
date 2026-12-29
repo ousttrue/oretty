@@ -422,6 +422,40 @@ test "幅を変えると、画像は左上の文字と一緒に動く" {
     try f.expectRows(1, 3);
 }
 
+const parts = [_][]const u8{
+    "\x1b_G",                                               "\x1b\\",  "a=T",     "a=p",           "a=d",    "a=t",         ",i=1",        ",i=2",
+    ",s=1,v=1",                                             ",f=24",   ",f=100",  ",m=1",          ",m=0",   ";AAAA",       ";AAAAAA==",   ",c=3",
+    ",r=2",                                                 ",c=4096", ",r=4000", ",X=9,Y=9",      ",x=1",   ",y=4",        ",w=1",        ",d=A",
+    ",d=p",                                                 ",d=r",    ",d=x",    ",z=-5",         ",p=1",   "\x1b[2;4r",   "\x1b[r",      "\x1b[3S",
+    "\x1b[2T",                                              "\x1b[L",  "\x1b[M",  "\n",            "\x1b[H", "\x1b[?1049h", "\x1b[?1049l", "\x1b[2J",
+    "\x1b[3J",
+    "漢",
+    "\x1b[6;9H",                                            ",C=1",    "\x1bc",   ",y=4294967295", ",x=0",   ",o=z",        ",U=1",        ",e=T",
+    "\x1b[38;5;1m\u{10EEEE}\u{305}\u{30D}\u{10EEEE}\x1b[m",
+};
+
+fn checkLayers(f: *Fixture) !void {
+    for (&f.images.layers) |*layer| {
+        var bytes: usize = 0;
+        for (layer.images.items) |image| bytes += image.pixels.len;
+        try testing.expectEqual(bytes, layer.bytes);
+        for (layer.placements.items) |p| {
+            try testing.expect(layer.bySerial(p.serial) != null);
+            try testing.expect(p.cut_top + p.cut_bottom < p.rows);
+            if (image_layer.quad(p, f.grid.firstVisible(), f.grid.size)) |q| {
+                try testing.expect(q.x0 >= 0 and q.y0 >= 0);
+                try testing.expect(q.x1 <= @as(f32, @floatFromInt(f.grid.size.cols)) and q.y1 <= @as(f32, @floatFromInt(f.grid.size.rows)));
+                for (q.uv0 ++ q.uv1) |v| try testing.expect(v >= -0.001 and v <= 1.001);
+            }
+        }
+        for (layer.virtuals.items) |v| {
+            try testing.expect(layer.bySerial(v.serial) != null);
+            const q = v.tile(0, 0, 3, .{ 10, 20 }) orelse continue;
+            for (q.uv0 ++ q.uv1) |x| try testing.expect(x >= -0.001 and x <= 1.001);
+        }
+    }
+}
+
 test "でたらめな命令と制御列でも落ちない" {
     var f: Fixture = undefined;
     try f.init(5);
@@ -429,36 +463,37 @@ test "でたらめな命令と制御列でも落ちない" {
     f.images.layers[0].limit = 5000;
     var prng: std.Random.DefaultPrng = .init(7);
     const random = prng.random();
-    const parts = [_][]const u8{
-        "\x1b_G",    "\x1b\\",  "a=T",     "a=p",           "a=d",    "a=t",         ",i=1",        ",i=2",
-        ",s=1,v=1",  ",f=24",   ",f=100",  ",m=1",          ",m=0",   ";AAAA",       ";AAAAAA==",   ",c=3",
-        ",r=2",      ",c=4096", ",r=4000", ",X=9,Y=9",      ",x=1",   ",y=4",        ",w=1",        ",d=A",
-        ",d=p",      ",d=r",    ",d=x",    ",z=-5",         ",p=1",   "\x1b[2;4r",   "\x1b[r",      "\x1b[3S",
-        "\x1b[2T",   "\x1b[L",  "\x1b[M",  "\n",            "\x1b[H", "\x1b[?1049h", "\x1b[?1049l", "\x1b[2J",
-        "\x1b[3J",
-        "漢",
-        "\x1b[6;9H", ",C=1",    "\x1bc",   ",y=4294967295", ",x=0",   ",o=z",
-    };
     for (0..60_000) |i| {
         if (i % 97 == 0) f.vt.resize(.{ .cols = random.intRangeAtMost(u16, 1, 20), .rows = random.intRangeAtMost(u16, 1, 12) });
         if (random.uintLessThan(u8, 4) == 0) {
             f.write("\x1b\\\x1b_Ga=T,i=1,q=2,s=1,v=1;AAAAAA==\x1b\\");
         }
         f.write(parts[random.uintLessThan(usize, parts.len)]);
-        for (&f.images.layers) |*layer| {
-            var bytes: usize = 0;
-            for (layer.images.items) |image| bytes += image.pixels.len;
-            try testing.expectEqual(bytes, layer.bytes);
-            for (layer.placements.items) |p| {
-                try testing.expect(layer.bySerial(p.serial) != null);
-                try testing.expect(p.cut_top + p.cut_bottom < p.rows);
-                if (image_layer.quad(p, f.grid.firstVisible(), f.grid.size)) |q| {
-                    try testing.expect(q.x0 >= 0 and q.y0 >= 0);
-                    try testing.expect(q.x1 <= @as(f32, @floatFromInt(f.grid.size.cols)) and q.y1 <= @as(f32, @floatFromInt(f.grid.size.rows)));
-                    for (q.uv0 ++ q.uv1) |v| try testing.expect(v >= -0.001 and v <= 1.001);
-                }
-            }
-        }
+        try checkLayers(&f);
         f.out.clearRetainingCapacity();
     }
+}
+
+fn fuzzOne(_: void, smith: *testing.Smith) !void {
+    var f: Fixture = undefined;
+    try f.init(5);
+    defer f.deinit();
+    f.images.layers[0].limit = 5000;
+    // 数を選んだものは、任意のバイト列より奥まで届く
+    for (0..200) |_| {
+        if (smith.eos()) break;
+        switch (smith.valueRangeAtMost(u8, 0, 9)) {
+            0 => f.vt.resize(.{ .cols = smith.valueRangeAtMost(u16, 1, 20), .rows = smith.valueRangeAtMost(u16, 1, 12) }),
+            1 => {
+                var buf: [16]u8 = undefined;
+                f.write(buf[0..smith.slice(&buf)]);
+            },
+            else => f.write(parts[smith.index(parts.len)]),
+        }
+        try checkLayers(&f);
+    }
+}
+
+test "ファズ" {
+    try testing.fuzz({}, fuzzOne, .{});
 }

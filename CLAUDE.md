@@ -8,7 +8,7 @@ oretty（オレッティ）は、Linux（Wayland）と Windows で動く自作�
 名前は「俺の tty」から。私用なので、自分の使い方に合うことを汎用性より優先する。
 この文書が設計の正とする。実装と食い違ったら、先にここを直す。
 
-**現状（2026-12-29）**: Windows と Linux（Wayland）で、タブと画面分割を使って複数のシェルが動く（`zig build run`）。SKK は P4 の範囲まで、Kitty 画像は P3 の範囲を使える。Linux は WSLg で確かめただけで、Linux 上でのビルドと、ふつうのデスクトップでの動作は未確認。
+**現状（2026-12-29）**: Windows と Linux（Wayland）で、タブと画面分割を使って複数のシェルが動く（`zig build run`）。SKK は P4 の範囲まで、Kitty 画像は P3 の範囲を使える。Linux は WSL（Ubuntu 24.04）でビルドし、WSLg で動かしただけで、ふつうのデスクトップでの動作は未確認。
 
 ## 1. 目標
 
@@ -590,7 +590,7 @@ GLFW、ImGui、Nerd Fonts の監査は済み。P1 はすべて始められる。
 ```
 zig build test
 zig build test -Dtest-filter="テーブルの配列"   # 名前に一致するテストだけ
-zig build test --fuzz=200K                      # Linux のみ。Zig 0.17.1 は Windows 未対応
+zig build test --fuzz=100K -Doptimize=ReleaseSafe -Dtest-filter="gfx.png_test.test.ファズ"   # Linux のみ。Zig 0.17.1 は Windows 未対応
 zig fmt --check build.zig build.zig.zon src tools
 
 zig build run
@@ -607,7 +607,8 @@ zig build width-table                          # 文字幅の表を作り直す�
 - Windows から Linux 向けのテストを動かす: `zig test --test-no-exec -target x86_64-linux-gnu -lc src/tests.zig -femit-bin=<出力先>` で作り、WSL で実行する。
 - Linux 向けのビルドには `wayland-client.h` などのヘッダーが要る（Ubuntu では `libwayland-dev`）。Linux 以外からは、それを写したフォルダを `-Dwayland-headers` で渡す。ライブラリは実行時に読むので、ビルドには要らない。
 - `src/ui/wayland/*-client-protocol*.h` は `tools/wayland_protocols.sh` が作ったもの。手で直さない。GLFW の版を上げたら作り直す。
-- 未確認: Linux 上でのビルド（Windows から作ったものだけを試した）、画面の拡大率が1以外の Wayland。
+- ファズテストは `app/toml` `vt/parser` `vt/state_test` `gfx/kitty_test` `gfx/png_test` にある。`-Doptimize=ReleaseSafe` を付けないと `pcs_len was zero` で止まる（既定のコード生成が、経路の計測に対応していない）。
+- 未確認: ふつうの Linux デスクトップ（GNOME など）、画面の拡大率が1以外の Wayland。
 - 依存はソースを `third_party/` に固定し、ビルド中にダウンロードしない。
 
 ## 14. 未決

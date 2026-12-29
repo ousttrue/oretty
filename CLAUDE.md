@@ -101,7 +101,8 @@ src/
                       settings_view.zig（設定画面を描く）,
                       wayland/（wayland-scanner が作ったヘッダーと、xkbcommon の必要な分だけの宣言）
 tools/                width_table.zig（文字幅の表を作る）, icon.zig（アイコンを作る）, wayland_protocols.sh（src/ui/wayland を作る）,
-                      pages.sh（配布用にまとめる）, ci_zig.sh（GitHub Actions で Zig を入れる）
+                      pages.sh（配布用にまとめる）, ci_zig.sh（GitHub Actions で Zig を入れる）,
+                      ci_wait_tests.sh（同じ回のテストが通るのを待つ）
 .github/workflows/    pages.yml（push のたびにビルドして公開する）
 third_party/          バージョン固定したソース。監査記録は AUDIT.md、配布に添えるライセンスの一覧は LICENSES.md
 ```
@@ -644,7 +645,7 @@ zig build icon                                 # アイコンを作り直す。t
 zig build width-table                          # 文字幅の表を作り直す。third_party/unicode を替えたときだけ
 ```
 
-- Windows の `zig build test` は、全テストを OS 標準と同梱の両方の ConPTY で動かす（同梱は環境変数 `ORETTY_TEST_CONPTY` で指定）。
+- Windows の `zig build test` は、全テストを OS 標準の ConPTY で、シェルを動かすテスト（`src/tests_pty.zig`）を同梱の ConPTY でも動かす（環境変数 `ORETTY_TEST_CONPTY` で指定）。
 - テストを持つファイルを足したら `src/tests.zig` に並べる。並べないとテストは動かない。
 - `third_party/` のファイルは書き換えない。監査したコミットと同じ内容であることを保つ。
 - Windows から Linux 向けのテストを動かす: `zig test --test-no-exec -target x86_64-linux-gnu -lc src/tests.zig -femit-bin=<出力先>` で作り、WSL で実行する。
@@ -664,6 +665,7 @@ zig build width-table                          # 文字幅の表を作り直す�
 - 外部のアクションは使わない。使うなら4章の監査が要る。Zig はハッシュを照合してから使う。
 - `VERSION.txt` と `SHA256SUMS.txt`、書庫の名前と中のフォルダ名は、配った oretty が更新に使う。変えると、古い版から更新できなくなる。
 - `gh-pages` は毎回1コミットに作り直す。前のビルドは残らない。古い版が要るときは、タグからビルドする。Release に実行ファイルは添付しない。
+- 待ち時間を減らすため、両 OS 向けのビルドを並べて動かし、テストとも同時に始める。公開の直前に、テストがすべて通ったかを確かめる。テストの OS を増やしたら、`ci_wait_tests.sh` に渡す数も変える。
 - 両 OS 向けを Linux でビルドする。CPU と glibc（2.31）を固定する。指定しないと、ビルドした機械に合わせたものになる。
 - Zig の版を上げたら、`tools/ci_zig.sh` の版とハッシュも替える。
 - まとめる所だけなら、Linux で `sh tools/pages.sh <出力フォルダ>` で試せる。

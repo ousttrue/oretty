@@ -23,8 +23,12 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&b.addRunArtifact(tests).step);
     const bundled = target.result.os.tag == .windows and target.result.cpu.arch == .x86_64;
     if (bundled) {
-        // OS 標準と同梱の、両方の ConPTY で動かす
-        const run = b.addRunArtifact(tests);
+        // 上は OS 標準の ConPTY で動く。シェルを動かすテストは、同梱のものでも動かす
+        const run = b.addRunArtifact(b.addTest(.{
+            .name = "test-pty",
+            .root_module = b.createModule(.{ .root_source_file = b.path("src/tests_pty.zig"), .target = target, .optimize = optimize }),
+            .filters = test_filters,
+        }));
         run.setName("run test (同梱の ConPTY)");
         run.setEnvironmentVariable("ORETTY_TEST_CONPTY", "third_party/conpty/x64");
         test_step.dependOn(&run.step);

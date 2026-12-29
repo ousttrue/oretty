@@ -20,8 +20,13 @@ out=$(cd "$out" && pwd)
 # CPU と glibc を固定する。何も指定しないと、ビルドした機械でしか動かないものになりうる
 mkdir "$work/wayland"
 cp /usr/include/wayland-*.h "$work/wayland/"
-zig build -Doptimize=ReleaseSafe -Dtarget=x86_64-linux-gnu.2.31 -Dwayland-headers="$work/wayland" --prefix "$work/linux/oretty"
-zig build -Doptimize=ReleaseSafe -Dtarget=x86_64-windows-gnu --prefix "$work/windows/oretty"
+# 時間のほとんどがここなので、並べて動かす。どちらかが失敗したら止まる
+zig build -Doptimize=ReleaseSafe -Dtarget=x86_64-linux-gnu.2.31 -Dwayland-headers="$work/wayland" --prefix "$work/linux/oretty" &
+linux=$!
+zig build -Doptimize=ReleaseSafe -Dtarget=x86_64-windows-gnu --prefix "$work/windows/oretty" &
+windows=$!
+wait $linux
+wait $windows
 
 # 設定の説明。ビルドしたものと同じソースから作る
 zig build config-doc --prefix "$work/doc"

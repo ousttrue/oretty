@@ -42,11 +42,12 @@ jobs:
       - name: テスト
         run: zig build test --summary all
 
+  # 待ち時間を減らすため、テストと同時に始める。公開する前に、テストが通るのを待つ
   publish:
-    needs: test
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
+      actions: read # テストの結果を見る
       contents: write # gh-pages に push する
       pages: write # 公開を頼む
     steps:
@@ -62,6 +63,10 @@ jobs:
           sudo apt-get install -qy libwayland-dev
       - name: ビルドしてまとめる
         run: sh tools/pages.sh "$RUNNER_TEMP/site"
+      - name: テストが通るのを待つ
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: sh tools/ci_wait_tests.sh 2
       - name: gh-pages に置く
         env:
           TOKEN: ${{ github.token }}

@@ -100,6 +100,7 @@ function prompt { "$([char]27)]9;9;$($PWD.ProviderPath)$([char]27)\PS $PWD> " }
 `--init` で作ったファイルには、全項目と全キーが既定値のまま、コメントで入っている。行頭の `#` を外して値を変え、保存するとすぐに反映される。
 `Ctrl+,` で設定画面が開く。変えるとすぐ反映され、このファイルに保存される。キーは、コマンドパレットで操作の右のキーを押す（または `F2`）と変えられる。
 全項目の説明は <https://ousttrue.github.io/oretty/config.html>、全操作の説明は <https://ousttrue.github.io/oretty/commands.html> にある。
+対応しているエスケープシーケンスは <https://ousttrue.github.io/oretty/notes.html> にまとめてある。
 tombi や taplo などの言語サーバーでは、先頭に次の行があると補完と検査が使える（`--init` で作ったファイルには入っている。下を1行空ける）。
 
 ```toml

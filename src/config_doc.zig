@@ -1,7 +1,8 @@
-//! 設定とコマンドの説明（HTML）と、エディタ用の JSON Schema を作る。`zig build config-doc` で動かす。
+//! 設定とコマンドの説明、実装ノート（HTML）と、エディタ用の JSON Schema を作る。`zig build config-doc` で動かす。
 //!
 //! 項目、型、既定値、キー、Action は実装から取る。ここに書くのは説明の文だけ。見た目は doc.css。
-//! 引数: 版、出力先（設定の説明、JSON Schema、コマンドの説明）
+//! 実装ノートの中身は notes_doc.zig。
+//! 引数: 版、出力先（設定の説明、JSON Schema、コマンドの説明、実装ノート）
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -16,11 +17,12 @@ const Context = @import("app/action.zig").Context;
 const Action = @import("app/action.zig").Action;
 const Named = @import("app/keymap.zig").Named;
 const settings = @import("app/settings.zig");
+const notes = @import("notes_doc.zig");
 const max_romaji = @import("skk/romaji.zig").max_input;
 
 pub fn main(init: std.process.Init) !void {
     const args = try init.minimal.args.toSlice(init.arena.allocator());
-    if (args.len != 5) return error.Usage;
+    if (args.len != 6) return error.Usage;
     var out: Writer.Allocating = .init(init.gpa);
     defer out.deinit();
     try write(init.gpa, args[1], .settings, &out.writer);
@@ -31,6 +33,9 @@ pub fn main(init: std.process.Init) !void {
     out.clearRetainingCapacity();
     try write(init.gpa, args[1], .commands, &out.writer);
     try std.Io.Dir.cwd().writeFile(init.io, .{ .sub_path = args[4], .data = out.written() });
+    out.clearRetainingCapacity();
+    try write(init.gpa, args[1], .notes, &out.writer);
+    try std.Io.Dir.cwd().writeFile(init.io, .{ .sub_path = args[5], .data = out.written() });
 }
 
 /// 説明。`<code>` だけを使った HTML で書く
@@ -173,7 +178,7 @@ fn typeName(value: Value) []const u8 {
     };
 }
 
-const Kind = enum { settings, commands };
+const Kind = enum { settings, commands, notes };
 
 fn write(gpa: Allocator, version: []const u8, kind: Kind, w: *Writer) !void {
     var arena_state: std.heap.ArenaAllocator = .init(gpa);
@@ -190,8 +195,13 @@ fn write(gpa: Allocator, version: []const u8, kind: Kind, w: *Writer) !void {
     switch (kind) {
         .settings => try writeSettings(&page, &config),
         .commands => try writeCommands(&page, &config),
+        .notes => try writeNotes(&page),
     }
-    const title = if (kind == .settings) "設定" else "コマンド";
+    const title = switch (kind) {
+        .settings => "設定",
+        .commands => "コマンド",
+        .notes => "実装ノート",
+    };
     try w.print(
         \\<!DOCTYPE html>
         \\<html lang="ja">
@@ -204,6 +214,7 @@ fn write(gpa: Allocator, version: []const u8, kind: Kind, w: *Writer) !void {
         \\<a class="home" href="./"><img src="oretty.svg" alt="" width="28" height="28">oretty</a>
         \\<a href="config.html"{s}>設定</a>
         \\<a href="commands.html"{s}>コマンド</a>
+        \\<a href="notes.html"{s}>実装ノート</a>
         \\<a class="github" href="https://github.com/ousttrue/oretty">GitHub</a>
         \\</header>
         \\<div class="with-toc">
@@ -213,6 +224,7 @@ fn write(gpa: Allocator, version: []const u8, kind: Kind, w: *Writer) !void {
         title,
         if (kind == .settings) " aria-current=\"page\"" else "",
         if (kind == .commands) " aria-current=\"page\"" else "",
+        if (kind == .notes) " aria-current=\"page\"" else "",
     });
     try page.writeToc(w);
     try w.print("</nav>\n<main>\n<h1>{s} <small>oretty ", .{title});
@@ -559,6 +571,26 @@ fn writeCommands(page: *Page, config: *const Config) !void {
     }
 }
 
+fn writeNotes(page: *Page) !void {
+    const w = page.w;
+    try w.writeAll(notes.intro);
+    for (notes.sections) |section| {
+        try page.section(section.id, section.title);
+        try w.writeAll(section.text);
+        try w.print("<div class=\"scroll\"><table class=\"notes\">\n<tr><th>{s}</th><th>{s}</th></tr>\n", section.head);
+        for (section.rows) |row| try w.print("<tr><td>{s}</td><td>{s}</td></tr>\n", row);
+        try w.writeAll("</table></div>\n");
+    }
+    try page.section("modes", "モード（DECSET）");
+    try w.writeAll(notes.modes_text);
+    try w.writeAll("<div class=\"scroll\"><table class=\"notes\">\n<tr><th>番号</th><th>働き</th></tr>\n");
+    for (notes.modes) |mode| try w.print("<tr><td><code>{d}</code></td><td>{s}</td></tr>\n", mode);
+    try w.writeAll("</table></div>\n");
+    try w.writeAll(notes.modes_after);
+    try page.section("behavior", "端末としての決めごと");
+    try w.writeAll(notes.behavior);
+}
+
 /// 割り当てられたキーを1行ずつ。同じキーが複数の場面にあれば、まとめる
 fn writeChords(page: *Page, config: *const Config, action: Action) !void {
     const w = page.w;
@@ -826,8 +858,8 @@ test "全項目と全操作が載り、リンク先がある" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    var pages: [2][]const u8 = undefined;
-    for (&pages, [_]Kind{ .settings, .commands }) |*html, kind| {
+    var pages: [3][]const u8 = undefined;
+    for (&pages, [_]Kind{ .settings, .commands, .notes }) |*html, kind| {
         var out: Writer.Allocating = .init(a);
         try write(testing.allocator, "0<1", kind, &out.writer);
         html.* = out.written();
@@ -851,7 +883,10 @@ test "全項目と全操作が載り、リンク先がある" {
         while (links.next()) |rest| {
             const link = rest[0..std.mem.indexOfScalar(u8, rest, '"').?];
             const hash = std.mem.indexOfScalar(u8, link, '#') orelse continue;
-            const target = if (hash == 0) own else if (std.mem.eql(u8, link[0..hash], "config.html")) @as(usize, 0) else 1;
+            const names = [_][]const u8{ "config.html", "commands.html", "notes.html" };
+            const target = if (hash == 0) own else for (names, 0..) |name, i| {
+                if (std.mem.eql(u8, link[0..hash], name)) break i;
+            } else continue;
             try has(a, pages[target], link[hash + 1 ..]);
         }
     }

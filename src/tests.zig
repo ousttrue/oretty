@@ -2,6 +2,7 @@
 
 test {
     _ = @import("config_doc.zig");
+    _ = @import("notes_doc.zig");
     _ = @import("app/action.zig");
     _ = @import("app/clock.zig");
     _ = @import("app/composer.zig");

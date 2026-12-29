@@ -80,7 +80,8 @@ build.zig / build.zig.zon
 src/
   main.zig            起動、イベントループ
   icon/               アイコン。svg と ico は生成物, oretty.rc（Windows の exe に入れる）, oretty.desktop（Linux 用）
-  config_doc.zig      設定とコマンドの説明（HTML）と JSON Schema を作る。ビルドのときだけ動かす
+  config_doc.zig      設定とコマンドの説明、実装ノート（HTML）と JSON Schema を作る。ビルドのときだけ動かす
+  notes_doc.zig       実装ノートの中身
   doc.css             公開するページに共通の見た目
   app/                app.zig（ウィンドウとループ）, pane.zig（シェル1つ分）, selection.zig,
                       tabs.zig（タブの一覧、移動先の選び方、配置の保存）, input_router, action, keymap, default_keys.toml,
@@ -659,6 +660,7 @@ jisx0201 = false
   コマンドパレットが開いている間は、`confirm` → SKK → `line_edit` → `palette` → `global` で終わる。
   SKK が1行入力より先なのは、辞書登録の途中でも▽や▼の `Enter` `Backspace` `Ctrl+G` を SKK が受けるため。SKK が使わなければ次へ回す。
 - 設定の説明（<https://ousttrue.github.io/oretty/config.html>）とコマンドの説明（`commands.html`）は、`config_doc.zig` が公開のたびに実装から作る。項目を足したら、説明と例もここに書く（書かないとビルドできない）。操作の種類（名前の `.` より前）を足したら `groups` にも足す（足さないとテストが落ちる）。
+  実装ノート（`notes.html`）は、対応しているエスケープシーケンスの一覧。中身は `notes_doc.zig` に手で書くので、**制御列への対応を変えたら、ここも直す**。モードの表だけは、実装と食い違うとテストが落ちる。
   同じ所から JSON Schema（`config.schema.json`）も作る。tombi や taplo が、ファイル先頭の `#:schema` から読む。スキーマで表せない検査（キーの重なりなど）は oretty だけが行う。
 - 項目は `config.zig` の `Font` `Padding` `Colors` `Terminal` `Skk` にフィールドを足して増やす。読み取り、知らない項目の検出、`--dump-config` はそこから作られる。
 - `Esc` を割り当てた文脈には、`Ctrl+[` も同じ操作で割り当てる。シェルには、どちらも ESC として届く。
@@ -767,7 +769,7 @@ zig build -Doptimize=ReleaseSafe               # 配布用。zig-out/bin/oretty.
 zig build -Dtarget=x86_64-windows-gnu
 zig build -Dtarget=x86_64-linux-gnu -Dwayland-headers=<フォルダ>   # Windows から Linux 向け
 
-zig build config-doc                           # 設定とコマンドの説明、JSON Schema（zig-out/ に出る）
+zig build config-doc                           # 設定とコマンドの説明、実装ノート、JSON Schema（zig-out/ に出る）
 zig build icon                                 # アイコンを作り直す。tools/icon.zig を替えたときだけ
 zig build width-table                          # 文字幅の表を作り直す。third_party/unicode を替えたときだけ
 ```

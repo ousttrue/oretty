@@ -45,6 +45,7 @@ tr:target { background: color-mix(in srgb, var(--accent) 18%, transparent); }
 .commands td:first-child { width: 15rem; }
 .commands td:last-child { width: 15rem; }
 .commands p { margin: 0; }
+.notes td:first-child { width: 19rem; }
 .setting { margin: 1rem 0; padding: .2rem 1.2rem 1rem; border: 1px solid var(--line); border-radius: .6rem; }
 .setting:target { border-color: var(--accent); }
 .setting h4 { margin: .8rem 0 0; }

@@ -28,7 +28,7 @@ windows=$!
 wait $linux
 wait $windows
 
-# 設定とコマンドの説明。アイコンと見た目も一緒に出る。ビルドしたものと同じソースから作る
+# 設定とコマンドの説明、実装ノート。アイコンと見た目も一緒に出る。ビルドしたものと同じソースから作る
 zig build config-doc --prefix "$work/doc"
 cp "$work/doc/"* "$out/"
 
@@ -64,6 +64,7 @@ row() { # 名前 ファイル
 <a class="home" href="./" aria-current="page"><img src="oretty.svg" alt="" width="28" height="28">oretty</a>
 <a href="config.html">設定</a>
 <a href="commands.html">コマンド</a>
+<a href="notes.html">実装ノート</a>
 <a class="github" href="https://github.com/ousttrue/oretty">GitHub</a>
 </header>
 <main>
@@ -89,6 +90,7 @@ HTML
 <ul>
 <li><a href="config.html">設定</a>: ファイルの場所と書式、全項目、既定のキー</li>
 <li><a href="commands.html">コマンド</a>: 全操作の説明とキー</li>
+<li><a href="notes.html">実装ノート</a>: 対応しているエスケープシーケンスと、端末としての決めごと</li>
 </ul>
 <p>Windows の実行ファイルには署名がないので、初めて起動するときに警告が出ることがある。</p>
 </main>

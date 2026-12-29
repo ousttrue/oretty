@@ -59,8 +59,8 @@ pub fn build(b: *std.Build) void {
         .root_module = b.createModule(.{ .root_source_file = b.path("src/config_doc.zig"), .target = b.graph.host }),
     }));
     doc.addArg(@import("build.zig.zon").version);
-    const doc_step = b.step("config-doc", "設定とコマンドの説明 config.html、commands.html と、JSON Schema を作る");
-    for ([_][]const u8{ "config.html", "config.schema.json", "commands.html" }) |name| {
+    const doc_step = b.step("config-doc", "設定とコマンドの説明 config.html、commands.html、実装ノート notes.html と、JSON Schema を作る");
+    for ([_][]const u8{ "config.html", "config.schema.json", "commands.html", "notes.html" }) |name| {
         doc_step.dependOn(&b.addInstallFile(doc.addOutputFileArg(name), name).step);
     }
 

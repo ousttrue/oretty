@@ -669,3 +669,40 @@ test "でたらめな操作の後も、書いて読み直すと同じになる" 
     try reloaded.write(testing.allocator, &second.writer);
     try testing.expectEqualStrings(first.written(), second.written());
 }
+
+/// 壊れたファイルに操作を重ねても、書いて読み直すと同じになること。違えば、保存のたびに中身が変わっていく。
+fn fuzzOne(_: void, smith: *testing.Smith) !void {
+    const gpa = testing.allocator;
+    var buf: [1024]u8 = undefined;
+    const text = encoding.toUtf8Alloc(gpa, dict.fuzzSource(smith, &buf)) catch |err| switch (err) {
+        error.UnsupportedEncoding => return,
+        else => |e| return e,
+    };
+    defer gpa.free(text);
+    var user: UserDict = try .init(gpa, "unused");
+    defer user.deinit();
+    try user.state.load(text);
+    for (0..8) |_| {
+        if (smith.eos()) break;
+        var fields: [4][]const u8 = undefined;
+        for (&fields) |*field| field.* = dict.fuzz_parts[smith.index(dict.fuzz_parts.len)];
+        const query: Query = if (smith.value(bool)) nasi(fields[0]) else ari(fields[0], fields[1]);
+        const candidate: Candidate = .{ .word = fields[2], .annotation = fields[3] };
+        if (smith.value(bool)) try user.learn(query, candidate) else try user.purge(query, candidate);
+    }
+
+    var first: Writer.Allocating = .init(gpa);
+    defer first.deinit();
+    try user.state.write(gpa, &first.writer);
+    var reloaded: State = .{ .arena = .init(gpa) };
+    defer reloaded.arena.deinit();
+    try reloaded.load(first.written());
+    var second: Writer.Allocating = .init(gpa);
+    defer second.deinit();
+    try reloaded.write(gpa, &second.writer);
+    try testing.expectEqualStrings(first.written(), second.written());
+}
+
+test "ファズ" {
+    try testing.fuzz({}, fuzzOne, .{});
+}

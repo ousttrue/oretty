@@ -607,7 +607,7 @@ zig build width-table                          # 文字幅の表を作り直す�
 - Windows から Linux 向けのテストを動かす: `zig test --test-no-exec -target x86_64-linux-gnu -lc src/tests.zig -femit-bin=<出力先>` で作り、WSL で実行する。
 - Linux 向けのビルドには `wayland-client.h` などのヘッダーが要る（Ubuntu では `libwayland-dev`）。Linux 以外からは、それを写したフォルダを `-Dwayland-headers` で渡す。ライブラリは実行時に読むので、ビルドには要らない。
 - `src/ui/wayland/*-client-protocol*.h` は `tools/wayland_protocols.sh` が作ったもの。手で直さない。GLFW の版を上げたら作り直す。
-- ファズテストは `app/toml` `vt/parser` `vt/state_test` `gfx/kitty_test` `gfx/png_test` にある。`-Doptimize=ReleaseSafe` を付けないと `pcs_len was zero` で止まる（既定のコード生成が、経路の計測に対応していない）。
+- ファズテストは `app/toml` `vt/parser` `vt/state_test` `gfx/kitty_test` `gfx/png_test` `skk/dict` `skk/user_dict` にある。`-Doptimize=ReleaseSafe` を付けないと `pcs_len was zero` で止まる（既定のコード生成が、経路の計測に対応していない）。
 - 未確認: ふつうの Linux デスクトップ（GNOME など）、画面の拡大率が1以外の Wayland。
 - 依存はソースを `third_party/` に固定し、ビルド中にダウンロードしない。
 

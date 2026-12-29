@@ -508,3 +508,62 @@ test "途中で切れた辞書や壊れた辞書でも落ちない" {
         try parseAndSearch(testing.allocator, &buf);
     }
 }
+
+/// 組み合わせると、任意のバイト列より奥まで届く
+pub const fuzz_parts = [_][]const u8{
+    okuri_ari_header ++ "\n", okuri_nasi_header ++ "\n",
+    "かk /",
+    "かんじ /",
+    "a /",
+    "書",
+    "漢字",
+    "\n",                     "\r",
+    "/",                      ";",
+    "[",                      "]",
+    "[く/",
+    "]/",                     " ",
+    "(",                      ")",
+    "\"",                     "\\",
+    "(concat \"",             "\\057",
+    "\\012",                  "\\377",
+    "\")",                    "(x-y)",
+    "\u{FEFF}",               "\t",
+    "\x00",                   "\x1b",
+    "\xa4",                   "\x8f",
+};
+
+/// `buf` に収まるだけ部品を並べる。
+pub fn fuzzSource(smith: *testing.Smith, buf: []u8) []const u8 {
+    var out: std.ArrayList(u8) = .initBuffer(buf);
+    while (!smith.eos()) {
+        out.appendSliceBounded(fuzz_parts[smith.index(fuzz_parts.len)]) catch break;
+    }
+    return out.items;
+}
+
+fn fuzzOne(_: void, smith: *testing.Smith) !void {
+    var buf: [1024]u8 = undefined;
+    var dict = Dict.parse(testing.allocator, fuzzSource(smith, &buf)) catch |err| switch (err) {
+        error.UnsupportedEncoding => return,
+        else => |e| return e,
+    };
+    defer dict.deinit(testing.allocator);
+    var candidates: Candidates = .init(testing.allocator);
+    defer candidates.deinit();
+    try dict.search(.{ .section = .okuri_ari, .midashi = "かk", .okuri = "く" }, &candidates);
+    try dict.search(.{ .section = .okuri_nasi, .midashi = "かんじ" }, &candidates);
+    try dict.search(.{ .section = .okuri_nasi, .midashi = "a" }, &candidates);
+    for (candidates.items(), 0..) |c, i| {
+        // 確定するとシェルへ送られるので、制御文字を通さない
+        try testing.expect(c.word.len > 0);
+        for ([_][]const u8{ c.word, c.annotation }) |text| {
+            try testing.expect(std.unicode.utf8ValidateSlice(text));
+            for (text) |b| try testing.expect(!std.ascii.isControl(b));
+        }
+        for (candidates.items()[0..i]) |other| try testing.expect(!std.mem.eql(u8, c.word, other.word));
+    }
+}
+
+test "ファズ" {
+    try testing.fuzz({}, fuzzOne, .{});
+}

@@ -56,6 +56,8 @@ pub const Pane = struct {
     last_report: core.Pos = .{},
     title: std.ArrayList(u8) = .empty,
     title_changed: bool = false,
+    /// アプリが積んだ題名。新しいものが後ろ
+    titles: std.ArrayList([]u8) = .empty,
     /// シェルが知らせてきた、この機械の作業フォルダ
     cwd: ?[]u8 = null,
     host: []const u8,
@@ -66,6 +68,7 @@ pub const Pane = struct {
     dirty: bool = true,
 
     pub const max_title = 256;
+    const max_titles = 16;
 
     pub fn create(gpa: Allocator, io: std.Io, options: Options) pty.StartError!*Pane {
         const self = try gpa.create(Pane);
@@ -99,6 +102,8 @@ pub const Pane = struct {
         self.images.deinit();
         self.grid.deinit();
         self.title.deinit(self.gpa);
+        for (self.titles.items) |old| self.gpa.free(old);
+        self.titles.deinit(self.gpa);
         if (self.cwd) |path| self.gpa.free(path);
         if (self.clipboard) |text| self.gpa.free(text);
         self.gpa.destroy(self);
@@ -125,6 +130,8 @@ pub const Pane = struct {
             },
             .prop => |prop| switch (prop) {
                 .title => |text| self.setTitle(text),
+                .title_push => self.pushTitle(),
+                .title_pop => self.popTitle(),
                 .cursor_shape => |shape| self.cursor_shape = shape,
                 .alt_screen => self.top = null,
                 else => {},
@@ -164,6 +171,43 @@ pub const Pane = struct {
     fn setTitle(self: *Pane, text: []const u8) void {
         cleanTitle(self.gpa, &self.title, text);
         self.title_changed = true;
+    }
+
+    /// 積みすぎたら、古いものから捨てる
+    fn pushTitle(self: *Pane) void {
+        if (self.titles.items.len == max_titles) self.gpa.free(self.titles.orderedRemove(0));
+        const copy = self.gpa.dupe(u8, self.title.items) catch return;
+        self.titles.append(self.gpa, copy) catch self.gpa.free(copy);
+    }
+
+    fn popTitle(self: *Pane) void {
+        const old = self.titles.pop() orelse return;
+        defer self.gpa.free(old);
+        self.setTitle(old);
+    }
+
+    test popTitle {
+        const testing = std.testing;
+        var self: Pane = undefined;
+        self.gpa = testing.allocator;
+        self.title = .empty;
+        self.titles = .empty;
+        defer self.title.deinit(self.gpa);
+        defer self.titles.deinit(self.gpa);
+        self.pushTitle(); // まだ題名がない
+        self.setTitle("shell");
+        self.pushTitle();
+        self.setTitle("vim");
+        self.popTitle();
+        try testing.expectEqualStrings("shell", self.title.items);
+        self.popTitle();
+        try testing.expectEqualStrings("", self.title.items);
+        self.setTitle("a");
+        self.popTitle(); // 積んでいなければ、そのまま
+        try testing.expectEqualStrings("a", self.title.items);
+        for (0..max_titles + 5) |_| self.pushTitle();
+        try testing.expectEqual(max_titles, self.titles.items.len);
+        for (0..max_titles) |_| self.popTitle();
     }
 
     /// タブ名に使える文字だけを、out に入れる

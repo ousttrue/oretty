@@ -97,6 +97,8 @@ const Screen = struct {
                     self.title.clearRetainingCapacity();
                     self.title.appendSlice(testing.allocator, t) catch @panic("メモリ不足");
                 },
+                .title_push => self.log.append(testing.allocator, '+') catch @panic("メモリ不足"),
+                .title_pop => self.log.append(testing.allocator, '-') catch @panic("メモリ不足"),
                 else => {},
             },
             .cwd => |cwd| switch (cwd) {
@@ -401,6 +403,15 @@ test "クリップボードへの書き込み" {
     try s.expectReply("YQ==Yg==Yw==");
     // 選択範囲だけ、中身がない、形が違う
     s.write("\x1b]52;p;YQ==\x07\x1b]52;c;\x07\x1b]52;YQ==\x07");
+    try s.expectReply("");
+}
+
+test "題名を積む、戻す" {
+    const s = try Screen.create(10, 5);
+    defer s.destroy();
+    s.write("\x1b[22;0t\x1b[23;0t\x1b[22t\x1b[22;2t\x1b[23;1t");
+    try s.expectReply("+-++-");
+    s.write("\x1b[22;9t\x1b[21t\x1b[>22t");
     try s.expectReply("");
 }
 

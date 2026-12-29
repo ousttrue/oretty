@@ -49,6 +49,10 @@ pub const CursorShape = enum { block, underline, bar };
 pub const Prop = union(enum) {
     /// 正しい UTF-8。`##` や方向制御文字は残っているので、表示する側で除く
     title: []const u8,
+    /// 今の題名を積む（CSI 22 t）
+    title_push,
+    /// 最後に積んだ題名に戻す（CSI 23 t）
+    title_pop,
     /// true にした直後には、画面全体の erase が続く
     alt_screen: bool,
     /// 画面全体の白黒反転

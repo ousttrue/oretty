@@ -321,7 +321,12 @@ pub const State = struct {
             'r' => self.setMargins(n - 1, s.arg(1, 0)),
             's' => self.saveCursor(),
             'u' => self.restoreCursor(),
-            't' => self.reportSize(s.arg(0, 0)),
+            't' => switch (s.arg(0, 0)) {
+                // 2つ目は 0 が両方、1 がアイコン名、2 がウィンドウ。題名と同じく区別しない
+                22 => if (s.arg(1, 0) <= 2) self.emit(.{ .prop = .title_push }),
+                23 => if (s.arg(1, 0) <= 2) self.emit(.{ .prop = .title_pop }),
+                else => |kind| self.reportSize(kind),
+            },
             else => {},
         }
     }

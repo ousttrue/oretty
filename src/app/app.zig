@@ -792,7 +792,7 @@ pub const App = struct {
         if (!self.restoreLayout()) self.open(null, .{ .target = 0 }, null);
     }
 
-    /// 前に終わったときと同じ配置で開く。できなければ false
+    /// 前に終わったときと同じ配置と作業フォルダで開く。できなければ false
     fn restoreLayout(self: *App) bool {
         const path = self.layout_path orelse return false;
         const text = std.Io.Dir.cwd().readFileAlloc(self.io, path, self.gpa, .limited(1024 * 1024)) catch return false;
@@ -801,7 +801,7 @@ pub const App = struct {
         const layout = Layout.parse(text, &saved) orelse return false;
         im.im_layout_load(layout.docks.ptr, layout.docks.len);
         for (layout.tabs) |t| {
-            self.open(t.id, null, null);
+            self.open(t.id, null, t.cwd);
             // 同じ理由で失敗し続けるだけなので、残りは試さない
             const tab = self.tabs.byId(t.id) orelse break;
             Pane.cleanTitle(self.gpa, &tab.name, t.name);

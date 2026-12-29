@@ -223,13 +223,15 @@ pub const Tabs = struct {
     }
 };
 
-/// 保存した配置。1行に1つずつ「番号 名前」が並び（選ばれていたものが先頭）、空行の後に ImGui の設定が入る
+/// 保存した配置。1行に1つずつ「番号 名前<タブ>作業フォルダ」が並び（選ばれていたものが先頭）、空行の後に ImGui の設定が入る
 pub const Layout = struct {
     tabs: []const Saved,
     docks: []const u8,
 
-    const magic = "oretty-layout 2 ";
-    pub const Saved = struct { id: c_int, name: []const u8 };
+    const magic = "oretty-layout 3 ";
+    /// 作業フォルダがない
+    const old_magic = "oretty-layout 2 ";
+    pub const Saved = struct { id: c_int, name: []const u8, cwd: ?[]const u8 };
     /// 壊れたファイルのために、際限なくシェルを起動しない
     pub const max_tabs = 32;
     const max_id = 1_000_000;
@@ -237,7 +239,8 @@ pub const Layout = struct {
     /// 壊れているか、タブがなければ null。ImGui は誤った配置で止まることがあるので、
     /// 書いたときのままであることを確かめる。結果は text を指す
     pub fn parse(text: []const u8, buf: *[max_tabs]Saved) ?Layout {
-        if (!std.mem.startsWith(u8, text, magic)) return null;
+        const old = std.mem.startsWith(u8, text, old_magic);
+        if (!old and !std.mem.startsWith(u8, text, magic)) return null;
         const rest = text[magic.len..];
         if (rest.len < 9 or rest[8] != ' ') return null;
         const sum = std.fmt.parseInt(u32, rest[0..8], 16) catch return null;
@@ -254,7 +257,11 @@ pub const Layout = struct {
             const id = std.fmt.parseInt(c_int, line[0..space], 10) catch return null;
             if (id < 1 or id > max_id or count == max_tabs) return null;
             for (buf[0..count]) |saved| if (saved.id == id) return null;
-            buf[count] = .{ .id = id, .name = line[space + 1 ..] };
+            // どちらも制御文字を含まない
+            const name = line[space + 1 ..];
+            const tab = std.mem.indexOfScalar(u8, name, '\t') orelse name.len;
+            if ((tab == name.len) != old) return null;
+            buf[count] = .{ .id = id, .name = name[0..tab], .cwd = if (tab + 1 < name.len) name[tab + 1 ..] else null };
             count += 1;
         }
         if (count == 0) return null;
@@ -265,10 +272,14 @@ pub const Layout = struct {
     pub fn format(gpa: Allocator, tabs: *const Tabs, docks: []const u8) error{ OutOfMemory, WriteFailed }![]u8 {
         var body: Io.Writer.Allocating = .init(gpa);
         defer body.deinit();
-        if (tabs.focused) |tab| try body.writer.print("{d} {s}\n", .{ tab.id, tab.name.items });
-        for (tabs.list.items) |tab| if (tab != tabs.focused) try body.writer.print("{d} {s}\n", .{ tab.id, tab.name.items });
+        if (tabs.focused) |tab| try formatTab(&body.writer, tab);
+        for (tabs.list.items) |tab| if (tab != tabs.focused) try formatTab(&body.writer, tab);
         try body.writer.print("\n{s}", .{docks});
         return std.fmt.allocPrint(gpa, magic ++ "{x:0>8} {s}", .{ std.hash.Crc32.hash(body.written()), body.written() });
+    }
+
+    fn formatTab(w: *Io.Writer, tab: *const Tab) !void {
+        try w.print("{d} {s}\t{s}\n", .{ tab.id, tab.name.items, tab.pane.cwd orelse "" });
     }
 
     pub fn save(gpa: Allocator, io: Io, path: []const u8, tabs: *const Tabs, docks: []const u8) !void {
@@ -370,6 +381,12 @@ test Layout {
     const b = try f.add(1, 1, .{}, false);
     _ = try f.add(2, 0, .{}, true);
     f.tabs.touch(b);
+    var panes: [3]Pane = undefined;
+    var folder = "C:\\日本 語".*;
+    for (&panes, [_]?[]u8{ null, &folder, null }, f.tabs.list.items) |*pane, cwd, tab| {
+        pane.cwd = cwd;
+        tab.pane = pane;
+    }
     Pane.cleanTitle(gpa, &b.name, "名前 1\n## ");
     defer b.name.deinit(gpa);
     const text = try Layout.format(gpa, &f.tabs, "[Docking][Data]\nx\n");
@@ -380,6 +397,8 @@ test Layout {
         try testing.expectEqual(id, saved.id);
         try testing.expectEqualStrings(name, saved.name);
     }
+    try testing.expectEqualStrings(&folder, layout.tabs[0].cwd.?);
+    try testing.expectEqual(null, layout.tabs[1].cwd);
     try testing.expectEqualStrings("[Docking][Data]\nx\n", layout.docks);
 
     // 1文字でも違えば使わない
@@ -389,6 +408,13 @@ test Layout {
         try testing.expectEqual(null, Layout.parse(text, &ids));
         try testing.expectEqual(null, Layout.parse(text[0..i], &ids));
     }
+    // 作業フォルダのない、前の版のもの
+    const old_body = "4 a b\n\nx";
+    const old = try std.fmt.allocPrint(gpa, "oretty-layout 2 {x:0>8} {s}", .{ std.hash.Crc32.hash(old_body), old_body });
+    defer gpa.free(old);
+    const from_old = Layout.parse(old, &ids).?;
+    try testing.expectEqualStrings("a b", from_old.tabs[0].name);
+    try testing.expectEqual(null, from_old.tabs[0].cwd);
     var empty: Tabs = .{ .gpa = gpa };
     const none = try Layout.format(gpa, &empty, "");
     defer gpa.free(none);

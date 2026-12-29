@@ -91,6 +91,9 @@ pub const Pane = struct {
         self.vt.setDefaultColors(options.fg, options.bg);
         self.grid = try .init(gpa, size, options.scrollback);
         errdefer self.grid.deinit();
+        // シェルが知らせてくるまでは、始めた所にいるとみなす
+        if (options.cwd) |path| self.cwd = gpa.dupe(u8, path) catch null;
+        errdefer if (self.cwd) |path| gpa.free(path);
         self.shell = try .start(gpa, io, .{ .command = options.command, .env = options.env, .cwd = options.cwd, .size = options.size, .ambiguous_wide = options.ambiguous_wide }, options.wake);
         return self;
     }

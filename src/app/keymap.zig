@@ -524,6 +524,15 @@ test "7章の表にあるキーを引ける" {
     try testing.expectEqual(Action.@"skk.next_candidate", next.action);
 }
 
+test "Ctrl+[ は、どの文脈でも Esc と同じ" {
+    var loaded: Loaded = try .init("");
+    defer loaded.deinit();
+    for (std.enums.values(Context)) |context| {
+        try testing.expectEqualDeep(loaded.keymap.get(context, try .parse("escape")), loaded.keymap.get(context, try .parse("ctrl+[")));
+    }
+    try loaded.expectAction(.palette, "ctrl+c", .@"palette.close");
+}
+
 test "利用者の設定は書いたキーだけを上書きする" {
     var loaded: Loaded = try .init(
         \\[keys.global]

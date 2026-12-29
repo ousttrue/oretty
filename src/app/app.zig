@@ -482,7 +482,7 @@ pub const App = struct {
             .@"palette.down" => p.move(true),
             .@"palette.assign_key" => p.capturing = p.chosen() != null,
             .paste => self.perform(.paste), // 欄に入る
-            .@"palette.open" => self.closePalette(),
+            .@"palette.open", .@"palette.close" => self.closePalette(),
             else => {
                 self.closePalette();
                 self.perform(action);

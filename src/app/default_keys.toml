@@ -5,6 +5,7 @@
 "y" = "confirm.yes"
 "n" = "confirm.no"
 "escape" = "confirm.no"
+"ctrl+[" = "confirm.no"
 "ctrl+g" = "confirm.no"
 
 [keys.skk.ascii]
@@ -94,6 +95,7 @@
 [keys.line_edit]
 "enter" = "line_edit.accept"
 "escape" = "line_edit.cancel"
+"ctrl+[" = "line_edit.cancel"
 "ctrl+g" = "line_edit.cancel"
 "left" = "line_edit.left"
 "ctrl+b" = "line_edit.left"
@@ -121,6 +123,7 @@
 "space" = "settings.edit"
 "delete" = "settings.reset"
 "escape" = "settings.close"
+"ctrl+[" = "settings.close"
 "ctrl+g" = "settings.close"
 
 [keys.palette]              # 決定と取り消し、文字の編集は line_edit
@@ -129,9 +132,12 @@
 "down" = "palette.down"
 "ctrl+n" = "palette.down"
 "f2" = "palette.assign_key"
+"ctrl+c" = "palette.close"
 
 [keys.key_capture]          # ここにあるキーは、画面からは割り当てられない
 "escape" = "key_capture.cancel"
+"ctrl+[" = "key_capture.cancel"
+"ctrl+c" = "key_capture.cancel"
 "delete" = "key_capture.clear"
 "backspace" = "key_capture.clear"
 
@@ -179,6 +185,7 @@
 "n" = "copy_mode.search_next"
 "N" = "copy_mode.search_previous"
 "escape" = "copy_mode.cancel"
+"ctrl+[" = "copy_mode.cancel"
 "ctrl+g" = "copy_mode.cancel"
 "q" = "copy_mode.close"
 
@@ -190,6 +197,7 @@
 "home" = "scroll.top"
 "end" = "scroll.bottom"
 "escape" = "scroll.bottom"
+"ctrl+[" = "scroll.bottom"
 
 # たまにしか使わない操作には割り当てず、コマンドパレットから使う
 [keys.global]

@@ -102,6 +102,7 @@ pub const Action = enum {
     @"palette.up",
     @"palette.down",
     @"palette.assign_key",
+    @"palette.close",
 
     @"key_capture.cancel",
     @"key_capture.clear",
@@ -223,6 +224,7 @@ pub const Action = enum {
             .@"palette.up" => "上の操作へ",
             .@"palette.down" => "下の操作へ",
             .@"palette.assign_key" => "選んだ操作にキーを割り当てる",
+            .@"palette.close" => "コマンドパレットを閉じる",
             .@"key_capture.cancel" => "割り当てをやめる",
             .@"key_capture.clear" => "操作のキーを外す",
             .@"settings.open" => "設定画面を開く。開いていれば閉じる",

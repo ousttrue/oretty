@@ -2,6 +2,7 @@
 
 const std = @import("std");
 const im = @import("imshim.zig");
+const grid_view = @import("grid_view.zig");
 const Fonts = @import("grid_view.zig").Fonts;
 const skk_view = @import("skk_view.zig");
 const settings_mod = @import("../app/settings.zig");
@@ -73,7 +74,7 @@ pub fn draw(settings: *Settings, config: *const Config, about: About, cell_width
         const its = config_mod.sectionOf(row.setting);
         if (!std.mem.eql(u8, its, section)) {
             section = its;
-            im.im_heading(if (std.mem.eql(u8, its, "font")) "フォント" else if (std.mem.eql(u8, its, "padding")) "余白（画素）" else if (std.mem.eql(u8, its, "terminal")) "端末（次に開くタブから）" else "SKK");
+            im.im_heading(if (std.mem.eql(u8, its, "font")) "フォント" else if (std.mem.eql(u8, its, "padding")) "余白（画素）" else if (std.mem.eql(u8, its, "colors")) "色" else if (std.mem.eql(u8, its, "terminal")) "端末（次に開くタブから）" else "SKK");
         }
         const selected = std.meta.eql(row, settings.selected);
         im.im_row_begin(id, selected and settings.active, selected and settings.reveal);
@@ -144,6 +145,12 @@ fn drawRow(settings: *Settings, config: *const Config, row: Row, selected: bool,
             if (im.im_button("-")) out.event = .{ .step = .{ .row = row, .up = false } };
             im.im_column(cell_width * (value_col + 17));
             if (im.im_button("+")) out.event = .{ .step = .{ .row = row, .up = true } };
+        },
+        .color => |c| {
+            const text = config_mod.colorText(c);
+            drawField(row, &text, text_color, cell_width * 12, editing, out);
+            im.im_column(cell_width * (value_col + 13));
+            im.im_swatch(grid_view.pack(c), cell_width * 7);
         },
         .text, .list => {
             const text = settings_mod.textOf(config, row);

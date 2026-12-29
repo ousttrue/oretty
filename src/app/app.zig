@@ -357,6 +357,7 @@ pub const App = struct {
             } else |_| self.configNotice("使えるフォントがないので、前のフォントのままです", .{});
         }
         self.fonts.color_emoji = new.font.color_emoji;
+        for (self.tabs.list.items) |tab| tab.pane.vt.setDefaultColors(new.colors.foreground, new.colors.background);
         // 書き換えていなければ、キーで変えた大きさを保つ
         if (old.font.size != new.font.size) {
             self.setFontSize(@floatCast(new.font.size));
@@ -757,8 +758,8 @@ pub const App = struct {
             .command = &command,
             .env = &env,
             .wake = .{ .func = wake },
-            .fg = grid_view.default_fg,
-            .bg = grid_view.default_bg,
+            .fg = self.config.colors.foreground,
+            .bg = self.config.colors.background,
             .skk = &self.skk.env,
         });
         errdefer pane.destroy();
@@ -1050,7 +1051,7 @@ pub const App = struct {
         if (tab.copy) |*c| if (c.cursor(pane) == null) tab.endCopy();
         const copying: ?*CopyMode = if (tab.copy) |*c| c else null;
         const reverse = pane.vt.modes().reverse;
-        im.im_rect(tab.area.x, tab.area.y, tab.area.x + tab.area.width, tab.area.y + tab.area.height, color(if (reverse) grid_view.default_fg else grid_view.default_bg));
+        im.im_rect(tab.area.x, tab.area.y, tab.area.x + tab.area.width, tab.area.y + tab.area.height, color(if (reverse) self.config.colors.foreground else self.config.colors.background));
         const pos = pane.vt.cursor();
         const input = tab.input();
         const base = pane.skk.root.view();
@@ -1073,7 +1074,7 @@ pub const App = struct {
         } else null;
         self.found.clearRetainingCapacity();
         if (copying) |c| c.query.visible(&pane.grid, pane.visibleTop(), pane.grid.size.rows, self.gpa, &self.found) catch {};
-        grid_view.draw(&self.fonts, &pane.grid, pane.visibleTop(), x, y, reverse, cursor, pane.selectedRange(), self.found.items, .{
+        grid_view.draw(&self.fonts, &self.config.colors, &pane.grid, pane.visibleTop(), x, y, reverse, cursor, pane.selectedRange(), self.found.items, .{
             .cache = &self.textures,
             .layer = pane.images.active(&pane.grid),
             .size = pane.grid.size,

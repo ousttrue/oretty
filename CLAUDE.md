@@ -443,6 +443,14 @@ top = 2
 right = 2
 bottom = 2
 
+[colors]                    # "#rrggbb"
+foreground = "#d8d8d8"
+background = "#181818"
+selection = "#2f4f7f"
+search = "#5c4810"
+black = "#202020"           # ここから ANSI の 0 から 15。red green yellow blue magenta cyan white
+bright_black = "#707070"    # bright_red … bright_white
+
 [terminal]
 shell = ""                  # 空なら $SHELL / PowerShell
 scrollback = 10000
@@ -478,6 +486,12 @@ jisx0201 = false
 "ctrl+p" = "skk.previous_candidate"
 ```
 
+### 色
+
+- 変えられるのは、文字、背景、選択、検索、ANSI の16色。16 から 255 番は xterm の計算式で決め、アプリが RGB で指定した色はそのまま使う。
+- 開いているタブにもすぐ効く。セルは色を番号で持つので、表示済みの文字も変わる。背景色の問い合わせ（OSC 11）にも、変えた色を答える。
+- カーソルは文字の色。SKK、設定画面、パレット、コピーモードの枠や札の色は変えられない。
+
 ### タブと画面分割
 
 画面は**枠**に分かれ、1つの枠に1つ以上の**タブ**が重なる。1つのタブに1つのシェルが入る。タブの中を分割するのではない。
@@ -508,7 +522,7 @@ jisx0201 = false
 
 ### 設定画面
 
-`settings.open`（`Ctrl+,`）で開く。`[font]` `[padding]` `[terminal]` `[skk]` の全項目を変えられる。`[skk.romaji]` と、場面ごとのキーは、ファイルでだけ変えられる。
+`settings.open`（`Ctrl+,`）で開く。`[font]` `[padding]` `[colors]` `[terminal]` `[skk]` の全項目を変えられる。`[skk.romaji]` と、場面ごとのキーは、ファイルでだけ変えられる。
 
 - 変えるとすぐ `config.toml` に書き、読み直して反映する。画面だけの設定は持たない。
 - 書き換えるのはその項目だけで、コメントと並びは残す（`Config.edit`）。書く前に読み直し、狙いどおりでなければ保存しない。
@@ -605,7 +619,7 @@ jisx0201 = false
   SKK が1行入力より先なのは、辞書登録の途中でも▽や▼の `Enter` `Backspace` `Ctrl+G` を SKK が受けるため。SKK が使わなければ次へ回す。
 - 設定の説明（<https://ousttrue.github.io/oretty/config.html>）とコマンドの説明（`commands.html`）は、`config_doc.zig` が公開のたびに実装から作る。項目を足したら、説明と例もここに書く（書かないとビルドできない）。操作の種類（名前の `.` より前）を足したら `groups` にも足す（足さないとテストが落ちる）。
   同じ所から JSON Schema（`config.schema.json`）も作る。tombi や taplo が、ファイル先頭の `#:schema` から読む。スキーマで表せない検査（キーの重なりなど）は oretty だけが行う。
-- 項目は `config.zig` の `Font` `Padding` `Terminal` `Skk` にフィールドを足して増やす。読み取り、知らない項目の検出、`--dump-config` はそこから作られる。
+- 項目は `config.zig` の `Font` `Padding` `Colors` `Terminal` `Skk` にフィールドを足して増やす。読み取り、知らない項目の検出、`--dump-config` はそこから作られる。
 - 既定のキーは `src/app/default_keys.toml` に書く。利用者の設定と同じ経路で読む。Zig のコードには書かない。
   `global` は修飾キー付きか機能キーに限る。文字だけのキーを割り当てたら警告する。
 - 書いたキーだけが既定を上書きする。`"none"` は割り当てを外し、キーを無視する。`"pass"` は以降の文脈を飛ばしてシェルへ送る。

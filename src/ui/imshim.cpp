@@ -261,6 +261,16 @@ bool im_field(const char *text, size_t size, uint32_t color, float width, bool p
     return pressed;
 }
 
+void im_swatch(uint32_t color, float width) {
+    const ImVec2 pos = ImGui::GetCursorScreenPos();
+    const ImVec2 end(pos.x + width, pos.y + ImGui::GetFrameHeight());
+    ImGui::Dummy(ImVec2(width, end.y - pos.y));
+    ImDrawList *list = ImGui::GetWindowDrawList();
+    list->AddRectFilled(pos, end, color);
+    // 背景に近い色でも見えるように囲む
+    list->AddRect(pos, end, ImGui::GetColorU32(ImGuiCol_Border));
+}
+
 void im_draw_front(void) { target = ImGui::GetForegroundDrawList(); }
 
 void im_rect(float x0, float y0, float x1, float y1, uint32_t color) {

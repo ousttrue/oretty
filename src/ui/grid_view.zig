@@ -22,39 +22,19 @@ comptime {
 const image_view = @import("image_view.zig");
 const ImageView = image_view.ImageView;
 
+const Colors = @import("../app/config.zig").Colors;
+
 pub const Rgb = [3]u8;
 
-pub const default_fg: Rgb = .{ 0xD8, 0xD8, 0xD8 };
-pub const default_bg: Rgb = .{ 0x18, 0x18, 0x18 };
-const selected_bg: Rgb = .{ 0x2F, 0x4F, 0x7F };
-const found_bg: Rgb = .{ 0x5C, 0x48, 0x10 };
-
-const base16 = [16]Rgb{
-    .{ 0x20, 0x20, 0x20 }, .{ 0xD0, 0x5A, 0x5A }, .{ 0x7F, 0xB3, 0x5A }, .{ 0xD2, 0xA5, 0x4C },
-    .{ 0x5F, 0x92, 0xD6 }, .{ 0xB0, 0x78, 0xC8 }, .{ 0x4F, 0xAF, 0xB0 }, .{ 0xC8, 0xC8, 0xC8 },
-    .{ 0x70, 0x70, 0x70 }, .{ 0xF0, 0x80, 0x80 }, .{ 0xA0, 0xD8, 0x78 }, .{ 0xF0, 0xCA, 0x70 },
-    .{ 0x88, 0xB4, 0xF4 }, .{ 0xD0, 0x9C, 0xE8 }, .{ 0x78, 0xD4, 0xD4 }, .{ 0xFF, 0xFF, 0xFF },
-};
-
-/// xterm の256色
-fn indexed(n: u8) Rgb {
-    if (n < 16) return base16[n];
-    if (n >= 232) return @splat(8 + (n - 232) * 10);
-    const i = n - 16;
-    var out: Rgb = undefined;
-    for (&out, [_]u8{ i / 36, i / 6 % 6, i % 6 }) |*c, level| c.* = if (level == 0) 0 else 55 + level * 40;
-    return out;
-}
-
-fn resolve(color: core.Color, default: Rgb) Rgb {
+fn resolve(colors: *const Colors, color: core.Color, default: Rgb) Rgb {
     return switch (color) {
         .default => default,
-        .indexed => |n| indexed(n),
+        .indexed => |n| colors.indexed(n),
         .rgb => |rgb| rgb,
     };
 }
 
-fn pack(c: Rgb) u32 {
+pub fn pack(c: Rgb) u32 {
     return 0xFF000000 | @as(u32, c[2]) << 16 | @as(u32, c[1]) << 8 | c[0];
 }
 
@@ -361,8 +341,8 @@ const Look = struct {
     fg: Rgb,
     bg: Rgb,
 
-    fn of(pen: core.Pen, reverse: bool) Look {
-        var look: Look = .{ .fg = resolve(pen.fg, default_fg), .bg = resolve(pen.bg, default_bg) };
+    fn of(colors: *const Colors, pen: core.Pen, reverse: bool) Look {
+        var look: Look = .{ .fg = resolve(colors, pen.fg, colors.foreground), .bg = resolve(colors, pen.bg, colors.background) };
         if (pen.reverse != reverse) std.mem.swap(Rgb, &look.fg, &look.bg);
         if (pen.faint) look.fg = mix(look.fg, look.bg);
         return look;
@@ -370,7 +350,7 @@ const Look = struct {
 };
 
 /// top は一番上に見せる行の番号
-pub fn draw(fonts: *Fonts, grid: *const Grid, top: u64, x: f32, y: f32, reverse: bool, cursor: ?Cursor, selected: ?selection.Range, found: []const selection.Range, images: ImageView) void {
+pub fn draw(fonts: *Fonts, colors: *const Colors, grid: *const Grid, top: u64, x: f32, y: f32, reverse: bool, cursor: ?Cursor, selected: ?selection.Range, found: []const selection.Range, images: ImageView) void {
     const cw = fonts.cell_width;
     const ch = fonts.cell_height;
     images.draw(.behind_background);
@@ -382,19 +362,19 @@ pub fn draw(fonts: *Fonts, grid: *const Grid, top: u64, x: f32, y: f32, reverse:
         const chosen = if (selected) |r| selection.columns(grid, r, number) else null;
         var start: usize = 0;
         while (start < grid.size.cols) {
-            const bg = Look.of(line.get(start).pen, reverse).bg;
+            const bg = Look.of(colors, line.get(start).pen, reverse).bg;
             var end = start + 1;
-            while (end < grid.size.cols and std.meta.eql(Look.of(line.get(end).pen, reverse).bg, bg)) end += 1;
-            if (!std.meta.eql(bg, if (reverse) default_fg else default_bg)) {
+            while (end < grid.size.cols and std.meta.eql(Look.of(colors, line.get(end).pen, reverse).bg, bg)) end += 1;
+            if (!std.meta.eql(bg, if (reverse) colors.foreground else colors.background)) {
                 im.im_rect(x + @as(f32, @floatFromInt(start)) * cw, y0, x + @as(f32, @floatFromInt(end)) * cw, y0 + ch, pack(bg));
             }
             start = end;
         }
         for (found) |r| if (selection.columns(grid, r, number)) |c| {
-            im.im_rect(x + @as(f32, @floatFromInt(c.from)) * cw, y0, x + @as(f32, @floatFromInt(c.to)) * cw, y0 + ch, pack(found_bg));
+            im.im_rect(x + @as(f32, @floatFromInt(c.from)) * cw, y0, x + @as(f32, @floatFromInt(c.to)) * cw, y0 + ch, pack(colors.search));
         };
         if (chosen) |c| {
-            im.im_rect(x + @as(f32, @floatFromInt(c.from)) * cw, y0, x + @as(f32, @floatFromInt(c.to)) * cw, y0 + ch, pack(selected_bg));
+            im.im_rect(x + @as(f32, @floatFromInt(c.from)) * cw, y0, x + @as(f32, @floatFromInt(c.to)) * cw, y0 + ch, pack(colors.selection));
         }
     }
     images.draw(.behind_text);
@@ -410,7 +390,7 @@ pub fn draw(fonts: *Fonts, grid: *const Grid, top: u64, x: f32, y: f32, reverse:
             if (view.width == 0) continue;
             const x0 = x + @as(f32, @floatFromInt(col)) * cw;
             const cells: f32 = @floatFromInt(view.width);
-            const look = Look.of(view.pen, reverse);
+            const look = Look.of(colors, view.pen, reverse);
             var color = look.fg;
             // 反転した文字は、選択の色に沈むことがある
             if (view.pen.reverse != reverse) {
@@ -422,7 +402,7 @@ pub fn draw(fonts: *Fonts, grid: *const Grid, top: u64, x: f32, y: f32, reverse:
                 };
             }
             if (cursor) |cur| if (cur.line == number and (cur.col == col or cur.col + 1 == col + view.width)) {
-                const c = pack(cur.color orelse if (reverse) default_bg else default_fg);
+                const c = pack(cur.color orelse if (reverse) colors.background else colors.foreground);
                 const x1 = x0 + cells * cw;
                 if (!cur.focused) {
                     im.im_rect(x0, y0, x1, y0 + 1, c);
@@ -432,13 +412,13 @@ pub fn draw(fonts: *Fonts, grid: *const Grid, top: u64, x: f32, y: f32, reverse:
                 } else switch (cur.shape) {
                     .block => {
                         im.im_rect(x0, y0, x1, y0 + ch, c);
-                        color = if (reverse) default_fg else default_bg;
+                        color = if (reverse) colors.foreground else colors.background;
                     },
                     .underline => im.im_rect(x0, y0 + ch - 2, x1, y0 + ch, c),
                     .bar => im.im_rect(x0, y0, x0 + 2, y0 + ch, c),
                 }
             };
-            drawDecoration(fonts, view.pen, x0, y0, cells * cw, color);
+            drawDecoration(fonts, colors, view.pen, x0, y0, cells * cw, color);
             // 画像の目印は、画像がなくても空白に見せる
             if (view.char <= ' ' or view.pen.conceal or view.char == core.image_placeholder) continue;
             var rest = view.rest;
@@ -454,14 +434,14 @@ pub fn draw(fonts: *Fonts, grid: *const Grid, top: u64, x: f32, y: f32, reverse:
     }
 }
 
-fn drawDecoration(fonts: *const Fonts, pen: core.Pen, x: f32, y: f32, w: f32, fg: Rgb) void {
+fn drawDecoration(fonts: *const Fonts, colors: *const Colors, pen: core.Pen, x: f32, y: f32, w: f32, fg: Rgb) void {
     const line = struct {
         fn f(x0: f32, y0: f32, len: f32, color: Rgb) void {
             im.im_rect(x0, y0, x0 + len, y0 + 1, pack(color));
         }
     }.f;
     const base = y + @min(fonts.ascent + 2, fonts.cell_height - 2);
-    const color = resolve(pen.underline_color, fg);
+    const color = resolve(colors, pen.underline_color, fg);
     switch (pen.underline) {
         .none => {},
         .single => line(x, base, w, color),

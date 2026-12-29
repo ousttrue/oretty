@@ -43,6 +43,64 @@ pub const Padding = struct {
     pub const max = 500;
 };
 
+/// TOML では `"#rrggbb"`
+pub const Rgb = [3]u8;
+
+pub const Colors = struct {
+    foreground: Rgb = .{ 0xD8, 0xD8, 0xD8 },
+    background: Rgb = .{ 0x18, 0x18, 0x18 },
+    /// 選んだ所と、検索で見つけた所の背景
+    selection: Rgb = .{ 0x2F, 0x4F, 0x7F },
+    search: Rgb = .{ 0x5C, 0x48, 0x10 },
+    // ここから16個は ANSI の番号の順
+    black: Rgb = .{ 0x20, 0x20, 0x20 },
+    red: Rgb = .{ 0xD0, 0x5A, 0x5A },
+    green: Rgb = .{ 0x7F, 0xB3, 0x5A },
+    yellow: Rgb = .{ 0xD2, 0xA5, 0x4C },
+    blue: Rgb = .{ 0x5F, 0x92, 0xD6 },
+    magenta: Rgb = .{ 0xB0, 0x78, 0xC8 },
+    cyan: Rgb = .{ 0x4F, 0xAF, 0xB0 },
+    white: Rgb = .{ 0xC8, 0xC8, 0xC8 },
+    bright_black: Rgb = .{ 0x70, 0x70, 0x70 },
+    bright_red: Rgb = .{ 0xF0, 0x80, 0x80 },
+    bright_green: Rgb = .{ 0xA0, 0xD8, 0x78 },
+    bright_yellow: Rgb = .{ 0xF0, 0xCA, 0x70 },
+    bright_blue: Rgb = .{ 0x88, 0xB4, 0xF4 },
+    bright_magenta: Rgb = .{ 0xD0, 0x9C, 0xE8 },
+    bright_cyan: Rgb = .{ 0x78, 0xD4, 0xD4 },
+    bright_white: Rgb = .{ 0xFF, 0xFF, 0xFF },
+
+    /// xterm の256色。0 から 15 は設定の色
+    pub fn indexed(self: *const Colors, n: u8) Rgb {
+        if (n < 16) {
+            const first = comptime std.meta.fieldIndex(Colors, "black").?;
+            inline for (comptime std.meta.fieldNames(Colors)[first..][0..16], 0..) |name, i| if (n == i) return @field(self, name);
+            unreachable;
+        }
+        if (n >= 232) return @splat(8 + (n - 232) * 10);
+        const i = n - 16;
+        var out: Rgb = undefined;
+        for (&out, [_]u8{ i / 36, i / 6 % 6, i % 6 }) |*c, level| c.* = if (level == 0) 0 else 55 + level * 40;
+        return out;
+    }
+};
+
+pub fn parseColor(text: []const u8) ?Rgb {
+    if (text.len != 7 or text[0] != '#') return null;
+    var out: Rgb = undefined;
+    // parseInt は符号や `_` も読むので、1文字ずつ見る
+    for (&out, 0..) |*c, i| {
+        const high = std.fmt.charToDigit(text[1 + i * 2], 16) catch return null;
+        const low = std.fmt.charToDigit(text[2 + i * 2], 16) catch return null;
+        c.* = high * 16 + low;
+    }
+    return out;
+}
+
+pub fn colorText(color: Rgb) [7]u8 {
+    return ("#" ++ std.fmt.bytesToHex(color, .lower)).*;
+}
+
 pub const Terminal = struct {
     /// 空なら $SHELL / PowerShell
     shell: []const u8 = "",
@@ -70,12 +128,13 @@ pub const Kutouten = romaji.Kutouten;
 pub const Romaji = romaji.UserRule;
 
 /// `[keys]` を除く、最上位のテーブル。`Config` のフィールド名と同じ。
-const sections = [_][:0]const u8{ "font", "padding", "terminal", "skk" };
+const sections = [_][:0]const u8{ "font", "padding", "colors", "terminal", "skk" };
 
 pub const Config = struct {
     arena: std.heap.ArenaAllocator,
     font: Font = .{},
     padding: Padding = .{},
+    colors: Colors = .{},
     terminal: Terminal = .{},
     skk: Skk = .{},
     keymap: Keymap,
@@ -415,6 +474,7 @@ pub const Value = union(enum) {
     number: f64,
     text: []const u8,
     list: []const []const u8,
+    color: Rgb,
     /// `choices` のどれか
     choice: []const u8,
 
@@ -428,6 +488,7 @@ pub const Value = union(enum) {
             .list => |x| x.len == b.list.len and for (x, b.list) |i, j| {
                 if (!std.mem.eql(u8, i, j)) break false;
             } else true,
+            .color => |x| std.mem.eql(u8, &x, &b.color),
             inline .boolean, .integer, .number => |x, tag| x == @field(b, @tagName(tag)),
         };
     }
@@ -547,6 +608,7 @@ fn readValue(arena: Allocator, comptime T: type, value: toml.Value) Allocator.Er
             else => null,
         },
         []const u8 => return if (value.data == .string) try arena.dupe(u8, value.data.string) else null,
+        Rgb => return if (value.data == .string) parseColor(value.data.string) else null,
         []const []const u8 => {
             if (value.data != .array) return null;
             const items = value.data.array.items.items;
@@ -575,6 +637,7 @@ fn expectedForm(comptime T: type) []const u8 {
         u32 => " 0 以上の整数",
         f64 => "数",
         []const u8 => "文字列",
+        Rgb => " \"#rrggbb\" の形",
         []const []const u8 => "文字列の配列",
         []const Romaji => "、値が文字列のテーブル",
         Kutouten => blk: {
@@ -610,6 +673,7 @@ fn valueOf(value: anytype) Value {
         u32 => .{ .integer = value },
         f64 => .{ .number = value },
         []const u8 => .{ .text = value },
+        Rgb => .{ .color = value },
         []const []const u8 => .{ .list = value },
         Kutouten => .{ .choice = @tagName(value) },
         else => |T| @compileError("設定に使えない型です: " ++ @typeName(T)),
@@ -626,6 +690,7 @@ pub fn writeValue(writer: *Writer, value: Value) Writer.Error!void {
             if (n == @trunc(n)) try writer.writeAll(".0");
         },
         .text, .choice => |text| try toml.writeString(writer, text),
+        .color => |c| try writer.print("\"{s}\"", .{&colorText(c)}),
         .list => |items| {
             try writer.writeByte('[');
             for (items, 0..) |item, i| {
@@ -848,6 +913,11 @@ test "誤りがあれば設定を返さず、行番号を示す" {
     try expectProblem(2, "[font]\nline_height = 0.4");
     try expectProblem(2, "[font]\nline_height = nan");
     try expectProblem(3, "[padding]\nleft = 0\nbottom = 501");
+    for ([_][]const u8{ "ff0000", "#ff000", "#ff00000", "#+f0000", "#ff_000", "red", "" }) |bad| {
+        var buf: [64]u8 = undefined;
+        try expectProblem(2, try std.fmt.bufPrint(&buf, "[colors]\nred = \"{s}\"", .{bad}));
+    }
+    try expectProblem(2, "[colors]\nred = 1");
     try expectProblem(2, "[terminal]\nscrollback = -1");
     try expectProblem(2, "[terminal]\nscrollback = 1.5");
     try expectProblem(2, "[terminal]\nscrollback = 2_000_000");
@@ -910,6 +980,20 @@ test "書き出した設定を読み直すと同じになる" {
         try second.writeToml(&again.writer);
         try testing.expectEqualStrings(out.written(), again.written());
     }
+}
+
+test "色は番号の順に並ぶ" {
+    var config = try expectLoad("[colors]\nred = \"#FF0010\"\nbright_white = \"#fdf6e3\"", 0);
+    defer config.deinit();
+    const c = &config.colors;
+    try testing.expectEqual(Rgb{ 0xFF, 0x00, 0x10 }, c.indexed(1));
+    try testing.expectEqual(c.black, c.indexed(0));
+    try testing.expectEqual(c.white, c.indexed(7));
+    try testing.expectEqual(c.bright_black, c.indexed(8));
+    try testing.expectEqual(Rgb{ 0xFD, 0xF6, 0xE3 }, c.indexed(15));
+    try testing.expectEqual(Rgb{ 0, 0, 0 }, c.indexed(16));
+    try testing.expectEqual(Rgb{ 255, 135, 0 }, c.indexed(208));
+    try testing.expectEqual(Rgb{ 238, 238, 238 }, c.indexed(255));
 }
 
 test "ファイルから読む" {
@@ -1040,12 +1124,13 @@ test "どの項目も、書き換えて元に戻せる" {
             .integer => |n| .{ .integer = if (n == 1) 2 else n - 1 },
             .number => |n| .{ .number = n + 0.5 },
             .text => .{ .text = "QZ" },
+            .color => .{ .color = .{ 0x01, 0xAB, 0xFF } },
             .list => .{ .list = &.{ "a", "b" } },
             .choice => .{ .choice = "en-jp" },
         };
         var problems: Problems = .init(testing.allocator);
         defer problems.deinit();
-        const source = "# 1\n[terminal]\n[font]\n[padding]\n[skk]\n# 2\n";
+        const source = "# 1\n[terminal]\n[font]\n[padding]\n[colors]\n[skk]\n# 2\n";
         const text = (try Config.edit(testing.allocator, source, setting, changed, &problems)).?;
         defer testing.allocator.free(text);
         var config = (try Config.load(testing.allocator, text, &problems)).?;

@@ -37,6 +37,26 @@ pub fn label(setting: Setting) []const u8 {
         .@"padding.top" => "上",
         .@"padding.right" => "右",
         .@"padding.bottom" => "下",
+        .@"colors.foreground" => "文字",
+        .@"colors.background" => "背景",
+        .@"colors.selection" => "選んだ所の背景",
+        .@"colors.search" => "検索で見つけた所の背景",
+        .@"colors.black" => "黒",
+        .@"colors.red" => "赤",
+        .@"colors.green" => "緑",
+        .@"colors.yellow" => "黄",
+        .@"colors.blue" => "青",
+        .@"colors.magenta" => "紫",
+        .@"colors.cyan" => "水色",
+        .@"colors.white" => "白",
+        .@"colors.bright_black" => "明るい黒",
+        .@"colors.bright_red" => "明るい赤",
+        .@"colors.bright_green" => "明るい緑",
+        .@"colors.bright_yellow" => "明るい黄",
+        .@"colors.bright_blue" => "明るい青",
+        .@"colors.bright_magenta" => "明るい紫",
+        .@"colors.bright_cyan" => "明るい水色",
+        .@"colors.bright_white" => "明るい白",
         .@"terminal.shell" => "シェル",
         .@"terminal.scrollback" => "履歴の行数",
         .@"terminal.ambiguous_width" => "曖昧幅の文字の幅",
@@ -203,7 +223,7 @@ pub const Settings = struct {
                 };
                 unreachable;
             },
-            .text, .list => return null,
+            .text, .list, .color => return null,
         };
         return if (new.eql(old)) null else .{ .setting = setting, .value = new };
     }
@@ -274,6 +294,7 @@ pub const Settings = struct {
             .integer => |n| std.fmt.bufPrint(&buf, "{d}", .{n}) catch unreachable,
             // とても大きい数や小さい数は、設定が受け付けない
             .number => |n| std.fmt.bufPrint(&buf, "{d}", .{n}) catch "",
+            .color => |c| std.fmt.bufPrint(&buf, "{s}", .{&config_mod.colorText(c)}) catch unreachable,
             .text, .list => textOf(config, self.selected),
         };
         if (self.editor != null) return;
@@ -317,6 +338,10 @@ pub const Settings = struct {
                 return null;
             } },
             .text => .{ .text = text },
+            .color => .{ .color = config_mod.parseColor(text) orelse {
+                self.say("#rrggbb の形で書きます（例: #ff8800）", .{});
+                return null;
+            } },
             .list => |items| .{ .list = try replaced(a, items, self.selected.item.?, text) },
             .boolean, .choice => unreachable, // 欄を開かない
         };
@@ -501,6 +526,9 @@ test "文字と数の入力" {
     try testing.expectEqualStrings("漢字", (try f.enter(.{ .setting = .@"font.family" }, "漢字")).?.value.text);
     try testing.expectEqual(null, try f.enter(.{ .setting = .@"font.family" }, ""));
     try testing.expectEqual(20.5, (try f.enter(.{ .setting = .@"font.size" }, "20.5")).?.value.number);
+    try testing.expectEqual([3]u8{ 0xFF, 0x88, 0 }, (try f.enter(.{ .setting = .@"colors.red" }, "#ff8800")).?.value.color);
+    try testing.expectEqual(null, try f.enter(.{ .setting = .@"colors.red" }, "ff8800"));
+    try testing.expect(s.editor != null and s.message.items.len > 0);
     // 読めない数なら、欄を残す
     try testing.expectEqual(null, try f.enter(.{ .setting = .@"terminal.scrollback" }, "-1"));
     try testing.expect(s.editor != null and s.message.items.len > 0);

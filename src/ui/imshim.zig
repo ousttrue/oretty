@@ -49,6 +49,7 @@ pub extern fn im_text(text: [*]const u8, size: usize, color: u32) void;
 pub extern fn im_button(name: [*:0]const u8) bool;
 pub extern fn im_check(on: bool) bool;
 pub extern fn im_choice(name: [*:0]const u8, on: bool) bool;
+pub extern fn im_swatch(color: u32, width: f32) void;
 pub extern fn im_field(text: [*]const u8, size: usize, color: u32, width: f32, plain: bool, out: *Area) bool;
 
 pub extern fn im_mouse_pos(window: *glfw.Window, x: f64, y: f64) void;

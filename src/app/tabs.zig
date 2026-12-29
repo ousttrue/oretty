@@ -8,6 +8,7 @@ const Io = std.Io;
 const Allocator = std.mem.Allocator;
 const Pane = @import("pane.zig").Pane;
 const Composer = @import("composer.zig").Composer;
+const CopyMode = @import("copy_mode.zig").CopyMode;
 
 pub const Direction = enum(c_int) { left, right, up, down };
 
@@ -30,6 +31,7 @@ pub const Tab = struct {
     name: std.ArrayList(u8) = .empty,
     /// 名前を打っている間の入力欄
     rename: ?Composer = null,
+    copy: ?CopyMode = null,
     /// 開く場所。画面に出したら null に戻す
     place: ?Place = null,
     // ---- 最後に描いたときの様子 ----
@@ -45,12 +47,15 @@ pub const Tab = struct {
 
     /// キーを受ける入力
     pub fn input(self: *Tab) *Composer {
-        return if (self.rename) |*r| r else &self.pane.skk;
+        if (self.rename) |*r| return r;
+        if (self.copy) |*c| if (c.field) |*f| return &f.composer;
+        return &self.pane.skk;
     }
 
     /// 今の名前を直すところから始める
     pub fn beginRename(self: *Tab, gpa: Allocator) void {
         if (self.rename != null) return;
+        self.endCopy();
         var composer: Composer = .init(gpa, self.pane.skk.env);
         composer.line = .{};
         _ = composer.insert(self.name.items);
@@ -65,6 +70,18 @@ pub const Tab = struct {
         self.rename = null;
     }
 
+    /// 入れなければ null
+    pub fn beginCopy(self: *Tab, gpa: Allocator) ?*CopyMode {
+        self.endRename(gpa, false);
+        if (self.copy == null) self.copy = .init(self.pane);
+        return if (self.copy) |*c| c else null;
+    }
+
+    pub fn endCopy(self: *Tab) void {
+        if (self.copy) |*c| c.deinit(self.pane);
+        self.copy = null;
+    }
+
     pub fn title(self: *const Tab) []const u8 {
         return if (self.name.items.len > 0) self.name.items else self.pane.title.items;
     }
@@ -72,6 +89,7 @@ pub const Tab = struct {
     /// pane も片付ける
     pub fn destroy(self: *Tab, gpa: Allocator) void {
         self.endRename(gpa, false);
+        self.endCopy();
         self.name.deinit(gpa);
         self.pane.destroy();
         gpa.destroy(self);

@@ -6,10 +6,24 @@ const grid_mod = @import("../vt/grid.zig");
 const Grid = grid_mod.Grid;
 const Place = grid_mod.Place;
 
-pub const Unit = enum { char, word, line };
+pub const Unit = enum {
+    /// 文字の境目から境目まで
+    char,
+    /// 端の文字を含む
+    cell,
+    word,
+    line,
+    /// 矩形。端の文字を含む
+    block,
+};
 
 /// to は含まない。to.col は桁数と同じになりうる
-pub const Range = struct { from: Place, to: Place };
+pub const Range = struct {
+    from: Place,
+    to: Place,
+    /// 矩形。どの行も from.col から to.col まで
+    block: bool = false,
+};
 
 /// セルと、その左右どちらの端か。目印はセルしか指せない
 const Edge = struct {
@@ -79,6 +93,11 @@ pub const Selection = struct {
         const b = self.anchor.to.get(grid) orelse return null;
         const c = self.head.from.get(grid) orelse return null;
         const d = self.head.to.get(grid) orelse return null;
+        if (self.unit == .block) return .{
+            .from = .{ .line = @min(a.line, c.line), .col = @min(a.col, c.col) },
+            .to = .{ .line = @max(b.line, d.line), .col = @max(b.col, d.col) },
+            .block = true,
+        };
         const from = if (c.before(a)) c else a;
         const to = if (b.before(d)) d else b;
         return if (from.before(to)) .{ .from = from, .to = to } else null;
@@ -89,8 +108,8 @@ pub const Selection = struct {
 pub fn columns(grid: *const Grid, r: Range, number: u64) ?struct { from: usize, to: usize } {
     if (number < r.from.line or number > r.to.line) return null;
     const line = grid.line(number) orelse return null;
-    var from: usize = if (number == r.from.line) r.from.col else 0;
-    var to: usize = if (number == r.to.line) @min(r.to.col, grid.size.cols) else grid.size.cols;
+    var from: usize = if (r.block or number == r.from.line) r.from.col else 0;
+    var to: usize = if (r.block or number == r.to.line) @min(r.to.col, grid.size.cols) else grid.size.cols;
     if (from >= to) return null;
     if (from > 0 and line.get(from).width == 0) from -= 1;
     if (to < grid.size.cols and line.get(to).width == 0) to += 1;
@@ -100,6 +119,11 @@ pub fn columns(grid: *const Grid, r: Range, number: u64) ?struct { from: usize, 
 fn expand(grid: *const Grid, place: Place, unit: Unit) Range {
     switch (unit) {
         .char => return .{ .from = place, .to = place },
+        .cell, .block => {
+            const line = grid.line(place.line) orelse return .{ .from = place, .to = place };
+            const col = if (place.col > 0 and line.get(place.col).width == 0) place.col - 1 else place.col;
+            return .{ .from = .{ .line = place.line, .col = col }, .to = .{ .line = place.line, .col = col + @max(1, line.get(col).width) } };
+        },
         .line => {
             var first = place.line;
             var last = place.line;
@@ -126,7 +150,28 @@ fn expand(grid: *const Grid, place: Place, unit: Unit) Range {
     }
 }
 
-fn previous(grid: *const Grid, p: Place) ?Place {
+pub fn wordAt(grid: *const Grid, place: Place) Range {
+    return expand(grid, place, .word);
+}
+
+/// 選んだ文字。呼び出し側が解放する
+pub fn textAlloc(grid: *const Grid, gpa: Allocator, r: Range) Allocator.Error![]u8 {
+    if (!r.block) return grid.textAlloc(gpa, r.from, r.to);
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(gpa);
+    var number = @max(r.from.line, grid.oldest());
+    while (number <= r.to.line and number < grid.end()) : (number += 1) {
+        if (number > r.from.line) try out.append(gpa, '\n');
+        const c = columns(grid, r, number) orelse continue;
+        const text = try grid.textAlloc(gpa, .{ .line = number, .col = @intCast(c.from) }, .{ .line = number, .col = @intCast(c.to) });
+        defer gpa.free(text);
+        try out.appendSlice(gpa, std.mem.trimEnd(u8, text, " "));
+    }
+    return out.toOwnedSlice(gpa);
+}
+
+/// 折り返しをたどった前の桁
+pub fn previous(grid: *const Grid, p: Place) ?Place {
     if (p.col > 0) return .{ .line = p.line, .col = p.col - 1 };
     if (p.line <= grid.oldest() or !grid.line(p.line - 1).?.wrapped) return null;
     const last: Place = .{ .line = p.line - 1, .col = grid.size.cols - 1 };
@@ -141,16 +186,17 @@ fn isGap(grid: *const Grid, p: Place) bool {
     return line.wrapped and view.char == 0 and view.width == 1;
 }
 
-fn next(grid: *const Grid, p: Place) ?Place {
+/// 折り返しをたどった次の桁
+pub fn next(grid: *const Grid, p: Place) ?Place {
     const right: Place = .{ .line = p.line, .col = p.col + 1 };
     if (right.col < grid.size.cols and !isGap(grid, right)) return right;
     if (p.line + 1 >= grid.end() or !grid.line(p.line).?.wrapped) return null;
     return .{ .line = p.line + 1, .col = 0 };
 }
 
-const Class = enum { space, word, hiragana, katakana, kanji, symbol, other };
+pub const Class = enum { space, word, hiragana, katakana, kanji, symbol, other };
 
-fn classAt(grid: *const Grid, p: Place) Class {
+pub fn classAt(grid: *const Grid, p: Place) Class {
     const line = grid.line(p.line) orelse return .space;
     var view = line.get(p.col);
     if (view.width == 0 and p.col > 0) view = line.get(p.col - 1);

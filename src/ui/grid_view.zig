@@ -27,6 +27,7 @@ pub const Rgb = [3]u8;
 pub const default_fg: Rgb = .{ 0xD8, 0xD8, 0xD8 };
 pub const default_bg: Rgb = .{ 0x18, 0x18, 0x18 };
 const selected_bg: Rgb = .{ 0x2F, 0x4F, 0x7F };
+const found_bg: Rgb = .{ 0x5C, 0x48, 0x10 };
 
 const base16 = [16]Rgb{
     .{ 0x20, 0x20, 0x20 }, .{ 0xD0, 0x5A, 0x5A }, .{ 0x7F, 0xB3, 0x5A }, .{ 0xD2, 0xA5, 0x4C },
@@ -356,7 +357,7 @@ const Look = struct {
 };
 
 /// top は一番上に見せる行の番号
-pub fn draw(fonts: *Fonts, grid: *const Grid, top: u64, x: f32, y: f32, reverse: bool, cursor: ?Cursor, selected: ?selection.Range, images: ImageView) void {
+pub fn draw(fonts: *Fonts, grid: *const Grid, top: u64, x: f32, y: f32, reverse: bool, cursor: ?Cursor, selected: ?selection.Range, found: []const selection.Range, images: ImageView) void {
     const cw = fonts.cell_width;
     const ch = fonts.cell_height;
     images.draw(.behind_background);
@@ -376,6 +377,9 @@ pub fn draw(fonts: *Fonts, grid: *const Grid, top: u64, x: f32, y: f32, reverse:
             }
             start = end;
         }
+        for (found) |r| if (selection.columns(grid, r, number)) |c| {
+            im.im_rect(x + @as(f32, @floatFromInt(c.from)) * cw, y0, x + @as(f32, @floatFromInt(c.to)) * cw, y0 + ch, pack(found_bg));
+        };
         if (chosen) |c| {
             im.im_rect(x + @as(f32, @floatFromInt(c.from)) * cw, y0, x + @as(f32, @floatFromInt(c.to)) * cw, y0 + ch, pack(selected_bg));
         }
@@ -396,9 +400,14 @@ pub fn draw(fonts: *Fonts, grid: *const Grid, top: u64, x: f32, y: f32, reverse:
             const look = Look.of(view.pen, reverse);
             var color = look.fg;
             // 反転した文字は、選択の色に沈むことがある
-            if (chosen) |c| if (col >= c.from and col < c.to and view.pen.reverse != reverse) {
-                color = look.bg;
-            };
+            if (view.pen.reverse != reverse) {
+                if (chosen) |c| if (col >= c.from and col < c.to) {
+                    color = look.bg;
+                };
+                for (found) |r| if (selection.columns(grid, r, number)) |c| if (col >= c.from and col < c.to) {
+                    color = look.bg;
+                };
+            }
             if (cursor) |cur| if (cur.line == number and (cur.col == col or cur.col + 1 == col + view.width)) {
                 const c = pack(cur.color orelse if (reverse) default_bg else default_fg);
                 const x1 = x0 + cells * cw;

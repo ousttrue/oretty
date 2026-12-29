@@ -24,6 +24,8 @@ pub const Context = enum {
     palette,
     /// パレットで、割り当てるキーを待っている間
     key_capture,
+    /// コピーモード
+    copy_mode,
     scrollback,
     global,
 };
@@ -58,6 +60,40 @@ pub const Action = enum {
     @"scroll.page_down",
     @"scroll.top",
     @"scroll.bottom",
+
+    @"copy_mode.open",
+    @"copy_mode.close",
+    @"copy_mode.cancel",
+    @"copy_mode.copy",
+    @"copy_mode.left",
+    @"copy_mode.down",
+    @"copy_mode.up",
+    @"copy_mode.right",
+    @"copy_mode.next_word",
+    @"copy_mode.previous_word",
+    @"copy_mode.word_end",
+    @"copy_mode.line_start",
+    @"copy_mode.first_char",
+    @"copy_mode.line_end",
+    @"copy_mode.top",
+    @"copy_mode.bottom",
+    @"copy_mode.screen_top",
+    @"copy_mode.screen_middle",
+    @"copy_mode.screen_bottom",
+    @"copy_mode.half_page_up",
+    @"copy_mode.half_page_down",
+    @"copy_mode.page_up",
+    @"copy_mode.page_down",
+    @"copy_mode.scroll_up",
+    @"copy_mode.scroll_down",
+    @"copy_mode.select",
+    @"copy_mode.select_line",
+    @"copy_mode.select_block",
+    @"copy_mode.other_end",
+    @"copy_mode.search_backward",
+    @"copy_mode.search_forward",
+    @"copy_mode.search_next",
+    @"copy_mode.search_previous",
 
     @"app.update",
 
@@ -147,6 +183,39 @@ pub const Action = enum {
             .@"scroll.page_down" => "履歴を1画面進む",
             .@"scroll.top" => "履歴の先頭へ",
             .@"scroll.bottom" => "履歴を抜けて最新の行へ",
+            .@"copy_mode.open" => "コピーモードに入る。入っていれば出る",
+            .@"copy_mode.close" => "出て、最新の行へ戻る",
+            .@"copy_mode.cancel" => "選択を外す。なければ出る",
+            .@"copy_mode.copy" => "選んだものをコピーして出る",
+            .@"copy_mode.left" => "左へ",
+            .@"copy_mode.down" => "下へ",
+            .@"copy_mode.up" => "上へ",
+            .@"copy_mode.right" => "右へ",
+            .@"copy_mode.next_word" => "次の単語へ",
+            .@"copy_mode.previous_word" => "前の単語へ",
+            .@"copy_mode.word_end" => "単語の終わりへ",
+            .@"copy_mode.line_start" => "行の先頭へ",
+            .@"copy_mode.first_char" => "行の最初の文字へ",
+            .@"copy_mode.line_end" => "行末へ",
+            .@"copy_mode.top" => "履歴の先頭へ",
+            .@"copy_mode.bottom" => "最後の行へ",
+            .@"copy_mode.screen_top" => "見えている一番上の行へ",
+            .@"copy_mode.screen_middle" => "見えている真ん中の行へ",
+            .@"copy_mode.screen_bottom" => "見えている一番下の行へ",
+            .@"copy_mode.half_page_up" => "半画面戻る",
+            .@"copy_mode.half_page_down" => "半画面進む",
+            .@"copy_mode.page_up" => "1画面戻る",
+            .@"copy_mode.page_down" => "1画面進む",
+            .@"copy_mode.scroll_up" => "画面だけを1行戻す",
+            .@"copy_mode.scroll_down" => "画面だけを1行進める",
+            .@"copy_mode.select" => "文字の選択を始める、やめる",
+            .@"copy_mode.select_line" => "行の選択を始める、やめる",
+            .@"copy_mode.select_block" => "矩形の選択を始める、やめる",
+            .@"copy_mode.other_end" => "選択の反対の端へ",
+            .@"copy_mode.search_backward" => "画面と履歴を、古いほうへ検索する",
+            .@"copy_mode.search_forward" => "新しいほうへ検索する",
+            .@"copy_mode.search_next" => "同じ向きの次へ",
+            .@"copy_mode.search_previous" => "逆向きの次へ",
             .@"app.update" => "最新のビルドに更新する（2回目で開き直す）",
             .@"palette.open" => "コマンドパレットを開く。開いていれば閉じる",
             .@"palette.up" => "上の操作へ",
@@ -207,7 +276,7 @@ pub const Action = enum {
 
     /// その文脈で意味を持つか。持たない割り当ては設定の誤りとして扱う。
     pub fn allowedIn(self: Action, context: Context) bool {
-        if (self == .@"skk.toggle" or self == .@"settings.open" or self == .@"palette.open") return true;
+        if (self == .@"skk.toggle" or self == .@"settings.open" or self == .@"palette.open" or self == .@"copy_mode.open") return true;
         const name = @tagName(self);
         const context_name = @tagName(context);
         if (std.mem.startsWith(u8, name, "skk.")) return std.mem.startsWith(u8, context_name, "skk.");
@@ -215,6 +284,7 @@ pub const Action = enum {
         if (std.mem.startsWith(u8, name, "line_edit.")) return context == .line_edit;
         if (std.mem.startsWith(u8, name, "settings.")) return context == .settings;
         if (std.mem.startsWith(u8, name, "palette.")) return context == .palette;
+        if (std.mem.startsWith(u8, name, "copy_mode.")) return context == .copy_mode or (context == .global and self == .@"copy_mode.search_backward");
         if (std.mem.startsWith(u8, name, "key_capture.")) return context == .key_capture;
         return true;
     }

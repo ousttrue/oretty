@@ -6,10 +6,12 @@ test {
     _ = @import("app/clock.zig");
     _ = @import("app/composer.zig");
     _ = @import("app/config.zig");
+    _ = @import("app/copy_mode.zig");
     _ = @import("app/input_router.zig");
     _ = @import("app/keymap.zig");
     _ = @import("app/line_edit.zig");
     _ = @import("app/palette.zig");
+    _ = @import("app/search.zig");
     _ = @import("app/selection.zig");
     _ = @import("app/settings.zig");
     _ = @import("app/setup.zig");

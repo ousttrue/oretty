@@ -99,6 +99,7 @@ fn contextHelp(context: Context) []const u8 {
         .settings => "設定画面",
         .palette => "コマンドパレット。文字の編集と決定は <code>line_edit</code>",
         .key_capture => "コマンドパレットで、割り当てるキーを待っている間",
+        .copy_mode => "コピーモード。検索の欄を開いている間は <code>line_edit</code>",
         .scrollback => "履歴を見ている間",
         .global => "いつでも。修飾キー付きか機能キーに限る",
     };
@@ -385,6 +386,7 @@ const groups = [_]struct { id: []const u8, title: []const u8 }{
     .{ .id = "pane", .title = "枠（画面分割）" },
     .{ .id = "font", .title = "文字の大きさ" },
     .{ .id = "scroll", .title = "履歴" },
+    .{ .id = "copy_mode", .title = "コピーモードと検索" },
     .{ .id = "app", .title = "更新" },
     .{ .id = "palette", .title = "コマンドパレット" },
     .{ .id = "key_capture", .title = "キーの割り当て待ち" },
@@ -411,6 +413,9 @@ fn detail(action: Action) ?[]const u8 {
         .@"pane.close" => "確認はしない。",
         .@"font.increase", .@"font.decrease" => "一時的なもので、設定には保存しない。",
         .@"font.reset" => "設定の <a href=\"config.html#font.size\"><code>font.size</code></a> に戻す。",
+        .@"copy_mode.open" => "キーボードで画面と履歴を動き、選んでコピーする。動きは tmux の vi 風の設定に合わせてある。入っている間は、出力が届いても見ている所は動かない。",
+        .@"copy_mode.select_line" => "折り返してつながった行は、まとめて選ぶ。",
+        .@"copy_mode.search_backward" => "コピーモードの外で使うと、入ってから検索を始める。打つたびに探し、<kbd>Enter</kbd> でそこに残り、<kbd>Esc</kbd> で元の所に戻る。英字の大文字を含めたときだけ、大文字と小文字を区別する。",
         .@"app.update" => "1回目は裏でダウンロードし、2回目で確認してから開き直す。シェルはすべて終わるが、タブの配置は戻る。配布しているビルドだけで使える。",
         .@"palette.open" => "文字を打つと、説明と名前の両方から探す。空白で区切ると、すべてを含むものに絞る。最近使ったものが上に出る。",
         .@"palette.assign_key" => "割り当てたいキーを押すと、設定ファイルの <a href=\"config.html#keys.global\"><code>[keys.global]</code></a> に保存する。それまでのキーは外れる。",
@@ -433,7 +438,7 @@ fn detail(action: Action) ?[]const u8 {
 /// キーの横に添える、短い場面の名前。種類だけで分かるなら null
 fn sceneOf(context: Context) ?[]const u8 {
     return switch (context) {
-        .global, .confirm, .line_edit, .settings, .palette, .key_capture => null,
+        .global, .confirm, .line_edit, .settings, .palette, .key_capture, .copy_mode => null,
         .scrollback => "履歴を見ている間",
         .@"skk.ascii" => "ascii",
         .@"skk.zenkaku" => "全角英数",

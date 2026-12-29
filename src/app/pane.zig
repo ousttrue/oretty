@@ -42,6 +42,8 @@ pub const Pane = struct {
     skk: Composer,
     /// 履歴を見ているとき、一番上に見せる行の番号。null なら最新に追従する
     top: ?u64 = null,
+    /// コピーモードの間、出力が届いても見ている所を動かさない
+    held: bool = false,
     cursor_shape: ?core.CursorShape = null,
     selection: ?Selection = null,
     /// アプリに押したと伝えたボタン。離すまで、操作はアプリのもの
@@ -199,8 +201,13 @@ pub const Pane = struct {
     pub fn scrollTo(self: *Pane, target: ?u64) void {
         const first = self.grid.firstVisible();
         const top = @max(target orelse first, self.grid.oldest());
-        self.top = if (top >= first) null else top;
+        self.top = if (top < first) top else if (self.held) first else null;
         self.dirty = true;
+    }
+
+    pub fn hold(self: *Pane, held: bool) void {
+        self.held = held;
+        self.scrollTo(self.top);
     }
 
     // ---- 選択 ----
@@ -230,7 +237,7 @@ pub const Pane = struct {
     /// 選んだ文字。なければ null。呼び出し側が解放する
     pub fn selectedText(self: *Pane) ?[]u8 {
         const r = self.selectedRange() orelse return null;
-        return self.grid.textAlloc(self.gpa, r.from, r.to) catch null;
+        return selection_mod.textAlloc(&self.grid, self.gpa, r) catch null;
     }
 
     // ---- マウス ----

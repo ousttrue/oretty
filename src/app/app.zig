@@ -29,6 +29,8 @@ const Problems = @import("problems.zig").Problems;
 const Watcher = @import("watcher.zig").Watcher;
 const skk_mod = @import("skk.zig");
 const skk_view = @import("../ui/skk_view.zig");
+const copy_view = @import("../ui/copy_view.zig");
+const CopyMode = @import("copy_mode.zig").CopyMode;
 const image_view = @import("../ui/image_view.zig");
 const settings_mod = @import("settings.zig");
 const installed = @import("../font/installed.zig");
@@ -107,6 +109,8 @@ pub const App = struct {
     /// コマンドパレット。開いていれば、すべてのキーを受ける
     palette: ?Palette = null,
     palette_area: tabs_mod.Area = .{},
+    /// 描いているタブで、検索に合ったもの
+    found: std.ArrayList(@import("selection.zig").Range) = .empty,
     /// パレットで使った順番
     used: palette_mod.Used = .initFill(0),
     used_count: u32 = 0,
@@ -215,6 +219,7 @@ pub const App = struct {
         self.tabs.deinit();
         self.skk.deinit();
         self.textures.deinit();
+        self.found.deinit(self.gpa);
         im.im_shutdown();
         glfw.glfwDestroyWindow(self.window);
         glfw.glfwTerminate();
@@ -625,7 +630,9 @@ pub const App = struct {
             return true;
         }
         const tab = self.tabs.focused orelse return false;
-        return tab.input().insert(text);
+        if (!tab.input().insert(text)) return false;
+        if (tab.copy) |*c| c.update(tab.pane);
+        return true;
     }
 
     /// 設定画面かコマンドパレットの上か。閉じていれば、範囲は空
@@ -1029,6 +1036,9 @@ pub const App = struct {
         pane.dirty = false;
         const x = tab.area.x + padding;
         const y = tab.area.y + padding;
+        // 続けられなくなっていれば出る
+        if (tab.copy) |*c| if (c.cursor(pane) == null) tab.endCopy();
+        const copying: ?*CopyMode = if (tab.copy) |*c| c else null;
         const reverse = pane.vt.modes().reverse;
         im.im_rect(tab.area.x, tab.area.y, tab.area.x + tab.area.width, tab.area.y + tab.area.height, color(if (reverse) grid_view.default_fg else grid_view.default_bg));
         const pos = pane.vt.cursor();
@@ -1037,14 +1047,23 @@ pub const App = struct {
         const top = input.top().view();
         const line = input.topLine();
         const typing = pane.skk.busy();
-        const cursor: ?grid_view.Cursor = if (pane.vt.modes().cursor_visible and !typing) .{
+        const active = self.focused and tab == self.tabs.focused and line == null and self.activeSettings() == null and self.palette == null;
+        const cursor: ?grid_view.Cursor = if (copying) |c| .{
+            .line = c.cursor(pane).?.line,
+            .col = c.cursor(pane).?.col,
+            .shape = .block,
+            .focused = active,
+            .color = copy_view.accent,
+        } else if (pane.vt.modes().cursor_visible and !typing) .{
             .line = pane.grid.firstVisible() + pos.row,
             .col = @min(pos.col, pane.grid.size.cols - 1),
             .shape = pane.cursor_shape orelse .block,
-            .focused = self.focused and tab == self.tabs.focused and line == null and self.activeSettings() == null and self.palette == null,
+            .focused = active,
             .color = if (pane.skk.root.enabled) skk_view.cursorColor(&base) else null,
         } else null;
-        grid_view.draw(&self.fonts, &pane.grid, pane.visibleTop(), x, y, reverse, cursor, pane.selectedRange(), .{
+        self.found.clearRetainingCapacity();
+        if (copying) |c| c.query.visible(&pane.grid, pane.visibleTop(), pane.grid.size.rows, self.gpa, &self.found) catch {};
+        grid_view.draw(&self.fonts, &pane.grid, pane.visibleTop(), x, y, reverse, cursor, pane.selectedRange(), self.found.items, .{
             .cache = &self.textures,
             .layer = pane.images.active(&pane.grid),
             .size = pane.grid.size,
@@ -1054,16 +1073,18 @@ pub const App = struct {
             .cell_width = self.fonts.cell_width,
             .cell_height = self.fonts.cell_height,
         });
-        // 名前を打っている間は、シェルのほうの未確定文字列は出さない
-        const renaming = tab.rename != null;
+        // 名前や探す文字を打っている間は、シェルのほうの未確定文字列は出さない
+        const own_line = tab.rename != null or copying != null;
+        const row: u16 = if (copying) |c| @intCast(c.cursor(pane).?.line -| pane.visibleTop()) else 0;
+        const last = pane.grid.size.rows - 1;
         skk_view.draw(&self.fonts, .{
-            .base = if (pane.skk.root.enabled and !renaming) &base else null,
+            .base = if (pane.skk.root.enabled and !own_line) &base else null,
             .line = if (line) |l| .{
-                .prompt = if (input.prompt().len > 0) input.prompt() else "タブ名: ",
+                .prompt = if (input.prompt().len > 0) input.prompt() else if (tab.rename != null) "タブ名: " else if (copying) |c| c.prompt() else "",
                 .before = l.before(),
                 .after = l.after(),
             } else null,
-            .top = if (input.top().enabled) &top else null,
+            .top = if (input.top().enabled and (copying == null or line != null)) &top else null,
         }, self.config.skk.candidate_keys, .{
             .x = x,
             .y = y,
@@ -1072,8 +1093,12 @@ pub const App = struct {
             // 履歴を見ている間は、カーソルは画面の外にある
             .cursor = if (pane.top == null) .{ .row = pos.row, .col = @min(pos.col, pane.grid.size.cols - 1) } else null,
             .status = self.confirming == null,
+            // 検索の欄は一番下。カーソルが隠れるなら一番上
+            .line_row = if (copying == null) null else if (row == last) 0 else last,
             .width = pane.width,
         });
+        if (copying) |c| copy_view.draw(&self.fonts, pane, c, tab.area, row);
+        if (copying != null or pane.top != null) copy_view.drawScrollbar(pane, tab.area, copying != null);
         return state;
     }
 
@@ -1134,11 +1159,13 @@ pub const App = struct {
         if (self.palette) |*p| return self.handlePalette(p, chord);
         if (self.activeSettings()) |s| return self.handleSettings(s, chord);
         const pane = if (self.tabs.focused) |tab| tab.pane else null;
-        if (self.tabs.focused) |tab| if (self.compose(tab, chord)) return;
+        const copying = if (self.tabs.focused) |tab| tab.copy != null and tab.input().topLine() == null else false;
+        if (self.tabs.focused) |tab| if (!copying and self.compose(tab, chord)) return;
         // 欄に打っている間は、使わなかったキーもシェルへ送らない
         const editing = if (self.tabs.focused) |tab| tab.input().topLine() != null else false;
-        const scrolled = if (pane) |p| p.top != null else false;
-        for ([_]@import("action.zig").Context{ .scrollback, .global }) |context| {
+        const scrolled = if (pane) |p| p.top != null and self.tabs.focused.?.copy == null else false;
+        for ([_]@import("action.zig").Context{ .copy_mode, .scrollback, .global }) |context| {
+            if (context == .copy_mode and !copying) continue;
             if (context == .scrollback and !scrolled) continue;
             switch (self.config.keymap.get(context, chord) orelse continue) {
                 .action => |action| return self.perform(action),
@@ -1147,7 +1174,7 @@ pub const App = struct {
                 .pass => break,
             }
         }
-        if (!editing) if (pane) |p| p.sendKey(chord);
+        if (!editing and !copying) if (pane) |p| p.sendKey(chord);
     }
 
     /// SKK か1行入力がキーを使ったら true
@@ -1157,6 +1184,7 @@ pub const App = struct {
         // メモリが足りなければ、そのキーはなかったことにする
         const step = input.press(&self.config.keymap, chord) catch return true;
         self.dirty = true;
+        if (tab.copy) |*c| c.update(pane);
         self.skk.schedule(glfw.glfwGetTime());
         if (step.commit.len > 0) pane.send(step.commit);
         // 未確定文字列と登録の欄はカーソルの位置に出るので、履歴から戻る
@@ -1168,7 +1196,12 @@ pub const App = struct {
             .text => |text| pane.send(text),
             .action => |action| self.perform(action),
             .confirm_delete => self.confirming = input,
-            .accept, .cancel => {
+            .accept, .cancel => if (tab.rename == null) {
+                if (tab.copy) |*c| {
+                    if (step.next == .accept) c.accept(pane) else if (c.cancel(pane) == .close) tab.endCopy();
+                }
+                return true;
+            } else {
                 tab.endRename(self.gpa, step.next == .accept);
                 self.updateTitle();
             },
@@ -1177,7 +1210,10 @@ pub const App = struct {
     }
 
     fn sendText(self: *App, tab: *Tab, text: []const u8) void {
-        if (!self.insertText(text)) tab.pane.send(text);
+        if (!self.insertText(text)) {
+            tab.endCopy();
+            tab.pane.send(text);
+        }
         self.dirty = true;
     }
 
@@ -1213,11 +1249,19 @@ pub const App = struct {
             },
             .paste => {
                 const text = glfw.glfwGetClipboardString(self.window) orelse return;
-                if (!self.insertText(std.mem.span(text))) pane.paste(std.mem.span(text));
+                if (!self.insertText(std.mem.span(text))) {
+                    tab.endCopy();
+                    pane.paste(std.mem.span(text));
+                }
                 self.dirty = true;
             },
             .@"tab.rename" => {
                 tab.beginRename(self.gpa);
+                if (self.settings) |*s| s.active = false;
+                self.dirty = true;
+            },
+            .@"copy_mode.open" => {
+                if (tab.copy != null) tab.endCopy() else _ = tab.beginCopy(self.gpa);
                 if (self.settings) |*s| s.active = false;
                 self.dirty = true;
             },
@@ -1240,7 +1284,25 @@ pub const App = struct {
             .@"scroll.page_down" => pane.scroll(page),
             .@"scroll.top" => pane.scrollTo(0),
             .@"scroll.bottom" => pane.scrollTo(null),
-            else => self.notice("まだ使えない操作です: {s}", .{@tagName(action)}),
+            else => {
+                // 残りは、コピーモードの操作だけ
+                if (tab.copy == null and action == .@"copy_mode.search_backward") {
+                    const c = tab.beginCopy(self.gpa) orelse return;
+                    c.openField(pane, true, true);
+                    if (self.settings) |*s| s.active = false;
+                } else if (tab.copy) |*c| switch (c.perform(pane, action)) {
+                    .stay => {},
+                    .copy => {
+                        if (pane.selectedText()) |text| {
+                            defer self.gpa.free(text);
+                            self.copy(text);
+                        }
+                        tab.endCopy();
+                    },
+                    .close => tab.endCopy(),
+                };
+                self.dirty = true;
+            },
         }
     }
 
@@ -1342,7 +1404,7 @@ pub const App = struct {
         }
         if (tab != self.tabs.focused) self.focusTab(tab);
         // Shift を押していれば、アプリがマウスを使っていても文字を選べる
-        if (!mods.shift and !self.selecting and pane.reportMouse(event)) {
+        if (!mods.shift and !self.selecting and tab.copy == null and pane.reportMouse(event)) {
             pane.reported = which;
             self.mouse_tab = tab;
             return;
@@ -1362,6 +1424,13 @@ pub const App = struct {
             2 => .word,
             else => .line,
         };
+        if (tab.copy) |*c| {
+            if (unit == .word) return c.selectWord(pane, here);
+            c.setSelect(pane, .none);
+            c.moveTo(pane, here);
+            if (unit == .line) c.setSelect(pane, .line);
+            return;
+        }
         pane.select(if (unit == .char) at.place else here, unit);
     }
 
@@ -1369,7 +1438,7 @@ pub const App = struct {
     fn dragSelection(self: *App) void {
         const tab = self.mouse_tab orelse return;
         const pane = tab.pane;
-        const s = &(pane.selection orelse return);
+        if (tab.copy == null and pane.selection == null) return;
         const at = self.pointer(tab);
         const now = glfw.glfwGetTime();
         if (at.outside != 0 and now - self.scroll_time >= autoscroll) {
@@ -1377,7 +1446,15 @@ pub const App = struct {
             pane.scroll(at.outside);
         }
         const target = self.pointer(tab);
-        const place: Place = if (s.unit == .char)
+        if (tab.copy) |*c| {
+            const here: Place = .{ .line = target.place.line, .col = target.cell.col };
+            // 押しただけで動かしていなければ、選ばない
+            if (std.meta.eql(here, self.drag_place orelse self.click_place)) return;
+            self.drag_place = here;
+            if (c.select == .none) c.setSelect(pane, .char);
+            return c.moveTo(pane, here);
+        }
+        const place: Place = if (pane.selection.?.unit == .char)
             target.place
         else
             .{ .line = target.place.line, .col = target.cell.col };
@@ -1438,7 +1515,7 @@ pub const App = struct {
         const tab = self.underMouse() orelse return;
         const pane = tab.pane;
         if (self.selecting) return; // ループが dragSelection を呼ぶ
-        const mode = pane.vt.modes().mouse;
+        const mode = if (tab.copy != null) .none else pane.vt.modes().mouse;
         if (mode == .none or mode == .click) return;
         const mods = glfw.currentMods(window);
         if (mods.shift and pane.reported == .none) return;
@@ -1466,6 +1543,7 @@ pub const App = struct {
         self.wheel_rest -= lines;
         if (lines == 0) return;
         const mods = glfw.currentMods(window);
+        if (tab.copy) |*c| return c.scroll(pane, -@as(i64, @intFromFloat(lines)));
         if (!mods.shift and pane.vt.modes().mouse != .none) {
             const event: mouse_encoder.Event = .{
                 .kind = .press,

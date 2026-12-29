@@ -85,7 +85,7 @@ src/
                       tabs.zig（タブの一覧、移動先の選び方、配置の保存）, input_router, action, keymap, default_keys.toml,
                       config, toml, problems, watcher.zig（設定ファイルの変化を知る）,
                       palette.zig（コマンドパレットの中身）, settings.zig（設定画面の中身）, update.zig（最新のビルドへの入れ替え）,
-                      console.zig（コマンドとしての出力）, setup.zig（`--init`）, skk.zig（キーの受け渡し、辞書の読み込みと保存）,
+                      copy_mode.zig（コピーモード）, search.zig（文字を探す）, console.zig（コマンドとしての出力）, setup.zig（`--init`）, skk.zig（キーの受け渡し、辞書の読み込みと保存）,
                       clock.zig（今日の日付）, composer.zig（SKK と1行入力を重ねる。辞書登録もここ）, line_edit.zig（欄の中身）
   pty/                pty.zig（待ち行列とスレッド）, command.zig（シェルと環境変数）, posix.zig, conpty.zig
   vt/                 core.zig（境界）, parser.zig, state.zig, width.zig, width_table.zig（生成物）, splitter.zig, grid.zig,
@@ -100,6 +100,7 @@ src/
   ui/                 imshim.cpp / .h / .zig, imconfig_oretty.h, glfw.zig（使う API の宣言）, grid_view.zig,
                       color_font.cpp（色付きの絵文字）, box_drawing.zig（罫線とブロック要素）, image_view.zig（テクスチャ）, skk_view.zig,
                       settings_view.zig（設定画面を描く）, palette_view.zig（コマンドパレットを描く）,
+                      copy_view.zig（コピーモードの枠と札、スクロールバー）,
                       wayland/（wayland-scanner が作ったヘッダーと、xkbcommon の必要な分だけの宣言）
 tools/                width_table.zig（文字幅の表を作る）, icon.zig（アイコンを作る）, wayland_protocols.sh（src/ui/wayland を作る）,
                       pages.sh（配布用にまとめる）, ci_zig.sh（GitHub Actions で Zig を入れる）,
@@ -525,6 +526,48 @@ jisx0201 = false
 - 自分でビルドしたもの（隣に `VERSION.txt` がない）は更新できない。
 - 試すときは `zig build -Dupdate-url=http://127.0.0.1:<ポート>` で、取ってくる場所を変える。
 
+### コピーモード
+
+キーボードだけで、画面と履歴を動き、選び、コピーする。動きとキーは tmux の vi 風の設定に合わせる。`copy_mode.open`（`Ctrl+Shift+X`）で入る。状態はタブごとに持つ（`copy_mode.zig`）。
+
+- **カーソル**: シェルのカーソルの位置（履歴を見ていれば画面の一番下の行）から始める。`Mark` で持ち、画面が流れても同じ文字を指す。最後の文字より右へは行かない（矩形の選択中を除く）。
+- **画面は止まって見える**: 入っている間に出力が届いても、見ている所を動かさない（`Pane.held`）。出力は受け取り続ける。
+- **キー**: 割り当てのないキーは捨て、シェルへは送らない。`global` の操作は使える。SKK は検索の欄でだけ使える。貼り付けは、出てからシェルへ送る。
+- **選択**: 文字、行（折り返しをつないだもの）、矩形の3種類。端の文字を含む。途中で種類を替えても、始めた所は変わらない。`Pane.selection` に写し、描画とコピーはマウスの選択と共通にする。
+- **出る**: コピーすると出る。`Esc` は、選択があれば外し、なければ出る。出たら最新の行へ戻る。通常画面と代替画面が切り替わったときと、カーソルの行が消えたときも出る。
+- **見た目**（`copy_view.zig`）: ペインをオレンジの枠で囲み、右上に、種類（コピーモード、文字選択、行選択、矩形選択）と行の位置を塗りつぶした札で出す。カーソルも同じ色にする。カーソルが隠れるときは、札を右下に移す。
+- **スクロールバー**: 右端に、履歴全体のうち見えている範囲を示す。コピーモードの外でも、履歴を見ている間は出す。押して動かすことはできない。
+- **マウス**: 押した所へカーソルが移り、ドラッグで選べる。ホイールでは画面を送り、カーソルは見えている範囲に収める。アプリへは送らない。
+- 回数の指定（`3j`）、`f` `t` による移動、`gg` のような複数キーは作らない。
+
+| 操作 | 既定のキー（`[keys.copy_mode]`） |
+|---|---|
+| 左 / 下 / 上 / 右 | `h` `j` `k` `l`、矢印 |
+| 次の単語 / 前の単語 / 単語の終わり | `w` / `b` / `e` |
+| 行の先頭 / 最初の文字 / 行末 | `0` `Home` / `^` / `$` `End` |
+| 履歴の先頭 / 最後の行 | `g` / `G` |
+| 画面の上 / 中 / 下 | `H` / `M` / `L` |
+| 半画面 上 / 下 | `Ctrl+U` / `Ctrl+D` |
+| 1画面 上 / 下 | `Ctrl+B` `PageUp` / `Ctrl+F` `PageDown` |
+| 画面だけを1行 上 / 下 | `K` `Ctrl+Y` / `J` `Ctrl+E` |
+| 文字 / 行 / 矩形の選択を始める、やめる | `Space` / `V` / `v` `Ctrl+V` |
+| 選択の反対の端へ | `o` |
+| コピーして出る（選択がなければ出るだけ） | `Enter` `y` |
+| 古いほうへ / 新しいほうへ検索 | `?` / `/` |
+| 同じ向きの次 / 逆向きの次 | `n` / `N` |
+| 選択を外す、出る / すぐ出る | `Esc` `Ctrl+G` / `q` |
+
+### 検索
+
+検索は、コピーモードのカーソルを動かす操作の1つ。`Ctrl+Shift+F` は、コピーモードに入って古いほうへの検索を始める近道。
+
+- 打つたびに、始めた所から探して、見つけた所を見せる。`Enter` で欄を閉じ、カーソルをそこに置く。空のまま決定すると、前に探したものの続きになる。`Esc` なら始めた所に戻り、近道から始めたならコピーモードも出る。
+- 選んでいる途中なら、見つけた所まで選択が伸びる。
+- 見えているものすべてに色を付ける。コピーモードを出ると消える。
+- 端では止まり、回らない。英字の大文字を含めたときだけ、大文字と小文字を区別する。正規表現は使えない。
+- 折り返しの印でつながった行はまたいで探す。代替画面では、その画面だけを探す。
+- 欄は `line_edit`。一番下の行に出し、カーソルが隠れるときは一番上に出す。
+
 ### マウス
 
 - ドラッグで文字、ダブルクリックで単語、トリプルクリックで行（折り返しをつないだもの）を選ぶ。コピーは Action `copy` だけで、選んだだけではコピーしない。
@@ -544,11 +587,12 @@ jisx0201 = false
 | `settings` | 設定画面 |
 | `palette` | コマンドパレット |
 | `key_capture` | 割り当てるキーを待っている間 |
+| `copy_mode` | コピーモード |
 | `confirm` | はい / いいえの確認 |
 | `skk.ascii` `skk.zenkaku` `skk.abbrev` | 各入力モード |
 | `skk.kana` `skk.midashi` `skk.henkan` `skk.list` | かなモードの■、▽、▼、候補一覧 |
 
-- 狭い文脈から順に探す: `confirm` → SKK → `line_edit` → `scrollback` → `global` → シェルへ。
+- 狭い文脈から順に探す: `confirm` → SKK → `line_edit` → `copy_mode` → `scrollback` → `global` → シェルへ。
   設定画面がキーを受けている間は、`confirm` → SKK → `line_edit`（欄がなければ `settings`）→ `global` で終わり、シェルへは送らない。
   コマンドパレットが開いている間は、`confirm` → SKK → `line_edit` → `palette` → `global` で終わる。
   SKK が1行入力より先なのは、辞書登録の途中でも▽や▼の `Enter` `Backspace` `Ctrl+G` を SKK が受けるため。SKK が使わなければ次へ回す。

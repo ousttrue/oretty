@@ -65,7 +65,9 @@ SKK の辞書がなければ、取ってくるためのコマンドが表示さ�
 | 次のタブ / 前のタブ | `Ctrl+Tab` / `Ctrl+Shift+Tab` |
 | 右に分割 / 下に分割 | `Ctrl+Shift+E` / `Ctrl+Shift+O` |
 | 分割した枠の間を移る | `Ctrl+Shift+矢印` |
-| 文字を大きく / 小さく / 戻す | `Ctrl+=` / `Ctrl+-` / `Ctrl+0` |
+| コピーモード（tmux の vi 風。`Space` で選択、`V` で行、`v` で矩形、`Enter` でコピー、`q` で出る） | `Ctrl+Shift+X` |
+| 画面と履歴を検索（`Enter` の後は `n` / `N` で次へ） | `Ctrl+Shift+F` |
+| 文字を大きく / 小さく | `Ctrl+=` / `Ctrl+-` |
 | 履歴をさかのぼる / 進む | `Shift+PageUp` / `Shift+PageDown` |
 
 マウスを使うアプリの中でも、Shift を押しながらドラッグすれば文字を選べる。

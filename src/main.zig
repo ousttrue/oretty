@@ -9,6 +9,7 @@ const Problems = @import("app/problems.zig").Problems;
 const Watcher = @import("app/watcher.zig").Watcher;
 const console = @import("app/console.zig");
 const setup = @import("app/setup.zig");
+const xdg_entry = @import("app/xdg_entry.zig");
 
 pub fn main(init: std.process.Init) !u8 {
     if (builtin.os.tag == .windows) {
@@ -66,6 +67,7 @@ const usage =
     \\使い方:
     \\  oretty                 ターミナルを開く
     \\  oretty --init          設定ファイルと、SKK の辞書を置くフォルダを用意する
+    \\  oretty --xdg-entry     アプリの一覧とアイコンに登録する（Linux だけ）
     \\  oretty --dump-config   今の設定を、既定値も含めてすべて書き出す
     \\  oretty --version       版を書き出す
     \\
@@ -75,6 +77,7 @@ const usage =
 fn command(init: std.process.Init, args: []const [:0]const u8) !u8 {
     if (args.len == 1) {
         if (std.mem.eql(u8, args[0], "--init")) return setUp(init);
+        if (builtin.os.tag == .linux and std.mem.eql(u8, args[0], "--xdg-entry")) return addXdgEntry(init);
         if (std.mem.eql(u8, args[0], "--dump-config")) return dumpConfig(init);
         // 更新のときに、新しい実行ファイルが動くかを確かめるのにも使う
         if (std.mem.eql(u8, args[0], "--version")) {
@@ -95,6 +98,19 @@ fn setUp(init: std.process.Init) !u8 {
     var text: std.Io.Writer.Allocating = .init(init.gpa);
     defer text.deinit();
     const ok = try setup.run(init.gpa, init.io, path, config_mod.homeDir(builtin.os.tag, init.environ_map), &text.writer);
+    try console.write(init.gpa, init.io, if (ok) .out else .err, text.written());
+    return if (ok) 0 else 1;
+}
+
+fn addXdgEntry(init: std.process.Init) !u8 {
+    const arena = init.arena.allocator();
+    const data_home = try config_mod.dataHome(arena, init.environ_map) orelse {
+        try console.write(init.gpa, init.io, .err, "登録する場所が決まりません。環境変数 HOME がありません\n");
+        return 1;
+    };
+    const exe = std.process.executablePathAlloc(init.io, arena) catch "";
+    var text: std.Io.Writer.Allocating = .init(arena);
+    const ok = try xdg_entry.run(arena, init.io, data_home, exe, &text.writer);
     try console.write(init.gpa, init.io, if (ok) .out else .err, text.written());
     return if (ok) 0 else 1;
 }

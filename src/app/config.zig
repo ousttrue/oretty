@@ -531,6 +531,12 @@ pub fn layoutPath(arena: Allocator, os: std.Target.Os.Tag, env: *const std.proce
     return pathIn(arena, os, env, "XDG_DATA_HOME", ".local/share", "layout.ini");
 }
 
+/// アプリの登録やアイコンを置く場所。Linux だけ
+pub fn dataHome(arena: Allocator, env: *const std.process.Environ.Map) Allocator.Error!?[]const u8 {
+    const file = try layoutPath(arena, .linux, env) orelse return null;
+    return file[0 .. file.len - "/oretty/layout.ini".len];
+}
+
 fn pathIn(
     arena: Allocator,
     os: std.Target.Os.Tag,
@@ -1224,6 +1230,9 @@ test "設定ファイルの場所と ~ の展開" {
     try testing.expectEqualStrings("/home/u", try expandHome(a, "~", "/home/u"));
     try testing.expectEqualStrings("~bob/L", try expandHome(a, "~bob/L", "/home/u"));
     try testing.expectEqualStrings("/a/~", try expandHome(a, "/a/~", "/home/u"));
+    try testing.expectEqualStrings("/home/u/.local/share", (try dataHome(a, &env)).?);
+    try env.put("XDG_DATA_HOME", "/d");
+    try testing.expectEqualStrings("/d", (try dataHome(a, &env)).?);
 }
 
 fn loadAndDiscard(gpa: Allocator, source: []const u8) !void {

@@ -17,6 +17,7 @@ test {
     _ = @import("app/selection.zig");
     _ = @import("app/settings.zig");
     _ = @import("app/setup.zig");
+    _ = @import("app/xdg_entry.zig");
     _ = @import("app/skk.zig");
     _ = @import("app/tabs.zig");
     _ = @import("app/toml.zig");

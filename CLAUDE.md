@@ -18,7 +18,7 @@ oretty（オレッティ）は、Linux（Wayland）と Windows で動く自作�
 4. タブと画面分割
 5. キー割り当てを、設定ファイルですべて変えられる
 
-やらないこと（当面）: X11 と macOS、リガチャ、設定 GUI、Lua による設定、SSH 内蔵、Sixel、プラグイン。
+やらないこと（当面）: X11 と macOS、リガチャ、Lua による設定、SSH 内蔵、Sixel、プラグイン。
 
 ## 2. 決定事項
 
@@ -81,6 +81,7 @@ src/
   app/                app.zig（ウィンドウとループ）, pane.zig（シェル1つ分）, selection.zig,
                       tabs.zig（タブの一覧、移動先の選び方、配置の保存）, input_router, action, keymap, default_keys.toml,
                       config, toml, problems, watcher.zig（設定ファイルの変化を知る）,
+                      settings.zig（設定画面の中身）,
                       console.zig（コマンドとしての出力）, setup.zig（`--init`）, skk.zig（キーの受け渡し、辞書の読み込みと保存）,
                       clock.zig（今日の日付）, composer.zig（SKK と1行入力を重ねる。辞書登録もここ）, line_edit.zig（欄の中身）
   pty/                pty.zig（待ち行列とスレッド）, command.zig（シェルと環境変数）, posix.zig, conpty.zig
@@ -94,6 +95,7 @@ src/
                       dictionaries.zig（個人とシステムをまとめる）, encoding.zig
   ui/                 imshim.cpp / .h / .zig, imconfig_oretty.h, glfw.zig（使う API の宣言）, grid_view.zig,
                       color_font.cpp（色付きの絵文字）, box_drawing.zig（罫線とブロック要素）, image_view.zig（テクスチャ）, skk_view.zig,
+                      settings_view.zig（設定画面を描く）,
                       wayland/（wayland-scanner が作ったヘッダーと、xkbcommon の必要な分だけの宣言）
 tools/                width_table.zig（文字幅の表を作る）, wayland_protocols.sh（src/ui/wayland を作る）,
                       pages.sh（配布用にまとめる）, ci_zig.sh（GitHub Actions で Zig を入れる）
@@ -477,6 +479,18 @@ jisx0201 = false
   ImGui は誤った配置で止まることがあるので、チェックサムが合わないファイルは使わない。複数の oretty を使うと、最後に終わったものが残る。
 - ImGui は変化を何回かに分けて反映するので、操作の後に数回だけ余分に描く。1つのタブの上でマウスが動くだけなら描かない。
 
+### 設定画面
+
+`settings.open`（`Ctrl+,`）で開く。`[font]` `[terminal]` `[skk]` の全項目を変えられる。キーの割り当てと `[skk.romaji]` は、まだファイルでだけ変えられる。
+
+- 変えるとすぐ `config.toml` に書き、読み直して反映する。画面だけの設定は持たない。
+- 書き換えるのはその項目だけで、コメントと並びは残す（`Config.edit`）。書く前に読み直し、狙いどおりでなければ保存しない。
+- 既定値に戻すと、行ごと消す。同じ行にコメントがあれば、残すために既定値を書く。
+- 項目は `config.zig` の型から並べる。足したら `settings.zig` の `label` にも名前を書く（書かないとビルドできない）。
+- 文字の欄は `line_edit` で受けるので、SKK も使える。欄のほかは ImGui の部品を使う。
+- 開いたままタブを使える。最後に押した側がキーを受け、タブを選ぶとタブに移る。
+- 位置と大きさは保存しない。
+
 ### マウス
 
 - ドラッグで文字、ダブルクリックで単語、トリプルクリックで行（折り返しをつないだもの）を選ぶ。コピーは Action `copy` だけで、選んだだけではコピーしない。
@@ -492,12 +506,14 @@ jisx0201 = false
 |---|---|
 | `global` | 常時（タブ、分割、コピー、文字サイズ） |
 | `scrollback` | 履歴を見ている間 |
-| `line_edit` | タブ名、辞書登録、検索の入力 |
+| `line_edit` | タブ名、辞書登録、検索、設定画面の入力 |
+| `settings` | 設定画面 |
 | `confirm` | はい / いいえの確認 |
 | `skk.ascii` `skk.zenkaku` `skk.abbrev` | 各入力モード |
 | `skk.kana` `skk.midashi` `skk.henkan` `skk.list` | かなモードの■、▽、▼、候補一覧 |
 
 - 狭い文脈から順に探す: `confirm` → SKK → `line_edit` → `scrollback` → `global` → シェルへ。
+  設定画面がキーを受けている間は、`confirm` → SKK → `line_edit`（欄がなければ `settings`）→ `global` で終わり、シェルへは送らない。
   SKK が1行入力より先なのは、辞書登録の途中でも▽や▼の `Enter` `Backspace` `Ctrl+G` を SKK が受けるため。SKK が使わなければ次へ回す。
 - 項目は `config.zig` の `Font` `Terminal` `Skk` にフィールドを足して増やす。読み取り、知らない項目の検出、`--dump-config` はそこから作られる。
 - 既定のキーは `src/app/default_keys.toml` に書く。利用者の設定と同じ経路で読む。Zig のコードには書かない。

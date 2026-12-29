@@ -35,6 +35,8 @@ bool im_init(GLFWwindow *window) {
     ImVec4 *c = style.Colors;
     c[ImGuiCol_WindowBg] = c[ImGuiCol_DockingEmptyBg] = ImVec4(0.094f, 0.094f, 0.094f, 1);
     c[ImGuiCol_TitleBg] = c[ImGuiCol_TitleBgActive] = ImVec4(0.14f, 0.14f, 0.14f, 1);
+    c[ImGuiCol_FrameBg] = ImVec4(0.20f, 0.20f, 0.22f, 1);
+    c[ImGuiCol_FrameBgHovered] = ImVec4(0.27f, 0.27f, 0.31f, 1);
     c[ImGuiCol_Separator] = ImVec4(0.33f, 0.33f, 0.33f, 1);
     // キーは oretty が受け取るので、コールバックは登録させない。マウスは im_mouse_ で渡す
     return ImGui_ImplGlfw_InitForOpenGL(window, false) && ImGui_ImplOpenGL3_Init("#version 330");
@@ -192,6 +194,71 @@ void im_tab_remove(int tab) {
 
 const char *im_layout_save(size_t *size) { return ImGui::SaveIniSettingsToMemory(size); }
 void im_layout_load(const char *text, size_t size) { ImGui::LoadIniSettingsFromMemory(text, size); }
+
+bool im_panel_begin(const char *title, float width, float height, im_area *out) {
+    const ImVec2 screen = ImGui::GetIO().DisplaySize;
+    // 開いたときと、文字の大きさを変えたときに合わせる
+    static float last;
+    ImGui::SetNextWindowSize(ImVec2(ImMin(width, screen.x), ImMin(height, screen.y)), width == last ? ImGuiCond_Appearing : ImGuiCond_Always);
+    last = width;
+    ImGui::SetNextWindowPos(ImVec2(screen.x * 0.5f, screen.y * 0.5f), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1);
+    bool open = true;
+    // 配置の保存には含めない。タブの枠にも入れない
+    ImGui::Begin(title, &open, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    ImGui::PopStyleVar();
+    const ImVec2 pos = ImGui::GetWindowPos(), size = ImGui::GetWindowSize();
+    *out = {pos.x, pos.y, size.x, size.y};
+    return open;
+}
+
+void im_panel_end(void) { ImGui::End(); }
+
+void im_scroll_begin(float footer) { ImGui::BeginChild("items", ImVec2(0, -footer), 0, ImGuiWindowFlags_NoNav); }
+void im_scroll_end(void) { ImGui::EndChild(); }
+void im_heading(const char *text) { ImGui::SeparatorText(text); }
+
+void im_row_begin(int id, bool selected, bool reveal) {
+    ImGui::PushID(id);
+    ImGuiWindow *window = ImGui::GetCurrentWindow();
+    const float y = window->DC.CursorPos.y;
+    const ImRect rect(window->WorkRect.Min.x, y, window->WorkRect.Max.x, y + ImGui::GetFrameHeight());
+    if (selected) window->DrawList->AddRectFilled(rect.Min, rect.Max, IM_COL32(0x2F, 0x4F, 0x7F, 0x90));
+    if (reveal) ImGui::ScrollToRect(window, rect);
+    ImGui::AlignTextToFramePadding();
+}
+
+void im_row_end(void) { ImGui::PopID(); }
+void im_column(float x) { ImGui::SameLine(x); }
+
+void im_text(const char *text, size_t size, uint32_t color) {
+    ImGui::PushStyleColor(ImGuiCol_Text, color);
+    ImGui::TextUnformatted(text, text + size);
+    ImGui::PopStyleColor();
+}
+
+bool im_button(const char *name) {
+    const float width = ImGui::CalcTextSize(name).x + ImGui::GetStyle().FramePadding.x * 2;
+    return ImGui::Button(name, ImVec2(ImMax(width, ImGui::GetFrameHeight()), 0));
+}
+bool im_check(bool on) { return ImGui::Checkbox("##check", &on); }
+bool im_choice(const char *name, bool on) { return ImGui::RadioButton(name, on); }
+
+bool im_field(const char *text, size_t size, uint32_t color, float width, im_area *out) {
+    const ImVec2 pos = ImGui::GetCursorScreenPos();
+    const ImVec2 end(pos.x + width, pos.y + ImGui::GetFrameHeight());
+    const bool pressed = ImGui::InvisibleButton("##field", ImVec2(width, end.y - pos.y));
+    const bool visible = ImGui::IsItemVisible();
+    *out = {pos.x, pos.y, visible ? width : 0, end.y - pos.y};
+    if (!visible) return pressed;
+    ImDrawList *list = ImGui::GetWindowDrawList();
+    list->AddRectFilled(pos, end, ImGui::GetColorU32(ImGui::IsItemHovered() ? ImGuiCol_FrameBgHovered : ImGuiCol_FrameBg));
+    const ImVec2 pad = ImGui::GetStyle().FramePadding;
+    list->PushClipRect(pos, ImVec2(end.x - pad.x, end.y), true);
+    list->AddText(ImVec2(pos.x + pad.x, pos.y + pad.y), color, text, text + size);
+    list->PopClipRect();
+    return pressed;
+}
 
 void im_draw_front(void) { target = ImGui::GetForegroundDrawList(); }
 

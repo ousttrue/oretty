@@ -110,6 +110,19 @@
 "ctrl+u" = "line_edit.kill_to_start"
 "ctrl+k" = "line_edit.kill_to_end"
 
+[keys.settings]
+"up" = "settings.up"
+"ctrl+p" = "settings.up"
+"down" = "settings.down"
+"ctrl+n" = "settings.down"
+"left" = "settings.decrease"
+"right" = "settings.increase"
+"enter" = "settings.edit"
+"space" = "settings.edit"
+"delete" = "settings.reset"
+"escape" = "settings.close"
+"ctrl+g" = "settings.close"
+
 [keys.scrollback]
 "up" = "scroll.line_up"
 "down" = "scroll.line_down"
@@ -123,6 +136,7 @@
 "ctrl+shift+c" = "copy"
 "ctrl+shift+v" = "paste"
 "ctrl+shift+j" = { action = "send_text", text = "\n" }
+"ctrl+," = "settings.open"
 "ctrl+shift+t" = "tab.new"
 "ctrl+tab" = "tab.next"
 "ctrl+shift+tab" = "tab.previous"

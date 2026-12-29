@@ -36,6 +36,21 @@ pub extern fn im_layout_save(size: *usize) [*]const u8;
 pub extern fn im_layout_load(text: [*]const u8, size: usize) void;
 pub extern fn im_draw_front() void;
 
+pub const Area = extern struct { x: f32 = 0, y: f32 = 0, width: f32 = 0, height: f32 = 0 };
+pub extern fn im_panel_begin(title: [*:0]const u8, width: f32, height: f32, out: *Area) bool;
+pub extern fn im_panel_end() void;
+pub extern fn im_scroll_begin(footer: f32) void;
+pub extern fn im_scroll_end() void;
+pub extern fn im_heading(text: [*:0]const u8) void;
+pub extern fn im_row_begin(id: c_int, selected: bool, reveal: bool) void;
+pub extern fn im_row_end() void;
+pub extern fn im_column(x: f32) void;
+pub extern fn im_text(text: [*]const u8, size: usize, color: u32) void;
+pub extern fn im_button(name: [*:0]const u8) bool;
+pub extern fn im_check(on: bool) bool;
+pub extern fn im_choice(name: [*:0]const u8, on: bool) bool;
+pub extern fn im_field(text: [*]const u8, size: usize, color: u32, width: f32, out: *Area) bool;
+
 pub extern fn im_mouse_pos(window: *glfw.Window, x: f64, y: f64) void;
 pub extern fn im_mouse_enter(window: *glfw.Window, entered: c_int) void;
 pub extern fn im_mouse_button(window: *glfw.Window, button: c_int, action: c_int, mods: c_int) void;

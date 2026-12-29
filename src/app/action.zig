@@ -18,6 +18,8 @@ pub const Context = enum {
     /// 候補一覧
     @"skk.list",
     line_edit,
+    /// 設定画面
+    settings,
     scrollback,
     global,
 };
@@ -52,6 +54,15 @@ pub const Action = enum {
     @"scroll.page_down",
     @"scroll.top",
     @"scroll.bottom",
+
+    @"settings.open",
+    @"settings.close",
+    @"settings.up",
+    @"settings.down",
+    @"settings.decrease",
+    @"settings.increase",
+    @"settings.edit",
+    @"settings.reset",
 
     @"confirm.yes",
     @"confirm.no",
@@ -122,6 +133,14 @@ pub const Action = enum {
             .@"scroll.page_down" => "履歴を1画面進む",
             .@"scroll.top" => "履歴の先頭へ",
             .@"scroll.bottom" => "履歴を抜けて最新の行へ",
+            .@"settings.open" => "設定画面を開く。開いていれば閉じる",
+            .@"settings.close" => "設定画面を閉じる",
+            .@"settings.up" => "上の項目へ",
+            .@"settings.down" => "下の項目へ",
+            .@"settings.decrease" => "値を減らす、前の選択肢にする",
+            .@"settings.increase" => "値を増やす、次の選択肢にする",
+            .@"settings.edit" => "項目を変える。文字なら入力を始める",
+            .@"settings.reset" => "既定に戻す。並びの中の1つなら消す",
             .@"confirm.yes" => "はい",
             .@"confirm.no" => "いいえ",
             .@"line_edit.accept" => "入力を決定",
@@ -167,12 +186,13 @@ pub const Action = enum {
 
     /// その文脈で意味を持つか。持たない割り当ては設定の誤りとして扱う。
     pub fn allowedIn(self: Action, context: Context) bool {
-        if (self == .@"skk.toggle") return true;
+        if (self == .@"skk.toggle" or self == .@"settings.open") return true;
         const name = @tagName(self);
         const context_name = @tagName(context);
         if (std.mem.startsWith(u8, name, "skk.")) return std.mem.startsWith(u8, context_name, "skk.");
         if (std.mem.startsWith(u8, name, "confirm.")) return context == .confirm;
         if (std.mem.startsWith(u8, name, "line_edit.")) return context == .line_edit;
+        if (std.mem.startsWith(u8, name, "settings.")) return context == .settings;
         return true;
     }
 };

@@ -9,6 +9,7 @@ test {
     _ = @import("app/keymap.zig");
     _ = @import("app/line_edit.zig");
     _ = @import("app/selection.zig");
+    _ = @import("app/settings.zig");
     _ = @import("app/setup.zig");
     _ = @import("app/skk.zig");
     _ = @import("app/tabs.zig");

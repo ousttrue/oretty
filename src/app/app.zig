@@ -30,6 +30,10 @@ const Watcher = @import("watcher.zig").Watcher;
 const skk_mod = @import("skk.zig");
 const skk_view = @import("../ui/skk_view.zig");
 const image_view = @import("../ui/image_view.zig");
+const settings_mod = @import("settings.zig");
+const Settings = settings_mod.Settings;
+const settings_view = @import("../ui/settings_view.zig");
+const Composer = @import("composer.zig").Composer;
 
 /// 1回の描画までに反映する出力の上限。大量の出力の最中でも、入力と描画を止めない
 const pump_limit = 128 * 1024;
@@ -78,8 +82,12 @@ pub const App = struct {
     quit: bool = false,
     /// ImGui に選ばせている途中のタブ
     want_focus: ?*Tab = null,
-    /// SKK の候補を消してよいか尋ねているタブ
-    confirming: ?*Tab = null,
+    /// SKK の候補を消してよいか尋ねている入力
+    confirming: ?*Composer = null,
+    /// 設定画面。閉じていれば null
+    settings: ?Settings = null,
+    /// 最後に描いたときの、設定画面の範囲
+    settings_area: tabs_mod.Area = .{},
     focused: bool = true,
     dirty: bool = true,
     /// 変化がなくても、あと何回描くか
@@ -174,6 +182,7 @@ pub const App = struct {
         // 閉じるのを待たされても、覚えたことは先に残す
         self.skk.saveNow(self.io);
         if (self.started) self.saveLayout();
+        if (self.settings) |*s| s.deinit();
         self.tabs.deinit();
         self.skk.deinit();
         self.textures.deinit();
@@ -267,12 +276,14 @@ pub const App = struct {
 
     fn composing(self: *const App) bool {
         if (self.confirming != null) return true;
+        if (self.settings) |*s| if (s.editor) |*editor| if (editor.busy()) return true;
         for (self.tabs.list.items) |tab| if (tab.pane.skk.busy() or tab.input().busy()) return true;
         return false;
     }
 
     fn reloadConfig(self: *App) void {
         const path = self.watcher.path orelse return;
+        self.watcher.catchUp(self.io);
         var i: usize = 0;
         while (i < self.notices.items.len) {
             if (self.notices.items[i].about_config) _ = self.notices.orderedRemove(i) else i += 1;
@@ -330,6 +341,140 @@ pub const App = struct {
         if (self.config.terminal.ambiguous_width != 1 and !pty.supportsAmbiguousWide()) {
             self.configNotice("terminal.ambiguous_width = 2 は、同梱の ConPTY がないと使えません", .{});
         }
+    }
+
+    // ---- 設定画面 ----
+
+    fn toggleSettings(self: *App) void {
+        if (self.settings != null) return self.closeSettings();
+        self.settings = .init(self.gpa, &self.skk.env);
+        self.unsettle();
+    }
+
+    fn closeSettings(self: *App) void {
+        const s = if (self.settings) |*s| s else return;
+        if (s.editor) |*editor| if (self.confirming == editor) {
+            self.confirming = null;
+        };
+        s.deinit();
+        self.settings = null;
+        self.settings_area = .{};
+        // ImGui が、ほかのタブを選ばないようにする
+        self.want_focus = self.tabs.focused;
+        self.unsettle();
+    }
+
+    /// キーを受けている設定画面
+    fn activeSettings(self: *App) ?*Settings {
+        const s = if (self.settings) |*s| s else return null;
+        return if (s.active) s else null;
+    }
+
+    fn handleSettings(self: *App, s: *Settings, chord: Chord) void {
+        self.dirty = true;
+        const keymap = &self.config.keymap;
+        if (s.editor) |*editor| {
+            // メモリが足りなければ、そのキーはなかったことにする
+            const step = editor.press(keymap, chord) catch return;
+            self.skk.schedule(glfw.glfwGetTime());
+            switch (step.next) {
+                .done, .shell, .text => return,
+                .pass => {},
+                .action => |action| return self.perform(action),
+                .confirm_delete => {
+                    self.confirming = editor;
+                    return;
+                },
+                .accept => return self.change(s.accept(self.config) catch null),
+                .cancel => return s.endEdit(),
+            }
+        } else if (keymap.get(.settings, chord)) |binding| switch (binding) {
+            .action => |action| return self.performSettings(s, action),
+            .send_text, .none, .pass => return,
+        };
+        switch (keymap.get(.global, chord) orelse return) {
+            .action => |action| self.perform(action),
+            .send_text => |text| _ = self.insertText(text),
+            .none, .pass => {},
+        }
+    }
+
+    fn performSettings(self: *App, s: *Settings, action: Action) void {
+        switch (action) {
+            .@"settings.close" => self.closeSettings(),
+            .@"settings.up" => s.move(self.config, false),
+            .@"settings.down" => s.move(self.config, true),
+            .@"settings.decrease" => self.change(s.step(self.config, false)),
+            .@"settings.increase" => self.change(s.step(self.config, true)),
+            .@"settings.edit" => self.change(s.edit(self.config) catch null),
+            .@"settings.reset" => self.change(s.reset(self.config) catch null),
+            else => self.perform(action),
+        }
+    }
+
+    fn settingsEvent(self: *App, event: settings_view.Event) void {
+        const s = if (self.settings) |*s| s else return;
+        if (event == .none) return;
+        self.unsettle();
+        if (event == .close) return self.closeSettings();
+        // 尋ねている間は、その欄を残しておく
+        if (self.confirming != null) return;
+        switch (event) {
+            .none, .close => unreachable,
+            .edit => |row| {
+                s.select(row);
+                self.change(s.edit(self.config) catch null);
+            },
+            .reset => |row| {
+                s.select(row);
+                self.change(s.reset(self.config) catch null);
+            },
+            .step => |e| {
+                s.select(e.row);
+                s.endEdit();
+                self.change(s.step(self.config, e.up));
+            },
+            .choose => |e| {
+                s.select(e.row);
+                self.change(.{ .setting = e.row.setting, .value = e.value });
+            },
+        }
+    }
+
+    /// ファイルに書き、読み直させる
+    fn change(self: *App, wanted: ?settings_mod.Change) void {
+        const c = wanted orelse return;
+        const s = if (self.settings) |*s| s else return;
+        self.dirty = true;
+        const path = self.watcher.path orelse return s.say("設定ファイルの場所が決まりません", .{});
+        var problems: Problems = .init(self.gpa);
+        defer problems.deinit();
+        const saved = Config.editFile(self.gpa, self.io, path, c.setting, c.value, &problems) catch |err| {
+            return s.say("保存できません: {s}", .{@errorName(err)});
+        };
+        if (saved) {
+            self.stale = true;
+            if (self.composing()) s.say("保存しました。変換を終えると反映します", .{});
+            return;
+        }
+        for (problems.list.items) |problem| if (problem.severity == .err) return s.say("{s}", .{problem.message});
+    }
+
+    /// 貼り付けなど、SKK を通さない文字を欄に入れる。欄がなければ false
+    fn insertText(self: *App, text: []const u8) bool {
+        if (self.activeSettings()) |s| {
+            // シェルへ送ると驚くので、欄がなければ捨てる
+            if (s.editor) |*editor| _ = editor.insert(text);
+            return true;
+        }
+        const tab = self.tabs.focused orelse return false;
+        return tab.input().insert(text);
+    }
+
+    fn overSettings(self: *App) bool {
+        if (self.settings == null) return false;
+        const x, const y = self.mousePixel();
+        return self.settings_area.contains(x, y);
     }
 
     // ---- タブ ----
@@ -419,6 +564,7 @@ pub const App = struct {
             if (self.focused) tab.pane.setFocus(true);
         }
         self.tabs.touch(tab);
+        if (self.settings) |*s| s.active = false;
         self.want_focus = tab;
         self.updateTitle();
         self.unsettle();
@@ -426,7 +572,7 @@ pub const App = struct {
 
     fn closeTab(self: *App, tab: *Tab) void {
         if (self.want_focus == tab) self.want_focus = null;
-        if (self.confirming == tab) self.confirming = null;
+        if (self.confirming == tab.input()) self.confirming = null;
         if (self.mouse_tab == tab) {
             self.mouse_tab = null;
             self.selecting = false;
@@ -613,8 +759,15 @@ pub const App = struct {
             if (state.close) closed = tab;
             if (state.focused) reported = tab;
         }
+        var panel: settings_view.Shown = .{};
+        if (self.settings) |*s| {
+            panel = settings_view.draw(s, self.config, self.fonts.cell_width, self.fonts.cell_height);
+            const a = panel.area;
+            self.settings_area = .{ .x = a.x, .y = a.y, .width = a.width, .height = a.height };
+        }
         im.im_draw_front();
-        if (self.confirming) |tab| if (tab.input().top().view().candidate) |c| self.drawConfirm(c.word, window.width, window.height);
+        if (self.settings) |*s| settings_view.drawEditor(s, self.config, &self.fonts, panel.field, window.height);
+        if (self.confirming) |input| if (input.top().view().candidate) |c| self.drawConfirm(c.word, window.width, window.height);
         self.drawNotices(window.width, window.height);
         im.im_render();
         glfw.glfwSwapBuffers(self.window);
@@ -623,6 +776,7 @@ pub const App = struct {
         if (self.want_focus == null) if (reported) |tab| if (tab != self.tabs.focused) self.focusTab(tab);
         if (self.want_focus == reported or self.settle == 0) self.want_focus = null;
         if (closed) |tab| self.closeTab(tab);
+        self.settingsEvent(panel.event);
     }
 
     fn drawTab(self: *App, tab: *Tab) im.Tab {
@@ -653,7 +807,7 @@ pub const App = struct {
             .line = pane.grid.firstVisible() + pos.row,
             .col = @min(pos.col, pane.grid.size.cols - 1),
             .shape = pane.cursor_shape orelse .block,
-            .focused = self.focused and tab == self.tabs.focused and line == null,
+            .focused = self.focused and tab == self.tabs.focused and line == null and self.activeSettings() == null,
             .color = if (pane.skk.root.enabled) skk_view.cursorColor(&base) else null,
         } else null;
         grid_view.draw(&self.fonts, &pane.grid, pane.visibleTop(), x, y, reverse, cursor, pane.selectedRange(), .{
@@ -740,7 +894,8 @@ pub const App = struct {
             self.notices.clearRetainingCapacity();
             self.dirty = true;
         }
-        if (self.confirming) |tab| return self.confirm(tab, chord);
+        if (self.confirming) |input| return self.confirm(input, chord);
+        if (self.activeSettings()) |s| return self.handleSettings(s, chord);
         const pane = if (self.tabs.focused) |tab| tab.pane else null;
         if (self.tabs.focused) |tab| if (self.compose(tab, chord)) return;
         // 欄に打っている間は、使わなかったキーもシェルへ送らない
@@ -775,7 +930,7 @@ pub const App = struct {
             .shell => pane.sendKey(chord),
             .text => |text| pane.send(text),
             .action => |action| self.perform(action),
-            .confirm_delete => self.confirming = tab,
+            .confirm_delete => self.confirming = input,
             .accept, .cancel => {
                 tab.endRename(self.gpa, step.next == .accept);
                 self.updateTitle();
@@ -785,17 +940,17 @@ pub const App = struct {
     }
 
     fn sendText(self: *App, tab: *Tab, text: []const u8) void {
-        if (!tab.input().insert(text)) tab.pane.send(text);
+        if (!self.insertText(text)) tab.pane.send(text);
         self.dirty = true;
     }
 
     /// 答えるまで、ほかのキーは受けない
-    fn confirm(self: *App, tab: *Tab, chord: Chord) void {
+    fn confirm(self: *App, input: *Composer, chord: Chord) void {
         const binding = self.config.keymap.get(.confirm, chord) orelse return;
         if (binding != .action) return;
         switch (binding.action) {
             .@"confirm.yes" => {
-                tab.input().deleteCandidate() catch {};
+                input.deleteCandidate() catch {};
                 self.skk.schedule(glfw.glfwGetTime());
             },
             .@"confirm.no" => {},
@@ -807,6 +962,7 @@ pub const App = struct {
 
     fn perform(self: *App, action: Action) void {
         if (action == .@"tab.new") return self.openBeside(null); // タブがなくても使える
+        if (action == .@"settings.open") return self.toggleSettings();
         const tab = self.tabs.focused orelse return;
         const pane = tab.pane;
         const page: i64 = @max(1, @as(i64, pane.grid.size.rows) - 1);
@@ -818,11 +974,12 @@ pub const App = struct {
             },
             .paste => {
                 const text = glfw.glfwGetClipboardString(self.window) orelse return;
-                if (!tab.input().insert(std.mem.span(text))) pane.paste(std.mem.span(text));
+                if (!self.insertText(std.mem.span(text))) pane.paste(std.mem.span(text));
                 self.dirty = true;
             },
             .@"tab.rename" => {
                 tab.beginRename(self.gpa);
+                if (self.settings) |*s| s.active = false;
                 self.dirty = true;
             },
             .@"tab.close" => self.closeTab(tab),
@@ -892,6 +1049,7 @@ pub const App = struct {
 
     /// 枠の境目から離れて、タブの中身の上にあるときのタブ
     fn inside(self: *App) ?*Tab {
+        if (self.overSettings()) return null;
         const x, const y = self.mousePixel();
         const tab = self.tabs.at(x, y) orelse return null;
         const a = tab.area;
@@ -902,7 +1060,7 @@ pub const App = struct {
     /// マウスの操作を受けるタブ。ImGui がタブ名や境目の操作に使っていれば null
     fn underMouse(self: *App) ?*Tab {
         if (self.mouse_tab) |tab| return tab;
-        if (im.im_mouse_taken()) return null;
+        if (im.im_mouse_taken() or self.overSettings()) return null;
         const x, const y = self.mousePixel();
         return self.tabs.at(x, y);
     }
@@ -1020,6 +1178,9 @@ pub const App = struct {
         };
         const self = from(window);
         im.im_mouse_button(window, which, action, mods);
+        if (action != glfw.release) if (self.settings) |*s| {
+            s.active = self.overSettings();
+        };
         self.unsettle();
         self.button(name, action != glfw.release, glfw.modsOf(mods));
     }

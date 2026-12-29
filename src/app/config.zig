@@ -133,6 +133,93 @@ pub const Config = struct {
         try self.keymap.writeToml(writer);
     }
 
+    /// `setting` の今の値。設定と同じ間だけ有効
+    pub fn get(self: *const Config, setting: Setting) Value {
+        switch (setting) {
+            inline else => |s| return valueOf(@field(@field(self, sectionOf(s)), nameOf(s))),
+        }
+    }
+
+    /// `value` は写さずに持つ。種類が合わなければ何もしない
+    fn put(self: *Config, setting: Setting, value: Value) void {
+        switch (setting) {
+            inline else => |s| {
+                const field = &@field(@field(self, sectionOf(s)), nameOf(s));
+                const tag = @tagName(comptime std.meta.activeTag(valueOf(@as(@TypeOf(field.*), defaultField(s)))));
+                if (!std.mem.eql(u8, @tagName(value), tag)) return;
+                const new = @field(value, tag);
+                field.* = if (@TypeOf(field.*) == Kutouten) std.meta.stringToEnum(Kutouten, new) orelse return else new;
+            },
+        }
+    }
+
+    /// 設定ファイルの中身 `source` のうち、1つの項目だけを変えたものを返す。ほかの部分は、コメントも含めて残す。
+    /// 既定値にするときは、できれば行ごと消す。値をそのまま書くと、後で既定値を変えても効かなくなるため。
+    /// 変えた後に読み直して、狙いどおりでなければ null。理由は `problems` に入る
+    pub fn edit(gpa: Allocator, source: []const u8, setting: Setting, value: Value, problems: *Problems) Allocator.Error!?[]u8 {
+        var expected = try load(gpa, source, problems) orelse return null;
+        defer expected.deinit();
+        // 元からある警告は、この変更とは関係がない
+        problems.clear();
+        expected.put(setting, value);
+        const wanted = try expected.toText(gpa);
+        defer gpa.free(wanted);
+
+        const text = try rewrite(gpa, source, setting, value);
+        var done = false;
+        defer if (!done) gpa.free(text);
+        var result = try load(gpa, text, problems) orelse return null;
+        defer result.deinit();
+        const got = try result.toText(gpa);
+        defer gpa.free(got);
+        if (!std.mem.eql(u8, wanted, got)) {
+            try problems.add(.err, 0, "この書き方の設定ファイルは、ここからは変えられません", .{});
+            return null;
+        }
+        done = true;
+        return text;
+    }
+
+    /// `edit` の結果をファイルに書く。ファイルがなければ作る。false なら、理由が `problems` に入っている
+    pub fn editFile(gpa: Allocator, io: std.Io, path: []const u8, setting: Setting, value: Value, problems: *Problems) !bool {
+        const cwd = std.Io.Dir.cwd();
+        // シンボリックリンクなら、リンクを残して先のファイルを置き換える
+        const target = cwd.realPathFileAlloc(io, path, gpa) catch |err| switch (err) {
+            error.FileNotFound => try gpa.dupeSentinel(u8, path, 0),
+            else => |e| return e,
+        };
+        defer gpa.free(target);
+        const source = cwd.readFileAlloc(io, target, gpa, .limited(max_file_size)) catch |err| switch (err) {
+            error.FileNotFound => try gpa.dupe(u8, ""),
+            else => |e| return e,
+        };
+        defer gpa.free(source);
+        const text = try edit(gpa, source, setting, value, problems) orelse return false;
+        defer gpa.free(text);
+        if (std.mem.eql(u8, source, text)) return true;
+
+        // 利用者が絞った読み取り権限を、置き換えで緩めない
+        const permissions: std.Io.File.Permissions = if (@import("builtin").os.tag == .windows)
+            .default_file
+        else if (cwd.statFile(io, target, .{})) |stat| stat.permissions else |err| switch (err) {
+            error.FileNotFound => .default_file,
+            else => |e| return e,
+        };
+        var atomic = try cwd.createFileAtomic(io, target, .{ .make_path = true, .replace = true, .permissions = permissions });
+        defer atomic.deinit(io);
+        try atomic.file.writeStreamingAll(io, text);
+        try atomic.file.sync(io);
+        try atomic.replace(io);
+        return true;
+    }
+
+    fn toText(self: *const Config, gpa: Allocator) Allocator.Error![]u8 {
+        var out: Writer.Allocating = .init(gpa);
+        defer out.deinit();
+        self.writeToml(&out.writer) catch return error.OutOfMemory;
+        return out.toOwnedSlice();
+    }
+
     fn validate(self: *const Config, root: *const toml.Table, problems: *Problems) Allocator.Error!void {
         // NaN も弾けるように、範囲内であることの否定で書く
         if (!(self.font.size >= 4 and self.font.size <= 200)) {
@@ -200,6 +287,62 @@ pub const Config = struct {
                 );
             }
         }
+    }
+};
+
+/// 値を1つ持つ項目。名前は「font.size」の形。`[skk.romaji]` は表なので入らない
+pub const Setting = blk: {
+    var names: []const []const u8 = &.{};
+    for (sections) |section| {
+        const T = @FieldType(Config, section);
+        for (std.meta.fieldNames(T)) |name| {
+            if (@FieldType(T, name) != []const Romaji) names = names ++ .{section ++ "." ++ name};
+        }
+    }
+    break :blk @Enum(u8, .exhaustive, names, &std.simd.iota(u8, names.len));
+};
+
+pub fn sectionOf(setting: Setting) []const u8 {
+    const tag = @tagName(setting);
+    return tag[0..std.mem.indexOfScalar(u8, tag, '.').?];
+}
+
+pub fn nameOf(setting: Setting) []const u8 {
+    return @tagName(setting)[sectionOf(setting).len + 1 ..];
+}
+
+fn defaultField(comptime setting: Setting) @FieldType(@FieldType(Config, sectionOf(setting)), nameOf(setting)) {
+    return @field(@FieldType(Config, sectionOf(setting)){}, nameOf(setting));
+}
+
+pub fn defaultOf(setting: Setting) Value {
+    switch (setting) {
+        inline else => |s| return valueOf(comptime defaultField(s)),
+    }
+}
+
+/// 設定の値。文字列は持ち主の設定が持つ
+pub const Value = union(enum) {
+    boolean: bool,
+    integer: u32,
+    number: f64,
+    text: []const u8,
+    list: []const []const u8,
+    /// `choices` のどれか
+    choice: []const u8,
+
+    pub const choices = std.meta.fieldNames(Kutouten);
+
+    pub fn eql(a: Value, b: Value) bool {
+        if (std.meta.activeTag(a) != b) return false;
+        return switch (a) {
+            .text => |x| std.mem.eql(u8, x, b.text),
+            .choice => |x| std.mem.eql(u8, x, b.choice),
+            .list => |x| x.len == b.list.len and for (x, b.list) |i, j| {
+                if (!std.mem.eql(u8, i, j)) break false;
+            } else true,
+            inline .boolean, .integer, .number => |x, tag| x == @field(b, @tagName(tag)),
+        };
     }
 };
 
@@ -370,25 +513,112 @@ fn writeField(writer: *Writer, comptime section: []const u8, comptime name: []co
         return;
     }
     try writer.writeAll(name ++ " = ");
-    switch (@TypeOf(value)) {
-        bool, u32 => try writer.print("{}", .{value}),
-        f64 => {
-            try writer.print("{d}", .{value});
-            if (value == @trunc(value)) try writer.writeAll(".0");
+    try writeValue(writer, valueOf(value));
+    try writer.writeByte('\n');
+}
+
+fn valueOf(value: anytype) Value {
+    return switch (@TypeOf(value)) {
+        bool => .{ .boolean = value },
+        u32 => .{ .integer = value },
+        f64 => .{ .number = value },
+        []const u8 => .{ .text = value },
+        []const []const u8 => .{ .list = value },
+        Kutouten => .{ .choice = @tagName(value) },
+        else => |T| @compileError("設定に使えない型です: " ++ @typeName(T)),
+    };
+}
+
+fn writeValue(writer: *Writer, value: Value) Writer.Error!void {
+    switch (value) {
+        .boolean => |b| try writer.print("{}", .{b}),
+        .integer => |n| try writer.print("{d}", .{n}),
+        .number => |n| {
+            try writer.print("{d}", .{n});
+            if (n == @trunc(n)) try writer.writeAll(".0");
         },
-        []const u8 => try toml.writeString(writer, value),
-        []const []const u8 => {
+        .text, .choice => |text| try toml.writeString(writer, text),
+        .list => |items| {
             try writer.writeByte('[');
-            for (value, 0..) |item, i| {
+            for (items, 0..) |item, i| {
                 if (i > 0) try writer.writeAll(", ");
                 try toml.writeString(writer, item);
             }
             try writer.writeByte(']');
         },
-        Kutouten => try toml.writeString(writer, @tagName(value)),
-        else => |T| @compileError("設定に使えない型です: " ++ @typeName(T)),
     }
-    try writer.writeByte('\n');
+}
+
+/// 位置だけを頼りに書き換える。正しくできたかは、呼び出し側が読み直して確かめる
+fn rewrite(gpa: Allocator, source: []const u8, setting: Setting, value: Value) Allocator.Error![]u8 {
+    var diag: toml.Diagnostic = .{};
+    var doc = toml.parse(gpa, source, &diag) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.InvalidToml => unreachable, // 呼び出し側が読めている
+    };
+    defer doc.deinit();
+    const table: ?*const toml.Table = if (doc.root.get(sectionOf(setting))) |v| (if (v.data == .table) v.data.table else null) else null;
+
+    var from: usize = source.len;
+    var to: usize = source.len;
+    var out: Writer.Allocating = .init(gpa);
+    defer out.deinit();
+    const w = &out.writer;
+    const newline = if (std.mem.indexOf(u8, source, "\r\n") != null) "\r\n" else "\n";
+    const old = if (table) |t| if (t.get(nameOf(setting))) |v| v.span else null else null;
+    write: {
+        if (old) |span| {
+            from = span.start;
+            to = span.end;
+            if (value.eql(defaultOf(setting))) if (wholeLines(source, span)) |lines| {
+                from, to = lines;
+                break :write;
+            };
+            writeValue(w, value) catch return error.OutOfMemory;
+            break :write;
+        }
+        if (value.eql(defaultOf(setting))) break :write;
+        const body = if (table) |t| t.body else null;
+        if (body) |start| {
+            from = lineEnd(source, start);
+            // --init が書いた「#size = 12.0」があれば、その下に置く
+            var at = from;
+            while (at < source.len) {
+                const end = lineEnd(source, at);
+                const line = std.mem.trim(u8, source[at..end], " \t\r\n");
+                if (line.len > 0 and line[0] == '[') break;
+                if (line.len > 0 and line[0] == '#' and std.mem.startsWith(u8, line[1..], nameOf(setting)) and
+                    std.mem.startsWith(u8, std.mem.trimStart(u8, line[1 + nameOf(setting).len ..], " "), "="))
+                {
+                    from = end;
+                    break;
+                }
+                at = end;
+            }
+            to = from;
+        }
+        const starts_line = from == 0 or source[from - 1] == '\n';
+        if (!starts_line) w.writeAll(newline) catch return error.OutOfMemory;
+        if (body == null) w.print("{s}[{s}]{s}", .{ if (from == 0) "" else newline, sectionOf(setting), newline }) catch return error.OutOfMemory;
+        w.print("{s} = ", .{nameOf(setting)}) catch return error.OutOfMemory;
+        writeValue(w, value) catch return error.OutOfMemory;
+        w.writeAll(newline) catch return error.OutOfMemory;
+    }
+    return std.mem.concat(gpa, u8, &.{ source[0..from], out.written(), source[to..] });
+}
+
+/// 次の行の始まり
+fn lineEnd(source: []const u8, from: usize) usize {
+    return if (std.mem.indexOfScalarPos(u8, source, from, '\n')) |i| i + 1 else source.len;
+}
+
+/// ほかに何も書かれていなければ、その項目が占める行の範囲
+fn wholeLines(source: []const u8, span: toml.Span) ?struct { usize, usize } {
+    const from = if (std.mem.lastIndexOfScalar(u8, source[0..span.key], '\n')) |i| i + 1 else 0;
+    const to = lineEnd(source, span.end);
+    if (std.mem.trim(u8, source[from..span.key], " \t").len > 0) return null;
+    if (std.mem.trim(u8, source[span.end..to], " \t\r\n").len > 0) return null;
+    return .{ from, to };
 }
 
 // ---- テスト ----
@@ -558,6 +788,93 @@ test "ファイルから読む" {
     try testing.expect(problems.hasErrors());
 }
 
+fn expectEdit(source: []const u8, setting: Setting, value: Value, expected: ?[]const u8) !void {
+    var problems: Problems = .init(testing.allocator);
+    defer problems.deinit();
+    errdefer std.debug.print("入力: {s}\n", .{source});
+    const got = try Config.edit(testing.allocator, source, setting, value, &problems);
+    defer if (got) |text| testing.allocator.free(text);
+    if (expected) |text| return testing.expectEqualStrings(text, got orelse return error.TestUnexpectedResult);
+    try testing.expectEqual(null, got);
+    try testing.expect(problems.hasErrors());
+}
+
+test "1つの項目だけを書き換え、ほかは残す" {
+    const size: Setting = .@"font.size";
+    const big: Value = .{ .number = 14 };
+    const usual: Value = .{ .number = 12 };
+    // 足す
+    try expectEdit("", size, big, "[font]\nsize = 14.0\n");
+    try expectEdit("# a", size, big, "# a\n\n[font]\nsize = 14.0\n");
+    try expectEdit("[font]", size, big, "[font]\nsize = 14.0\n");
+    try expectEdit("[font] # a\n\n[skk]\n", size, big, "[font] # a\nsize = 14.0\n\n[skk]\n");
+    try expectEdit("[skk.romaji]\n\"z.\" = \"…\"\n", .@"skk.jisx0201", .{ .boolean = true }, "[skk.romaji]\n\"z.\" = \"…\"\n\n[skk]\njisx0201 = true\n");
+    // --init のひな形では、同じ項目の行の下
+    try expectEdit("[font]\n#family = \"\"\n#size = 12.0\n#x\n[skk]\n", size, big, "[font]\n#family = \"\"\n#size = 12.0\nsize = 14.0\n#x\n[skk]\n");
+    // 変える
+    try expectEdit("[font]\r\n  size=13 # 見やすい\r\n", size, big, "[font]\r\n  size=14.0 # 見やすい\r\n");
+    try expectEdit("font = { size = 13, color_emoji = false }", size, big, "font = { size = 14.0, color_emoji = false }");
+    try expectEdit("font.size = 13", size, big, "font.size = 14.0");
+    try expectEdit("[font]\nfallback = [\n  \"a\", # 1\n  \"b\",\n]\nsize = 13\n", .@"font.fallback", .{ .list = &.{"\"c"} }, "[font]\nfallback = [\"\\\"c\"]\nsize = 13\n");
+    // 既定に戻す
+    try expectEdit("[font]\nfamily = \"a\"\nsize = 13\n# b\n", size, usual, "[font]\nfamily = \"a\"\n# b\n");
+    try expectEdit("[font]\nsize = 13 # 見やすい\n", size, usual, "[font]\nsize = 12.0 # 見やすい\n");
+    try expectEdit("font = { size = 13 }", size, usual, "font = { size = 12.0 }");
+    try expectEdit("[font]\n", size, usual, "[font]\n");
+    // できないこと、受け付けない値
+    try expectEdit("font.family = \"a\"", size, big, null);
+    try expectEdit("[font", size, big, null);
+    try expectEdit("", size, .{ .number = 1000 }, null);
+    try expectEdit("", .@"skk.candidate_keys", .{ .text = "aa" }, null);
+    try expectEdit("", size, .{ .text = "14" }, null);
+}
+
+test "どの項目も、書き換えて元に戻せる" {
+    for (std.enums.values(Setting)) |setting| {
+        const changed: Value = switch (defaultOf(setting)) {
+            .boolean => |b| .{ .boolean = !b },
+            .integer => |n| .{ .integer = if (n == 1) 2 else n - 1 },
+            .number => |n| .{ .number = n + 0.5 },
+            .text => .{ .text = "QZ" },
+            .list => .{ .list = &.{ "a", "b" } },
+            .choice => .{ .choice = "en-jp" },
+        };
+        var problems: Problems = .init(testing.allocator);
+        defer problems.deinit();
+        const source = "# 1\n[terminal]\n[font]\n[skk]\n# 2\n";
+        const text = (try Config.edit(testing.allocator, source, setting, changed, &problems)).?;
+        defer testing.allocator.free(text);
+        var config = (try Config.load(testing.allocator, text, &problems)).?;
+        defer config.deinit();
+        try testing.expect(config.get(setting).eql(changed));
+        try expectEdit(text, setting, defaultOf(setting), source);
+    }
+}
+
+test "設定ファイルを書き換える" {
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var problems: Problems = .init(testing.allocator);
+    defer problems.deinit();
+    var buf: [256]u8 = undefined;
+    const path = try std.fmt.bufPrint(&buf, ".zig-cache/tmp/{s}/new/config.toml", .{&tmp.sub_path});
+    for ([_]Value{ .{ .number = 14 }, .{ .number = 15 } }) |value| {
+        try testing.expect(try Config.editFile(testing.allocator, io, path, .@"font.size", value, &problems));
+    }
+    try testing.expect(!try Config.editFile(testing.allocator, io, path, .@"font.size", .{ .number = 0 }, &problems));
+    const text = try tmp.dir.readFileAlloc(io, "new/config.toml", testing.allocator, .unlimited);
+    defer testing.allocator.free(text);
+    try testing.expectEqualStrings("[font]\nsize = 15.0\n", text);
+}
+
+fn editAndDiscard(gpa: Allocator) !void {
+    var problems: Problems = .init(gpa);
+    defer problems.deinit();
+    const text = try Config.edit(gpa, "[font]\nsize = 13\n", .@"font.fallback", .{ .list = &.{"a"} }, &problems);
+    gpa.free(text.?);
+}
+
 test "設定ファイルの場所と ~ の展開" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
@@ -594,6 +911,7 @@ fn loadAndDiscard(gpa: Allocator, source: []const u8) !void {
 }
 
 test "メモリ確保に失敗しても漏れない" {
+    try testing.checkAllAllocationFailures(testing.allocator, editAndDiscard, .{});
     for ([_][]const u8{
         "[font]\nfallback = [\"a\", \"b\"]\n[skk.romaji]\na = \"b\"",
         "[font]\nsize = 1\nx = 2",

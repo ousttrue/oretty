@@ -267,6 +267,8 @@ pub const Place = struct {
     cursor: ?struct { row: u16, col: u16 },
     /// モードと知らせを出すか
     status: bool = true,
+    /// 欄を置く行。null なら、打っている所の近くか一番上
+    line_row: ?u16 = null,
     width: width.Fn,
 };
 
@@ -297,7 +299,9 @@ pub fn draw(fonts: *Fonts, shown: Shown, keys: []const u8, place: Place) void {
         const view = shown.top orelse &nothing;
         line = @as(Layout, undefined);
         // 登録は打っている所の近くに、タブ名は一番上に出す
-        const above: i32, const below: i32 = if (base) |*b|
+        const above: i32, const below: i32 = if (place.line_row) |row|
+            .{ row + 1, row }
+        else if (base) |*b|
             .{ b.start, b.end.row + 1 }
         else if (place.cursor == null and shown.base != null) .{ place.rows, place.rows } else .{ 0, 0 };
         line.?.initLine(l, view, keys, above, below, place.cols, place.rows);

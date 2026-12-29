@@ -65,6 +65,34 @@ const char *im_layout_save(size_t *size);
 // 最初の im_new_frame より前に呼ぶ
 void im_layout_load(const char *text, size_t size);
 
+// ---- 設定画面 ----
+// 文字の入力は oretty が受けるので、ImGui の入力欄は使わない
+
+typedef struct {
+    float x, y, width, height;
+} im_area;
+
+// 手前に浮くウィンドウ。閉じるボタンが押されたら false。どちらでも im_panel_end を呼ぶ
+bool im_panel_begin(const char *title, float width, float height, im_area *out);
+void im_panel_end(void);
+// 下に footer の高さを残して、中だけを送れるようにする
+void im_scroll_begin(float footer);
+void im_scroll_end(void);
+void im_heading(const char *text);
+// 1行の始まり。選んでいれば色を付け、reveal なら見える所まで送る
+void im_row_begin(int id, bool selected, bool reveal);
+void im_row_end(void);
+// 同じ行の、左端から x の位置へ
+void im_column(float x);
+// 終端はいらない。ImGui の書式や ## としては読まない
+void im_text(const char *text, size_t size, uint32_t color);
+// 次の3つは、押されたら true
+bool im_button(const char *name);
+bool im_check(bool on);
+bool im_choice(const char *name, bool on);
+// 文字の欄。見えていなければ out の幅が 0
+bool im_field(const char *text, size_t size, uint32_t color, float width, im_area *out);
+
 // 描く先を、すべてのタブより手前にする
 void im_draw_front(void);
 // 色は 0xAABBGGRR

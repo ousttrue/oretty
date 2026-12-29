@@ -50,6 +50,13 @@ pub const Watcher = struct {
         return false;
     }
 
+    /// ファイルを読む直前に呼ぶ。ここまでの書き換えは、もう知らせない
+    pub fn catchUp(self: *Watcher, io: Io) void {
+        const path = self.path orelse return;
+        self.known = look(io, path) catch return;
+        self.pending = null;
+    }
+
     fn look(io: Io, path: []const u8) !?Stamp {
         const stat = Io.Dir.cwd().statFile(io, path, .{}) catch |err| switch (err) {
             error.FileNotFound => return null,
@@ -93,6 +100,14 @@ test "書き換え、作成、削除に、落ち着いてから気づく" {
     try tmp.dir.deleteFile(io, "config.toml");
     try testing.expect(!w.poll(io, 40));
     try testing.expect(w.poll(io, 41));
+
+    // 自分で書いて、すぐ読み直したとき
+    try tmp.dir.writeFile(io, .{ .sub_path = "config.toml", .data = "mine" });
+    w.catchUp(io);
+    try testing.expect(!w.poll(io, 43));
+    try testing.expect(!w.poll(io, 45));
+    try tmp.dir.deleteFile(io, "config.toml");
+    w.catchUp(io);
 
     // 作ってすぐ消えたものは、なかったことにする
     try tmp.dir.writeFile(io, .{ .sub_path = "config.toml", .data = "a" });

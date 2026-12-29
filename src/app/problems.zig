@@ -32,6 +32,10 @@ pub const Problems = struct {
         self.* = undefined;
     }
 
+    pub fn clear(self: *Problems) void {
+        self.list.clearRetainingCapacity();
+    }
+
     pub fn add(
         self: *Problems,
         severity: Severity,

@@ -21,6 +21,8 @@ pub const Diagnostic = struct {
 
 pub const Value = struct {
     line: u32,
+    /// ファイルの中の位置（バイト）。`key = value` で書かれた値だけが持つ
+    span: ?Span = null,
     data: Data,
 
     pub const Data = union(enum) {
@@ -33,6 +35,14 @@ pub const Value = struct {
     };
 };
 
+pub const Span = struct {
+    /// キーの始まり
+    key: usize,
+    /// 値の始まりと終わり
+    start: usize,
+    end: usize,
+};
+
 pub const Array = struct {
     items: std.ArrayList(Value) = .empty,
     /// `[[name]]` で作られた配列。後から要素を足せる。
@@ -43,6 +53,8 @@ pub const Table = struct {
     /// 書かれた順に並ぶ。
     entries: std.array_hash_map.String(Value) = .empty,
     origin: Origin,
+    /// `[a]` で始まるとき、見出しの直後の位置（バイト）
+    body: ?usize = null,
 
     /// どう作られたか。再定義してよいかの判定に使う。
     const Origin = enum {
@@ -262,12 +274,14 @@ const Parser = struct {
 
         if (!entry.found_existing) {
             self.current = try newTable(self.arena, .header);
+            self.current.body = self.pos;
             entry.value_ptr.* = .{ .line = self.line, .data = .{ .table = self.current } };
             return;
         }
         switch (entry.value_ptr.data) {
             .table => |existing| if (existing.origin == .implicit) {
                 existing.origin = .header;
+                existing.body = self.pos;
                 entry.value_ptr.line = self.line;
                 self.current = existing;
                 return;
@@ -297,11 +311,14 @@ const Parser = struct {
 
     fn keyValue(self: *Parser, base: *Table) Error!void {
         const line = self.line;
+        const key_start = self.pos;
         const keys = try self.dottedKey();
         if (!self.eat('=')) return self.fail("キーの後に = がありません");
         self.skipSpaces();
+        const start = self.pos;
         var parsed = try self.value();
         parsed.line = line;
+        parsed.span = .{ .key = key_start, .start = start, .end = self.pos };
 
         var table = base;
         for (keys[0 .. keys.len - 1]) |key| {

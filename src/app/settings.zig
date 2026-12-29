@@ -1,0 +1,398 @@
+//! 設定画面の中身。どの項目を選び、何に変えるかを決める。描くことと、ファイルに書くことは知らない。
+
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+const config_mod = @import("config.zig");
+const Config = config_mod.Config;
+const Setting = config_mod.Setting;
+const Value = config_mod.Value;
+const Composer = @import("composer.zig").Composer;
+const Env = @import("../skk/engine.zig").Env;
+
+/// 1行に出すもの。並びの項目は、中の1つごとと、足すための行に分かれる
+pub const Row = struct {
+    setting: Setting,
+    /// 並びの中の番号。並びの長さと同じなら、足すための行
+    item: ?usize = null,
+
+    fn eql(a: Row, b: Row) bool {
+        return std.meta.eql(a, b);
+    }
+};
+
+pub const Change = struct {
+    setting: Setting,
+    /// 次に `Settings` の関数を呼ぶまで有効
+    value: Value,
+};
+
+pub fn label(setting: Setting) []const u8 {
+    return switch (setting) {
+        .@"font.family" => "フォント",
+        .@"font.fallback" => "補うフォント",
+        .@"font.size" => "文字の大きさ",
+        .@"font.color_emoji" => "絵文字を色付きにする",
+        .@"terminal.shell" => "シェル",
+        .@"terminal.scrollback" => "履歴の行数",
+        .@"terminal.ambiguous_width" => "曖昧幅の文字の幅",
+        .@"skk.dictionaries" => "辞書",
+        .@"skk.egg_like_newline" => "変換中の Enter は確定だけ",
+        .@"skk.delete_implies_kakutei" => "▼の Backspace で確定する",
+        .@"skk.auto_start_henkan" => "「を」や句読点で変換を始める",
+        .@"skk.show_candidates_nth" => "何番目から一覧にするか",
+        .@"skk.candidate_keys" => "一覧で候補を選ぶキー",
+        .@"skk.henkan_point_keys" => "▽を始める大文字",
+        .@"skk.kutouten" => "句読点",
+        .@"skk.jisx0201" => "半角カナを使う（未対応）",
+    };
+}
+
+/// 空のときに、代わりに見せる文字
+pub fn placeholder(row: Row) []const u8 {
+    if (row.item != null) return "+ 足す";
+    return switch (row.setting) {
+        .@"font.family" => "（環境の既定の等幅フォント）",
+        .@"terminal.shell" => "（環境の既定のシェル）",
+        else => "",
+    };
+}
+
+pub fn choiceLabel(choice: []const u8) []const u8 {
+    return switch (std.meta.stringToEnum(config_mod.Kutouten, choice) orelse return choice) {
+        .jp => "。、",
+        .en => "．，",
+        .@"jp-en" => "。，",
+        .@"en-jp" => "．、",
+    };
+}
+
+const Range = struct { min: f64, max: f64, step: f64 = 1 };
+
+/// ボタンやキーで増減する幅と限り。ファイルに書ける範囲は Config が調べる
+fn range(setting: Setting) Range {
+    return switch (setting) {
+        .@"font.size" => .{ .min = 4, .max = 96 },
+        .@"terminal.scrollback" => .{ .min = 0, .max = 1_000_000, .step = 1000 },
+        .@"terminal.ambiguous_width" => .{ .min = 1, .max = 2 },
+        .@"skk.show_candidates_nth" => .{ .min = 1, .max = 100 },
+        else => .{ .min = 0, .max = std.math.maxInt(u32) },
+    };
+}
+
+/// row の行に出す文字。並びと文字列のほかは空
+pub fn textOf(config: *const Config, row: Row) []const u8 {
+    return switch (config.get(row.setting)) {
+        .text => |text| text,
+        .list => |items| if (row.item.? < items.len) items[row.item.?] else "",
+        else => "",
+    };
+}
+
+pub const Settings = struct {
+    gpa: Allocator,
+    env: *const Env,
+    /// キーを受けているか。開いたままタブを使うこともできる
+    active: bool = true,
+    selected: Row = .{ .setting = @fromBackingInt(@as(u8, 0)) },
+    /// 選んだ行が見えるところまで送る
+    reveal: bool = true,
+    /// 選んだ行の文字を打っている間の入力欄
+    editor: ?Composer = null,
+    /// 下に出す知らせ。空なら操作の説明を出す
+    message: std.ArrayList(u8) = .empty,
+    /// 変えた後の値
+    arena: std.heap.ArenaAllocator,
+
+    /// `env` は Settings より長く残しておくこと
+    pub fn init(gpa: Allocator, env: *const Env) Settings {
+        return .{ .gpa = gpa, .env = env, .arena = .init(gpa) };
+    }
+
+    pub fn deinit(self: *Settings) void {
+        self.endEdit();
+        self.message.deinit(self.gpa);
+        self.arena.deinit();
+        self.* = undefined;
+    }
+
+    pub fn say(self: *Settings, comptime fmt: []const u8, args: anytype) void {
+        self.message.clearRetainingCapacity();
+        self.message.print(self.gpa, fmt, args) catch {};
+    }
+
+    pub fn endEdit(self: *Settings) void {
+        if (self.editor) |*editor| editor.deinit();
+        self.editor = null;
+    }
+
+    /// 設定が変わって並びが短くなっても、ある行を指すようにする
+    pub fn fit(self: *Settings, config: *const Config) void {
+        switch (config.get(self.selected.setting)) {
+            .list => |items| self.selected.item = @min(self.selected.item orelse 0, items.len),
+            else => self.selected.item = null,
+        }
+    }
+
+    pub fn select(self: *Settings, row: Row) void {
+        if (!self.selected.eql(row)) self.endEdit();
+        self.selected = row;
+        self.message.clearRetainingCapacity();
+    }
+
+    pub fn move(self: *Settings, config: *const Config, down: bool) void {
+        self.fit(config);
+        var previous: ?Row = null;
+        var rows: Rows = .{ .config = config };
+        while (rows.next()) |row| {
+            if (!down and row.eql(self.selected)) break;
+            if (down and previous != null and previous.?.eql(self.selected)) {
+                previous = row;
+                break;
+            }
+            previous = row;
+        }
+        self.select(previous orelse return);
+        self.reveal = true;
+    }
+
+    /// 選んだ行の値を1つ進めるか戻す
+    pub fn step(self: *Settings, config: *const Config, up: bool) ?Change {
+        self.fit(config);
+        self.message.clearRetainingCapacity();
+        const setting = self.selected.setting;
+        const old = config.get(setting);
+        const r = range(setting);
+        const by = if (up) r.step else -r.step;
+        const new: Value = switch (old) {
+            .boolean => .{ .boolean = up },
+            .integer => |n| .{ .integer = @intFromFloat(std.math.clamp(@as(f64, @floatFromInt(n)) + by, r.min, r.max)) },
+            .number => |n| .{ .number = std.math.clamp(n + by, r.min, r.max) },
+            .choice => |now| choice: {
+                const all = Value.choices;
+                for (all, 0..) |name, i| if (std.mem.eql(u8, name, now)) {
+                    break :choice .{ .choice = all[(i + if (up) 1 else all.len - 1) % all.len] };
+                };
+                unreachable;
+            },
+            .text, .list => return null,
+        };
+        return if (new.eql(old)) null else .{ .setting = setting, .value = new };
+    }
+
+    /// 入と切、選択肢なら変え、ほかは入力を始める
+    pub fn edit(self: *Settings, config: *const Config) Allocator.Error!?Change {
+        self.fit(config);
+        var buf: [64]u8 = undefined;
+        const text = switch (config.get(self.selected.setting)) {
+            .boolean => |on| return self.step(config, !on),
+            .choice => return self.step(config, true),
+            .integer => |n| std.fmt.bufPrint(&buf, "{d}", .{n}) catch unreachable,
+            // とても大きい数や小さい数は、設定が受け付けない
+            .number => |n| std.fmt.bufPrint(&buf, "{d}", .{n}) catch "",
+            .text, .list => textOf(config, self.selected),
+        };
+        if (self.editor != null) return null;
+        self.message.clearRetainingCapacity();
+        var composer: Composer = .init(self.gpa, self.env);
+        errdefer composer.deinit();
+        composer.line = .{};
+        try composer.line.?.insert(self.gpa, text);
+        // 欄に入らない分や制御文字が、直したときに黙って消えないようにする
+        if (!std.mem.eql(u8, composer.line.?.text.items, text)) {
+            composer.deinit();
+            self.say("長すぎるか、制御文字があるので、ここでは直せません", .{});
+            return null;
+        }
+        self.editor = composer;
+        self.reveal = true;
+        return null;
+    }
+
+    /// 入力を終える。値として読めなければ、欄を開いたままにする
+    pub fn accept(self: *Settings, config: *const Config) Allocator.Error!?Change {
+        self.fit(config);
+        self.message.clearRetainingCapacity();
+        const editor = if (self.editor) |*e| e else return null;
+        _ = self.arena.reset(.retain_capacity);
+        const a = self.arena.allocator();
+        const text = try a.dupe(u8, editor.line.?.text.items);
+        const setting = self.selected.setting;
+        const old = config.get(setting);
+        const new: Value = switch (old) {
+            .integer => .{ .integer = std.fmt.parseInt(u32, text, 10) catch {
+                self.say("0 以上の整数で書きます", .{});
+                return null;
+            } },
+            .number => .{ .number = std.fmt.parseFloat(f64, text) catch {
+                self.say("数で書きます", .{});
+                return null;
+            } },
+            .text => .{ .text = text },
+            .list => |items| .{ .list = try replaced(a, items, self.selected.item.?, text) },
+            .boolean, .choice => unreachable, // 欄を開かない
+        };
+        self.endEdit();
+        return if (new.eql(old)) null else .{ .setting = setting, .value = new };
+    }
+
+    /// 並びの中の1つなら消す。足すための行なら、並び全体を既定に戻す
+    pub fn reset(self: *Settings, config: *const Config) Allocator.Error!?Change {
+        self.fit(config);
+        self.endEdit();
+        self.message.clearRetainingCapacity();
+        const setting = self.selected.setting;
+        const old = config.get(setting);
+        var new = config_mod.defaultOf(setting);
+        if (old == .list) if (self.selected.item.? < old.list.len) {
+            _ = self.arena.reset(.retain_capacity);
+            new = .{ .list = try replaced(self.arena.allocator(), old.list, self.selected.item.?, "") };
+        };
+        return if (new.eql(old)) null else .{ .setting = setting, .value = new };
+    }
+
+    /// at の1つを text に替える。空なら消し、並びの終わりなら足す
+    fn replaced(a: Allocator, items: []const []const u8, at: usize, text: []const u8) Allocator.Error![]const []const u8 {
+        var out: std.ArrayList([]const u8) = .empty;
+        // 変える間に設定が読み直されても困らないように写す
+        for (items, 0..) |item, i| if (i != at) try out.append(a, try a.dupe(u8, item));
+        if (text.len > 0) try out.insert(a, at, text);
+        return out.items;
+    }
+};
+
+/// 画面に出す順に、すべての行をたどる
+pub const Rows = struct {
+    config: *const Config,
+    index: usize = 0,
+    item: usize = 0,
+
+    pub fn next(self: *Rows) ?Row {
+        const all = comptime std.enums.values(Setting);
+        if (self.index == all.len) return null;
+        const setting = all[self.index];
+        switch (self.config.get(setting)) {
+            .list => |items| {
+                const item = self.item;
+                if (item < items.len) {
+                    self.item += 1;
+                } else {
+                    self.item = 0;
+                    self.index += 1;
+                }
+                return .{ .setting = setting, .item = item };
+            },
+            else => {
+                self.index += 1;
+                return .{ .setting = setting };
+            },
+        }
+    }
+};
+
+const testing = std.testing;
+const Problems = @import("problems.zig").Problems;
+const Skk = @import("skk.zig").Skk;
+
+const Fixture = struct {
+    skk: Skk,
+    config: Config,
+    settings: Settings,
+
+    fn init(self: *Fixture, source: []const u8) !void {
+        var problems: Problems = .init(testing.allocator);
+        defer problems.deinit();
+        try self.skk.init(testing.allocator, &.{}, null);
+        self.config = (try Config.load(testing.allocator, source, &problems)).?;
+        self.settings = .init(testing.allocator, &self.skk.env);
+    }
+
+    fn deinit(self: *Fixture) void {
+        self.settings.deinit();
+        self.config.deinit();
+        self.skk.deinit();
+    }
+
+    fn enter(self: *Fixture, row: Row, text: []const u8) !?Change {
+        self.settings.select(row);
+        try testing.expectEqual(null, try self.settings.edit(&self.config));
+        const line = &self.settings.editor.?.line.?;
+        _ = line.perform(.@"line_edit.kill_to_start");
+        try line.insert(testing.allocator, text);
+        return self.settings.accept(&self.config);
+    }
+
+    fn expectList(change: ?Change, expected: []const []const u8) !void {
+        try testing.expect(change.?.value.eql(.{ .list = expected }));
+    }
+};
+
+test "行の移動は両端で止まり、並びの中も1つずつ進む" {
+    var f: Fixture = undefined;
+    try f.init("[font]\nfallback = [\"a\", \"b\"]");
+    defer f.deinit();
+    const s = &f.settings;
+    s.move(&f.config, false);
+    try testing.expectEqual(Row{ .setting = .@"font.family" }, s.selected);
+    for (0..3) |i| {
+        s.move(&f.config, true);
+        try testing.expectEqual(Row{ .setting = .@"font.fallback", .item = i }, s.selected);
+    }
+    s.move(&f.config, true);
+    try testing.expectEqual(Row{ .setting = .@"font.size" }, s.selected);
+    s.move(&f.config, false);
+    try testing.expectEqual(Row{ .setting = .@"font.fallback", .item = 2 }, s.selected);
+    for (0..100) |_| s.move(&f.config, true);
+    try testing.expectEqual(Row{ .setting = .@"skk.jisx0201" }, s.selected);
+}
+
+test "増減、入と切、選択肢" {
+    var f: Fixture = undefined;
+    try f.init("[font]\nsize = 95.5\n[terminal]\nscrollback = 500");
+    defer f.deinit();
+    const s = &f.settings;
+    s.select(.{ .setting = .@"font.size" });
+    try testing.expectEqual(96.0, s.step(&f.config, true).?.value.number);
+    try testing.expectEqual(94.5, s.step(&f.config, false).?.value.number);
+    s.select(.{ .setting = .@"terminal.scrollback" });
+    try testing.expectEqual(0, s.step(&f.config, false).?.value.integer);
+    s.select(.{ .setting = .@"terminal.ambiguous_width" });
+    try testing.expectEqual(null, s.step(&f.config, false));
+    s.select(.{ .setting = .@"font.color_emoji" });
+    try testing.expectEqual(null, s.step(&f.config, true));
+    try testing.expect(!(try s.edit(&f.config)).?.value.boolean);
+    s.select(.{ .setting = .@"skk.kutouten" });
+    try testing.expectEqualStrings("en", (try s.edit(&f.config)).?.value.choice);
+    try testing.expectEqualStrings("en-jp", s.step(&f.config, false).?.value.choice);
+    try testing.expectEqual(null, s.editor);
+}
+
+test "文字と数の入力" {
+    var f: Fixture = undefined;
+    try f.init("[terminal]\nshell = \"a\\nb\"\n[font]\nfallback = [\"a\", \"b\"]");
+    defer f.deinit();
+    const s = &f.settings;
+    try testing.expectEqualStrings("漢字", (try f.enter(.{ .setting = .@"font.family" }, "漢字")).?.value.text);
+    try testing.expectEqual(null, try f.enter(.{ .setting = .@"font.family" }, ""));
+    try testing.expectEqual(20.5, (try f.enter(.{ .setting = .@"font.size" }, "20.5")).?.value.number);
+    // 読めない数なら、欄を残す
+    try testing.expectEqual(null, try f.enter(.{ .setting = .@"terminal.scrollback" }, "-1"));
+    try testing.expect(s.editor != null and s.message.items.len > 0);
+    // ほかの行を選ぶと、打ちかけは捨てる
+    s.select(.{ .setting = .@"font.size" });
+    try testing.expect(s.editor == null and s.message.items.len == 0);
+    // 改行のある値は、欄に入れると壊れるので開かない
+    s.select(.{ .setting = .@"terminal.shell" });
+    try testing.expectEqual(null, try s.edit(&f.config));
+    try testing.expect(s.editor == null and s.message.items.len > 0);
+
+    try Fixture.expectList(try f.enter(.{ .setting = .@"font.fallback", .item = 0 }, "x"), &.{ "x", "b" });
+    try Fixture.expectList(try f.enter(.{ .setting = .@"font.fallback", .item = 1 }, ""), &.{"a"});
+    try Fixture.expectList(try f.enter(.{ .setting = .@"font.fallback", .item = 2 }, "c"), &.{ "a", "b", "c" });
+    try testing.expectEqual(null, try f.enter(.{ .setting = .@"font.fallback", .item = 2 }, ""));
+    s.select(.{ .setting = .@"font.fallback", .item = 0 });
+    try Fixture.expectList(try s.reset(&f.config), &.{"b"});
+    s.select(.{ .setting = .@"font.fallback", .item = 2 });
+    try Fixture.expectList(try s.reset(&f.config), &.{});
+    s.select(.{ .setting = .@"font.size" });
+    try testing.expectEqual(null, try s.reset(&f.config));
+}

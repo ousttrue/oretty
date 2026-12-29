@@ -1,7 +1,7 @@
-//! 設定ファイルの説明（HTML）と、エディタ用の JSON Schema を作る。`zig build config-doc` で動かす。
+//! 設定とコマンドの説明（HTML）と、エディタ用の JSON Schema を作る。`zig build config-doc` で動かす。
 //!
-//! 項目、型、既定値、キー、Action は実装から取る。ここに書くのは説明の文だけ。
-//! 引数: 版 HTML の出力先 JSON Schema の出力先
+//! 項目、型、既定値、キー、Action は実装から取る。ここに書くのは説明の文だけ。見た目は doc.css。
+//! 引数: 版、出力先（設定の説明、JSON Schema、コマンドの説明）
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -19,14 +19,17 @@ const max_romaji = @import("skk/romaji.zig").max_input;
 
 pub fn main(init: std.process.Init) !void {
     const args = try init.minimal.args.toSlice(init.arena.allocator());
-    if (args.len != 4) return error.Usage;
+    if (args.len != 5) return error.Usage;
     var out: Writer.Allocating = .init(init.gpa);
     defer out.deinit();
-    try write(init.gpa, args[1], &out.writer);
+    try write(init.gpa, args[1], .settings, &out.writer);
     try std.Io.Dir.cwd().writeFile(init.io, .{ .sub_path = args[2], .data = out.written() });
     out.clearRetainingCapacity();
     try writeSchema(init.arena.allocator(), &out.writer);
     try std.Io.Dir.cwd().writeFile(init.io, .{ .sub_path = args[3], .data = out.written() });
+    out.clearRetainingCapacity();
+    try write(init.gpa, args[1], .commands, &out.writer);
+    try std.Io.Dir.cwd().writeFile(init.io, .{ .sub_path = args[4], .data = out.written() });
 }
 
 /// 説明。`<code>` だけを使った HTML で書く
@@ -111,7 +114,9 @@ fn typeName(value: Value) []const u8 {
     };
 }
 
-fn write(gpa: Allocator, version: []const u8, w: *Writer) !void {
+const Kind = enum { settings, commands };
+
+fn write(gpa: Allocator, version: []const u8, kind: Kind, w: *Writer) !void {
     var arena_state: std.heap.ArenaAllocator = .init(gpa);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
@@ -120,45 +125,85 @@ fn write(gpa: Allocator, version: []const u8, w: *Writer) !void {
     var config = (try Config.load(gpa, "", &problems)).?;
     defer config.deinit();
 
-    try w.writeAll(
+    // 目次は本文の前に出すので、本文を先に作る
+    var body: Writer.Allocating = .init(arena);
+    var page: Page = .{ .arena = arena, .w = &body.writer };
+    switch (kind) {
+        .settings => try writeSettings(&page, &config),
+        .commands => try writeCommands(&page, &config),
+    }
+    const title = if (kind == .settings) "設定" else "コマンド";
+    try w.print(
         \\<!DOCTYPE html>
         \\<html lang="ja">
         \\<meta charset="utf-8">
         \\<meta name="viewport" content="width=device-width, initial-scale=1">
-        \\<title>oretty の設定</title>
+        \\<title>oretty の{s}</title>
         \\<link rel="icon" href="favicon.ico">
-        \\<style>
-        \\:root { color-scheme: light dark; }
-        \\body { max-width: 52rem; margin: 3rem auto; padding: 0 1rem; font-family: system-ui, sans-serif; line-height: 1.7; }
-        \\table { border-collapse: collapse; }
-        \\th, td { padding: .2rem 1rem .2rem 0; text-align: left; vertical-align: top; }
-        \\tr + tr { border-top: 1px solid #8884; }
-        \\code, pre { font-family: ui-monospace, monospace; }
-        \\code, pre { background: #8882; border-radius: .2rem; }
-        \\code { padding: 0 .2rem; overflow-wrap: anywhere; }
-        \\pre { padding: .6rem 1rem; overflow-x: auto; }
-        \\pre code { background: none; padding: 0; }
-        \\h3 { margin-top: 2rem; }
-        \\</style>
-        \\<p><a href="./">oretty</a></p>
-        \\<h1>設定</h1>
+        \\<link rel="stylesheet" href="doc.css">
+        \\<header>
+        \\<a class="home" href="./"><img src="oretty.svg" alt="" width="28" height="28">oretty</a>
+        \\<a href="config.html"{s}>設定</a>
+        \\<a href="commands.html"{s}>コマンド</a>
+        \\<a href="https://github.com/ousttrue/oretty">GitHub</a>
+        \\</header>
+        \\<div class="with-toc">
+        \\<nav class="toc" aria-label="目次">
         \\
-    );
-    try w.writeAll("<p>oretty ");
+    , .{
+        title,
+        if (kind == .settings) " aria-current=\"page\"" else "",
+        if (kind == .commands) " aria-current=\"page\"" else "",
+    });
+    try page.writeToc(w);
+    try w.print("</nav>\n<main>\n<h1>{s} <small>oretty ", .{title});
     try escape(w, version);
-    try w.writeAll(
-        \\ の設定ファイルの説明。ビルドのときに実装から作っている。</p>
-        \\<ul>
-        \\<li><a href="#place">場所</a></li>
-        \\<li><a href="#format">書式</a></li>
-        \\<li><a href="#items">項目</a></li>
-        \\<li><a href="#keys">キーの割り当て</a></li>
-        \\</ul>
-        \\<h2 id="place">場所</h2>
-        \\<table>
-        \\<tr><th></th><th>Windows</th><th>Linux</th></tr>
-        \\
-    );
+    try w.writeAll("</small></h1>\n");
+    try w.writeAll(body.written());
+    try w.writeAll("</main>\n</div>\n</html>\n");
+}
+
+/// 本文を書きながら、目次に載せる見出しを集める
+const Page = struct {
+    arena: Allocator,
+    w: *Writer,
+    toc: std.ArrayList(struct { nested: bool, id: []const u8, text: []const u8 }) = .empty,
+
+    /// text は HTML
+    fn section(self: *Page, id: []const u8, text: []const u8) !void {
+        try self.w.print("<h2 id=\"{s}\">{s}</h2>\n", .{ id, text });
+        try self.toc.append(self.arena, .{ .nested = false, .id = id, .text = text });
+    }
+
+    /// 大きな項目の下に載せる。見出しは自分で書く
+    fn entry(self: *Page, id: []const u8, text: []const u8) !void {
+        try self.toc.append(self.arena, .{ .nested = true, .id = id, .text = text });
+    }
+
+    fn code(self: *Page, text: []const u8) ![]const u8 {
+        return std.fmt.allocPrint(self.arena, "<code>{s}</code>", .{text});
+    }
+
+    fn writeToc(self: *const Page, w: *Writer) !void {
+        try w.writeAll("<ul>\n");
+        for (self.toc.items, 0..) |item, i| {
+            const before = i > 0 and self.toc.items[i - 1].nested;
+            const after = i + 1 < self.toc.items.len and self.toc.items[i + 1].nested;
+            if (item.nested and !before) try w.writeAll("<ul>\n");
+            try w.print("<li><a href=\"#{s}\">{s}</a>", .{ item.id, item.text });
+            if (item.nested or !after) try w.writeAll("</li>\n");
+            if (item.nested and !after) try w.writeAll("</ul></li>\n");
+        }
+        try w.writeAll("</ul>\n");
+    }
+};
+
+fn writeSettings(page: *Page, config: *const Config) !void {
+    const arena = page.arena;
+    const w = page.w;
+    try w.writeAll("<p>設定ファイルの説明。ビルドのときに実装から作っている。キーに割り当てる操作は<a href=\"commands.html\">コマンド</a>にある。</p>\n");
+    try page.section("place", "場所");
+    try w.writeAll("<div class=\"scroll\"><table>\n<tr><th></th><th>Windows</th><th>Linux</th></tr>\n");
     var env: std.process.Environ.Map = .init(arena);
     try env.put("APPDATA", "%APPDATA%");
     try env.put("HOME", "~");
@@ -170,7 +215,7 @@ fn write(gpa: Allocator, version: []const u8, w: *Writer) !void {
         file[0], (try file[1](arena, .windows, &env)).?, (try file[1](arena, .linux, &env)).?,
     });
     try w.writeAll(
-        \\</table>
+        \\</table></div>
         \\<p>Linux で <code>XDG_CONFIG_HOME</code> や <code>XDG_DATA_HOME</code> があれば、<code>~/.config</code> や <code>~/.local/share</code> の代わりに使う。</p>
         \\<ul>
         \\<li><code>oretty --init</code> で、全項目をコメントにした設定ファイルを作る。すでにあれば書き換えない。</li>
@@ -179,13 +224,16 @@ fn write(gpa: Allocator, version: []const u8, w: *Writer) !void {
     );
     if (config.keymap.find(.global, .@"settings.open")) |chord| {
         const key = try std.fmt.allocPrint(arena, "{f}", .{chord});
-        try w.writeAll("<li><code>");
+        try w.writeAll("<li><kbd>");
         try escape(w, key);
-        try w.writeAll("</code> で開く設定画面からも変えられる（キーの割り当てと <code>[skk.romaji]</code> を除く）。</li>\n");
+        try w.writeAll("</kbd> で開く設定画面からも変えられる（キーの割り当てと <code>[skk.romaji]</code> を除く）。</li>\n");
     }
     try w.writeAll(
         \\</ul>
-        \\<h2 id="format">書式</h2>
+        \\
+    );
+    try page.section("format", "書式");
+    try w.writeAll(
         \\<p><a href="https://toml.io/ja/v1.0.0">TOML</a> で書く。文字コードは UTF-8。日付と時刻は使えない。</p>
         \\<pre><code>
     );
@@ -198,14 +246,16 @@ fn write(gpa: Allocator, version: []const u8, w: *Writer) !void {
         \\<li>知らない項目や誤った値があれば、行番号付きで画面に出し、直前の正しい設定で動き続ける。</li>
         \\<li>パスの <code>\</code> は、<code>"C:\\a"</code> のように重ねるか、<code>'C:\a'</code> と書く。</li>
         \\</ul>
-        \\<h3 id="schema">エディタの補完と検査</h3>
+        \\
+    );
+    try page.section("schema", "エディタの補完と検査");
+    try w.writeAll(
         \\<p>ファイルの先頭に次の行を書き、その下を1行空けると、<a href="https://tombi-toml.github.io/tombi/">tombi</a> や <a href="https://taplo.tamasfe.dev/">taplo</a>（VS Code の Even Better TOML）で、項目の補完、説明、誤りの表示が使える。<code>oretty --init</code> で作ったファイルには入っている。</p>
         \\<pre><code>#:schema
     );
     try w.writeAll(" " ++ config_mod.schema_url ++ "</code></pre>\n");
     try w.writeAll(
         \\<p>スキーマは最新のビルドのもの。重なったキーなど、oretty でしか見つからない誤りもある。</p>
-        \\<h2 id="items">項目</h2>
         \\
     );
 
@@ -213,19 +263,19 @@ fn write(gpa: Allocator, version: []const u8, w: *Writer) !void {
     for (std.enums.values(Setting)) |setting| {
         if (!std.mem.eql(u8, section, config_mod.sectionOf(setting))) {
             section = config_mod.sectionOf(setting);
-            try w.print("<h3 id=\"{s}\"><code>[{s}]</code></h3>\n", .{ section, section });
+            try page.section(section, try page.code(try std.fmt.allocPrint(arena, "[{s}]", .{section})));
         }
-        try writeSetting(w, &config, setting);
+        try page.entry(@tagName(setting), try page.code(config_mod.nameOf(setting)));
+        try writeSetting(w, config, setting);
     }
+    try page.section("skk.romaji", "<code>[skk.romaji]</code>");
     try w.print(
-        \\<h3 id="skk.romaji"><code>[skk.romaji]</code></h3>
         \\<p>ローマ字からかなへの規則を、既定の表に足すか、上書きする。「入力 = かな」の形で書く。入力は空白を除く半角の文字で {d} 文字まで。</p>
         \\<pre><code>[skk.romaji]
         \\"z." = "…"</code></pre>
         \\
     , .{max_romaji});
-    try writeKeys(arena, w, &config);
-    try w.writeAll("</html>\n");
+    try writeKeys(page, config);
 }
 
 const sample =
@@ -243,15 +293,15 @@ const sample =
 
 fn writeSetting(w: *Writer, config: *const Config, setting: Setting) !void {
     const value = config.get(setting);
-    try w.print("<h4 id=\"{s}\"><code>{s}</code> {s}</h4>\n<p>{s}</p>\n<table>\n", .{ @tagName(setting), config_mod.nameOf(setting), settings.label(setting), help(setting) });
-    try w.print("<tr><td>型</td><td>{s}", .{typeName(value)});
+    try w.print("<section class=\"setting\" id=\"{s}\">\n<h4><code>{s}</code> {s}</h4>\n<p>{s}</p>\n<table>\n", .{ @tagName(setting), config_mod.nameOf(setting), settings.label(setting), help(setting) });
+    try w.print("<tr><th>型</th><td>{s}", .{typeName(value)});
     if (limits(setting)) |l| {
         try w.print("。{d} ", .{l.min});
         if (l.max) |max| try w.print("から {d} まで", .{max}) else try w.writeAll("以上");
     }
     try w.writeAll("</td></tr>\n");
     if (value == .choice) {
-        try w.writeAll("<tr><td>選択肢</td><td>");
+        try w.writeAll("<tr><th>選択肢</th><td>");
         for (Value.choices, 0..) |choice, i| {
             if (i > 0) try w.writeAll("、");
             try w.print("<code>\"{s}\"</code>（{s}）", .{ choice, settings.choiceLabel(choice) });
@@ -262,16 +312,17 @@ fn writeSetting(w: *Writer, config: *const Config, setting: Setting) !void {
         var buf: [1024]u8 = undefined;
         var text: Writer = .fixed(&buf);
         try config_mod.writeValue(&text, row[1]);
-        try w.print("<tr><td>{s}</td><td><code>", .{row[0]});
+        try w.print("<tr><th>{s}</th><td><code>", .{row[0]});
         try escape(w, text.buffered());
         try w.writeAll("</code></td></tr>\n");
     }
-    try w.writeAll("</table>\n");
+    try w.writeAll("</table>\n</section>\n");
 }
 
-fn writeKeys(arena: Allocator, w: *Writer, config: *const Config) !void {
+fn writeKeys(page: *Page, config: *const Config) !void {
+    const w = page.w;
+    try page.section("keys", "キーの割り当て");
     try w.writeAll(
-        \\<h2 id="keys">キーの割り当て</h2>
         \\<p><code>[keys.場面]</code> の下に「キー = 操作」の形で書く。書いたキーだけが既定を上書きする。</p>
         \\<pre><code>[keys.global]
         \\"ctrl+shift+n" = "tab.new"
@@ -289,37 +340,172 @@ fn writeKeys(arena: Allocator, w: *Writer, config: *const Config) !void {
         \\</li>
         \\</ul>
         \\<h3>操作</h3>
+        \\<p><a href="commands.html">コマンド</a>の名前を書く。次の2つも使える。</p>
         \\<table>
         \\<tr><td><code>none</code></td><td>キーを無視する</td></tr>
         \\<tr><td><code>pass</code></td><td>ほかの場面を探さず、シェルへ送る</td></tr>
-        \\
-    );
-    for (std.enums.values(Action)) |action| try w.print("<tr><td><code>{s}</code></td><td>{s}</td></tr>\n", .{ @tagName(action), action.description() });
-    try w.writeAll(
         \\</table>
-        \\<p><code>skk.</code> <code>confirm.</code> <code>line_edit.</code> <code>settings.</code> <code>palette.</code> で始まる操作は、その場面でだけ使える。<code>skk.toggle</code>、<code>settings.open</code>、<code>palette.open</code> は、どこでも使える。</p>
-        \\<h3>場面と既定のキー</h3>
-        \\<p>上にある場面から順に探す。</p>
         \\
     );
+    try page.section("scenes", "場面と既定のキー");
+    try w.writeAll("<p>上にある場面から順に探す。</p>\n");
     for (std.enums.values(Context)) |context| {
-        try w.print("<h4 id=\"keys.{s}\"><code>[keys.{s}]</code> {s}</h4>\n<table>\n", .{ @tagName(context), @tagName(context), contextHelp(context) });
+        const id = try std.fmt.allocPrint(page.arena, "keys.{s}", .{@tagName(context)});
+        try page.entry(id, try page.code(@tagName(context)));
+        try w.print("<h3 id=\"{s}\"><code>[{s}]</code> {s}</h3>\n<table>\n", .{ id, id, contextHelp(context) });
         var it = config.keymap.iterator(context);
         while (it.next()) |entry| {
-            try w.writeAll("<tr><td><code>");
-            try escape(w, try std.fmt.allocPrint(arena, "{f}", .{entry.key_ptr.*}));
-            try w.writeAll("</code></td><td><code>");
+            try w.writeAll("<tr><td><kbd>");
+            try escape(w, try std.fmt.allocPrint(page.arena, "{f}", .{entry.key_ptr.*}));
+            try w.writeAll("</kbd></td><td>");
             const name, const text = switch (entry.value_ptr.*) {
                 .action => |action| .{ @tagName(action), action.description() },
-                .send_text => |sent| .{ "send_text", try std.fmt.allocPrint(arena, "「{f}」を送る", .{std.zig.fmtString(sent)}) },
+                .send_text => |sent| .{ "send_text", try std.fmt.allocPrint(page.arena, "「{f}」を送る", .{std.zig.fmtString(sent)}) },
                 .none => .{ "none", "キーを無視する" },
                 .pass => .{ "pass", "シェルへ送る" },
             };
-            try w.print("{s}</code></td><td>", .{name});
+            switch (entry.value_ptr.*) {
+                .action, .send_text => try w.print("<a href=\"commands.html#{s}\"><code>{s}</code></a></td><td>", .{ name, name }),
+                .none, .pass => try w.print("<code>{s}</code></td><td>", .{name}),
+            }
             try escape(w, text);
             try w.writeAll("</td></tr>\n");
         }
         try w.writeAll("</table>\n");
+    }
+}
+
+// ---- コマンド ----
+
+/// 名前の `.` より前で分けた、操作の種類
+const groups = [_]struct { id: []const u8, title: []const u8 }{
+    .{ .id = "basic", .title = "基本" },
+    .{ .id = "tab", .title = "タブ" },
+    .{ .id = "pane", .title = "枠（画面分割）" },
+    .{ .id = "font", .title = "文字の大きさ" },
+    .{ .id = "scroll", .title = "履歴" },
+    .{ .id = "app", .title = "更新" },
+    .{ .id = "palette", .title = "コマンドパレット" },
+    .{ .id = "settings", .title = "設定画面" },
+    .{ .id = "confirm", .title = "はい / いいえの確認" },
+    .{ .id = "line_edit", .title = "1行入力" },
+    .{ .id = "skk", .title = "SKK" },
+};
+
+fn groupOf(action: Action) []const u8 {
+    const name = @tagName(action);
+    return if (std.mem.indexOfScalar(u8, name, '.')) |end| name[0..end] else "basic";
+}
+
+/// 一言の説明に足すこと。HTML で書く
+fn detail(action: Action) ?[]const u8 {
+    return switch (action) {
+        .copy => "ドラッグ、ダブルクリック（単語）、トリプルクリック（行）で選ぶ。アプリがマウスを使っているときは、<kbd>Shift</kbd> を押しながら選ぶ。",
+        .paste => "制御文字を除いて送る。1行入力の欄が開いていれば、そこに入る。",
+        .send_text => "設定で <code>{ action = \"send_text\", text = \"make\\n\" }</code> のように書く。",
+        .@"tab.new" => "今の枠に重ねて開く。",
+        .@"tab.close" => "中のシェルも終わる。確認はしない。最後のタブを閉じると oretty も終わる。",
+        .@"tab.rename" => "付けた名前は、シェルのタイトルより優先する。空にすると元に戻る。",
+        .@"pane.close" => "確認はしない。",
+        .@"font.increase", .@"font.decrease" => "一時的なもので、設定には保存しない。",
+        .@"font.reset" => "設定の <a href=\"config.html#font.size\"><code>font.size</code></a> に戻す。",
+        .@"app.update" => "1回目は裏でダウンロードし、2回目で確認してから開き直す。シェルはすべて終わるが、タブの配置は戻る。配布しているビルドだけで使える。",
+        .@"palette.open" => "文字を打つと、説明と名前の両方から探す。空白で区切ると、すべてを含むものに絞る。最近使ったものが上に出る。",
+        .@"settings.open" => "変えるとすぐ反映し、設定ファイルに保存する。",
+        .@"skk.toggle" => "切っている間は、SKK のキーもシェルへ届く。既定のキーはない。",
+        .@"skk.enter" => "<a href=\"config.html#skk.egg_like_newline\"><code>skk.egg_like_newline</code></a> が <code>true</code> なら、確定だけする。",
+        .@"skk.backspace" => "▼では、末尾の1字を消して確定する。",
+        .@"skk.toggle_kana" => "▽では、見出しのかなを入れ替えて確定する。",
+        .@"skk.affix" => "▽では接頭辞として変換し、▼では確定して接尾辞の▽を始める。",
+        .@"skk.complete" => "個人辞書の見出しから、新しい順に出す。",
+        .@"skk.previous_candidate" => "最初の候補で使うと、▽に戻る。",
+        .@"skk.delete_candidate" => "消す前に確認する。",
+        .@"skk.next_page" => "最後のページで使うと、辞書登録に入る。",
+        .@"skk.input_by_code" => "区点（<code>16-1</code>）、JIS か EUC-JP の16進4桁（<code>3021</code>）、<code>U+4E9C</code> の形で入れる。",
+        else => null,
+    };
+}
+
+/// キーの横に添える、短い場面の名前。種類だけで分かるなら null
+fn sceneOf(context: Context) ?[]const u8 {
+    return switch (context) {
+        .global, .confirm, .line_edit, .settings, .palette => null,
+        .scrollback => "履歴を見ている間",
+        .@"skk.ascii" => "ascii",
+        .@"skk.zenkaku" => "全角英数",
+        .@"skk.abbrev" => "abbrev",
+        .@"skk.kana" => "■",
+        .@"skk.midashi" => "▽",
+        .@"skk.henkan" => "▼",
+        .@"skk.list" => "候補一覧",
+    };
+}
+
+fn writeCommands(page: *Page, config: *const Config) !void {
+    const w = page.w;
+    try w.writeAll(
+        \\<p>oretty の操作の一覧。ビルドのときに実装から作っている。</p>
+        \\<ul>
+        \\<li><span class="tag">パレット</span> の付いたものは、コマンドパレットから探して実行できる
+    );
+    if (config.keymap.find(.global, .@"palette.open")) |chord| {
+        try w.writeAll("（<kbd>");
+        try escape(w, try std.fmt.allocPrint(page.arena, "{f}", .{chord}));
+        try w.writeAll("</kbd>）");
+    }
+    try w.writeAll(
+        \\。</li>
+        \\<li>キーは既定のもの。<a href="config.html#keys">設定で変えられる</a>。</li>
+        \\<li>「コマンドパレット」から下の操作は、その場面でだけ使える。<a href="#skk.toggle"><code>skk.toggle</code></a>、<a href="#settings.open"><code>settings.open</code></a>、<a href="#palette.open"><code>palette.open</code></a> は、どの場面にも割り当てられる。</li>
+        \\</ul>
+        \\
+    );
+    for (groups) |group| {
+        try page.section(group.id, group.title);
+        if (std.mem.eql(u8, group.id, "skk")) try w.writeAll("<p>■は変換していないとき、▽は見出しの入力中、▼は変換中。</p>\n");
+        try w.writeAll("<div class=\"scroll\"><table class=\"commands\">\n<tr><th>名前</th><th>説明</th><th>既定のキー</th></tr>\n");
+        for (std.enums.values(Action)) |action| {
+            if (!std.mem.eql(u8, groupOf(action), group.id)) continue;
+            const name = @tagName(action);
+            try page.entry(name, try page.code(name));
+            try w.print("<tr id=\"{s}\"><td><code>{s}</code></td><td>{s}", .{ name, name, action.description() });
+            if (action.inPalette()) try w.writeAll(" <span class=\"tag\">パレット</span>");
+            if (detail(action)) |text| try w.print("<p class=\"dim\">{s}</p>", .{text});
+            try w.writeAll("</td><td>");
+            try writeChords(page, config, action);
+            try w.writeAll("</td></tr>\n");
+        }
+        try w.writeAll("</table></div>\n");
+    }
+}
+
+/// 割り当てられたキーを1行ずつ。同じキーが複数の場面にあれば、まとめる
+fn writeChords(page: *Page, config: *const Config, action: Action) !void {
+    const w = page.w;
+    var found: std.array_hash_map.String(std.ArrayList(Context)) = .empty;
+    for (std.enums.values(Context)) |context| {
+        var it = config.keymap.iterator(context);
+        while (it.next()) |entry| {
+            const its = switch (entry.value_ptr.*) {
+                .action => |a| a,
+                .send_text => Action.send_text,
+                .none, .pass => continue,
+            };
+            if (its != action) continue;
+            const key = try std.fmt.allocPrint(page.arena, "{f}", .{entry.key_ptr.*});
+            const slot = try found.getOrPut(page.arena, key);
+            if (!slot.found_existing) slot.value_ptr.* = .empty;
+            try slot.value_ptr.append(page.arena, context);
+        }
+    }
+    for (found.keys(), found.values(), 0..) |key, contexts, i| {
+        if (i > 0) try w.writeAll("<br>");
+        try w.writeAll("<kbd>");
+        try escape(w, key);
+        try w.writeAll("</kbd>");
+        for (contexts.items) |context| if (sceneOf(context)) |scene| {
+            try w.print(" <a class=\"dim\" href=\"config.html#keys.{s}\">{s}</a>", .{ @tagName(context), scene });
+        };
     }
 }
 
@@ -554,21 +740,39 @@ test "書式の例は警告なしで読める" {
     try testing.expectEqual(0, problems.list.items.len);
 }
 
-test "全項目と全操作が載る" {
-    var out: Writer.Allocating = .init(testing.allocator);
-    defer out.deinit();
-    try write(testing.allocator, "0<1", &out.writer);
-    const html = out.written();
-    var buf: [128]u8 = undefined;
-    for (std.enums.values(Setting)) |setting| {
-        try testing.expect(std.mem.indexOf(u8, html, try std.fmt.bufPrint(&buf, "id=\"{s}\"", .{@tagName(setting)})) != null);
+test "全項目と全操作が載り、リンク先がある" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var pages: [2][]const u8 = undefined;
+    for (&pages, [_]Kind{ .settings, .commands }) |*html, kind| {
+        var out: Writer.Allocating = .init(a);
+        try write(testing.allocator, "0<1", kind, &out.writer);
+        html.* = out.written();
+        try testing.expect(std.mem.indexOf(u8, html.*, "0&lt;1") != null);
     }
-    for (std.enums.values(Action)) |action| {
-        try testing.expect(std.mem.indexOf(u8, html, try std.fmt.bufPrint(&buf, "<code>{s}</code>", .{@tagName(action)})) != null);
+    const has = struct {
+        fn f(allocator: Allocator, html: []const u8, id: []const u8) !void {
+            errdefer std.debug.print("{s}\n", .{id});
+            const text = try std.fmt.allocPrint(allocator, " id=\"{s}\"", .{id});
+            // 種類を groups に書き忘れると載らない
+            try testing.expectEqual(1, std.mem.count(u8, html, text));
+        }
+    }.f;
+    for (std.enums.values(Setting)) |setting| try has(a, pages[0], @tagName(setting));
+    for (std.enums.values(Action)) |action| try has(a, pages[1], @tagName(action));
+    try testing.expect(std.mem.indexOf(u8, pages[0], "%APPDATA%\\oretty\\config.toml") != null);
+    try testing.expect(std.mem.indexOf(u8, pages[0], "~/.config/oretty/config.toml") != null);
+    for (pages, 0..) |html, own| {
+        var links = std.mem.splitSequence(u8, html, "href=\"");
+        _ = links.next();
+        while (links.next()) |rest| {
+            const link = rest[0..std.mem.indexOfScalar(u8, rest, '"').?];
+            const hash = std.mem.indexOfScalar(u8, link, '#') orelse continue;
+            const target = if (hash == 0) own else if (std.mem.eql(u8, link[0..hash], "config.html")) @as(usize, 0) else 1;
+            try has(a, pages[target], link[hash + 1 ..]);
+        }
     }
-    try testing.expect(std.mem.indexOf(u8, html, "0&lt;1") != null);
-    try testing.expect(std.mem.indexOf(u8, html, "%APPDATA%\\oretty\\config.toml") != null);
-    try testing.expect(std.mem.indexOf(u8, html, "~/.config/oretty/config.toml") != null);
 }
 
 test "JSON Schema に全項目と全場面が載る" {

@@ -1,0 +1,81 @@
+/* 公開するページに共通の見た目。tools/pages.sh と config_doc.zig の HTML が使う */
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#fff, #16181f);
+  --soft: light-dark(#f5f4f1, #1f222c);
+  --line: light-dark(#dddad3, #343846);
+  --text: light-dark(#24262d, #e4e6ec);
+  --dim: light-dark(#666a75, #9a9fad);
+  --accent: light-dark(#a85a00, #f2a94f);
+}
+* { box-sizing: border-box; }
+html { scroll-padding-top: 4rem; }
+body { margin: 0; background: var(--bg); color: var(--text); font-family: system-ui, sans-serif; line-height: 1.75; }
+a { color: var(--accent); text-underline-offset: .2em; }
+
+header { position: sticky; top: 0; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: .2rem 1.4rem; padding: .5rem 1.2rem; background: var(--bg); border-bottom: 1px solid var(--line); }
+header a { color: var(--text); text-decoration: none; }
+header a:hover, header a[aria-current] { color: var(--accent); }
+header .home { display: flex; align-items: center; gap: .5rem; font-weight: 700; font-size: 1.1rem; }
+
+main { min-width: 0; max-width: 56rem; margin: 0 auto; padding: 1rem 1.2rem 5rem; }
+h1 { font-size: 1.8rem; margin: 1rem 0 .5rem; }
+h2 { font-size: 1.35rem; margin: 3rem 0 1rem; padding-bottom: .3rem; border-bottom: 2px solid var(--accent); }
+h3 { font-size: 1.1rem; margin: 2.2rem 0 .6rem; }
+h4 { font-size: 1rem; margin: 1.6rem 0 .4rem; }
+h1 small { font-size: .9rem; font-weight: 400; color: var(--dim); }
+
+code, kbd, pre { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: .9em; }
+code { padding: .1em .3em; background: var(--soft); border-radius: .25rem; overflow-wrap: anywhere; }
+pre { padding: .8rem 1rem; overflow-x: auto; background: var(--soft); border: 1px solid var(--line); border-radius: .5rem; }
+pre code { padding: 0; background: none; font-size: 1em; }
+kbd { display: inline-block; padding: 0 .4em; background: var(--soft); border: 1px solid var(--line); border-bottom-width: 2px; border-radius: .3rem; white-space: nowrap; line-height: 1.6; }
+
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; }
+th, td { padding: .4rem 1rem .4rem 0; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); }
+th { color: var(--dim); font-size: .85rem; font-weight: 600; white-space: nowrap; }
+tr:target { background: color-mix(in srgb, var(--accent) 18%, transparent); }
+.dim { color: var(--dim); font-size: .9rem; }
+.tag { padding: .05rem .4rem; border: 1px solid var(--accent); border-radius: 1rem; color: var(--accent); font-size: .75rem; white-space: nowrap; }
+
+.commands td:first-child { width: 15rem; }
+.commands td:last-child { width: 15rem; }
+.commands p { margin: 0; }
+.setting { margin: 1rem 0; padding: .2rem 1.2rem 1rem; border: 1px solid var(--line); border-radius: .6rem; }
+.setting:target { border-color: var(--accent); }
+.setting h4 { margin: .8rem 0 0; }
+.setting p { margin: .4rem 0; }
+.setting tr:last-child > * { border-bottom: 0; }
+.setting th { width: 5rem; }
+
+nav.toc { padding: 1rem 1.2rem 0; max-width: 56rem; margin: 0 auto; font-size: .9rem; }
+nav.toc ul { list-style: none; margin: 0; padding: 0; }
+nav.toc a { display: block; padding: .1rem .5rem; color: inherit; text-decoration: none; border-radius: .3rem; overflow-wrap: anywhere; }
+nav.toc a:hover { background: var(--soft); color: var(--accent); }
+nav.toc code { padding: 0; background: none; }
+/* 狭い画面では大きな項目だけを、横に並べる */
+nav.toc > ul { display: flex; flex-wrap: wrap; }
+nav.toc ul ul { display: none; }
+
+.download { display: flex; flex-wrap: wrap; gap: 1rem; margin: 1.2rem 0; }
+.download a { flex: 1 1 16rem; padding: .9rem 1.2rem; border: 1px solid var(--accent); border-radius: .6rem; text-decoration: none; }
+.download a:hover { background: var(--soft); }
+.download strong { display: block; font-size: 1.1rem; }
+
+@media (min-width: 70rem) {
+  .with-toc { display: grid; grid-template-columns: 17rem minmax(0, 56rem); justify-content: center; gap: 2rem; }
+  .with-toc main { margin: 0; width: 100%; }
+  nav.toc { position: sticky; top: 3.2rem; align-self: start; max-height: calc(100vh - 3.2rem); margin: 0; overflow-y: auto; padding: 1.5rem 0 2rem; }
+  nav.toc > ul { display: block; }
+  nav.toc > ul > li { margin-bottom: .6rem; }
+  nav.toc > ul > li > a { font-weight: 600; }
+  nav.toc ul ul { display: block; margin-left: .6rem; border-left: 1px solid var(--line); padding-left: .3rem; }
+}
+
+@media (max-width: 40rem) {
+  .commands, .commands tbody, .commands tr, .commands td { display: block; }
+  .commands tr:first-child { display: none; }
+  .commands tr { padding: .6rem 0; border-bottom: 1px solid var(--line); }
+  .commands td, .commands td:first-child, .commands td:last-child { width: auto; padding: .1rem 0; border: 0; }
+}

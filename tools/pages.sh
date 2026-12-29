@@ -28,11 +28,9 @@ windows=$!
 wait $linux
 wait $windows
 
-# 設定の説明。ビルドしたものと同じソースから作る
+# 設定とコマンドの説明。アイコンと見た目も一緒に出る。ビルドしたものと同じソースから作る
 zig build config-doc --prefix "$work/doc"
-cp "$work/doc/config.html" "$work/doc/config.schema.json" "$out/"
-cp src/icon/oretty.svg "$out/"
-cp src/icon/oretty.ico "$out/favicon.ico"
+cp "$work/doc/"* "$out/"
 
 # 動いている oretty が、新しい版があるかを知るのにも使う
 printf 'oretty %s (%s) %s\n' "$version" "$commit" "$date" > "$out/VERSION.txt"
@@ -51,7 +49,7 @@ touch "$out/.nojekyll" # Jekyll を通さず、そのまま公開する
 
 row() { # 名前 ファイル
     size=$(du -k "$out/$2" | cut -f1)
-    printf '<tr><td>%s</td><td><a href="%s">%s</a></td><td>%s KB</td></tr>\n' "$1" "$2" "$2" "$size"
+    printf '<a href="%s"><strong>%s</strong><span class="dim">%s、%s KB</span></a>\n' "$2" "$1" "$2" "$size"
 }
 {
     cat <<HTML
@@ -61,31 +59,39 @@ row() { # 名前 ファイル
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>oretty</title>
 <link rel="icon" href="favicon.ico">
-<style>
-:root { color-scheme: light dark; }
-body { max-width: 44rem; margin: 3rem auto; padding: 0 1rem; font-family: system-ui, sans-serif; line-height: 1.7; }
-table { border-collapse: collapse; }
-td { padding: .3rem 1rem .3rem 0; }
-</style>
-<h1><img src="oretty.svg" alt="" width="64" height="64" style="vertical-align: middle"> oretty</h1>
+<link rel="stylesheet" href="doc.css">
+<header>
+<a class="home" href="./" aria-current="page"><img src="oretty.svg" alt="" width="28" height="28">oretty</a>
+<a href="config.html">設定</a>
+<a href="commands.html">コマンド</a>
+<a href="https://github.com/ousttrue/oretty">GitHub</a>
+</header>
+<main>
+<h1><img src="oretty.svg" alt="" width="72" height="72" style="vertical-align: middle"> oretty</h1>
 <p>日本語入力（SKK）を内蔵したターミナルエミュレータ。</p>
 <h2>最新のビルド</h2>
 <p>$version（$commit）、$date</p>
-<table>
+<div class="download">
 HTML
     row 'Windows（x64）' oretty-windows-x86_64.zip
     row 'Linux（x86_64、Wayland）' oretty-linux-x86_64.tar.gz
     cat <<'HTML'
-</table>
+</div>
 <p><a href="SHA256SUMS.txt">SHA-256</a></p>
 <h2>使い始める</h2>
 <ol>
 <li>展開して、中のファイルを同じフォルダに置いたままにする</li>
 <li><code>oretty --init</code> を実行し、表示されたコマンドで SKK の辞書を置く</li>
-<li><code>oretty</code> を起動し、<code>Ctrl+J</code> でかな入力に切り替える</li>
+<li><code>oretty</code> を起動し、<kbd>Ctrl+J</kbd> でかな入力に切り替える</li>
+<li>操作は、<kbd>Ctrl+Shift+P</kbd> のコマンドパレットから探せる</li>
 </ol>
-<p><a href="config.html">設定ファイルの場所と書式、全項目、キーの割り当て</a></p>
+<h2>説明</h2>
+<ul>
+<li><a href="config.html">設定</a>: ファイルの場所と書式、全項目、既定のキー</li>
+<li><a href="commands.html">コマンド</a>: 全操作の説明とキー</li>
+</ul>
 <p>Windows の実行ファイルには署名がないので、初めて起動するときに警告が出ることがある。</p>
+</main>
 </html>
 HTML
 } > "$out/index.html"

@@ -59,9 +59,13 @@ pub fn build(b: *std.Build) void {
         .root_module = b.createModule(.{ .root_source_file = b.path("src/config_doc.zig"), .target = b.graph.host }),
     }));
     doc.addArg(@import("build.zig.zon").version);
-    const doc_step = b.step("config-doc", "設定の説明 config.html と、JSON Schema を作る");
-    for ([_][]const u8{ "config.html", "config.schema.json" }) |name| {
+    const doc_step = b.step("config-doc", "設定とコマンドの説明 config.html、commands.html と、JSON Schema を作る");
+    for ([_][]const u8{ "config.html", "config.schema.json", "commands.html" }) |name| {
         doc_step.dependOn(&b.addInstallFile(doc.addOutputFileArg(name), name).step);
+    }
+
+    for ([_][2][]const u8{ .{ "src/doc.css", "doc.css" }, .{ "src/icon/oretty.svg", "oretty.svg" }, .{ "src/icon/oretty.ico", "favicon.ico" } }) |file| {
+        doc_step.dependOn(&b.addInstallFile(b.path(file[0]), file[1]).step);
     }
 
     const run_step = b.step("run", "oretty を起動する");

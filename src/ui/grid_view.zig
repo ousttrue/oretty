@@ -172,20 +172,20 @@ pub const Fonts = struct {
         return self.choose(c) != none;
     }
 
-    pub const Style = struct { bold: bool = false, faint: bool = false, look: EmojiLook = .auto };
+    pub const Style = struct { bold: bool = false, faint: bool = false, look: EmojiLook = .auto, widen: bool = false };
 
-    /// (x, y) はセルの左上。セル cells 個分に収める
+    /// (x, y) はセルの左上。セル cells 個分に収める。widen なら、収まらない字形を右隣のセルまで広げる
     pub fn draw(self: *Fonts, c: u21, x: f32, y: f32, cells: f32, color: u32, style: Style) void {
-        const available = self.cell_width * cells;
+        var available = self.cell_width * cells;
         if (box_drawing.covers(c)) {
             return box_drawing.draw(c, x, y, available, self.cell_height, Ink{ .color = color });
         }
         const tint = if (style.faint) color & 0x00FFFFFF | 0x80 << 24 else color;
-        if (self.color_emoji and inColor(c, style.look) and self.hasColor(c)) return self.place(c, x, y, available, tint);
+        if (self.color_emoji and inColor(c, style.look) and self.hasColor(c)) return self.place(c, x, y, available, tint, style.widen);
         const i = self.choose(c);
         if (i == none) {
             // 白黒の字形がなければ、色付きでも四角よりはよい
-            if (c >= 0x80 and self.hasColor(c)) return self.place(c, x, y, available, tint);
+            if (c >= 0x80 and self.hasColor(c)) return self.place(c, x, y, available, tint, style.widen);
             // 字形がないことを示す四角
             const x0 = x + 1;
             const y0 = y + @round(self.cell_height * 0.2);
@@ -197,9 +197,11 @@ pub const Fonts = struct {
             im.im_rect(x1 - 1, y0, x1, y1, color);
             return;
         }
+        if (style.widen and self.symbols == i and self.drawLargeIcon(c, x, y, color)) return;
         const font = self.list.items[i];
         var size = font.size;
         var advance = im.im_font_advance(font.id, size, c);
+        if (style.widen and advance > available + 0.5) available += self.cell_width;
         if (advance > available + 0.5) {
             size = @max(1, @floor(size * available / advance));
             advance = im.im_font_advance(font.id, size, c);
@@ -216,11 +218,51 @@ pub const Fonts = struct {
         if (style.bold) im.im_glyph(font.id, size, left + 1, top, color, c);
     }
 
+    /// 内蔵のアイコンは、1セルに収まるように縮めてある。2セルに広げる。縦に長くて広げられなければ false
+    fn drawLargeIcon(self: *Fonts, c: u21, x: f32, y: f32, color: u32) bool {
+        const font = self.list.items[self.symbols.?];
+        const available = self.cell_width * 2;
+        var box = Box.of(font.id, font.size, c);
+        if (box.width() <= 0 or box.height() <= 0) return false;
+        // いっぱいに広げると、次の文字に触れる
+        const scale = @min(1.7, available * 0.85 / box.width(), self.text_height / box.height());
+        const size = @floor(font.size * scale);
+        if (size <= font.size) return false;
+        box = .of(font.id, size, c);
+        if (box.width() <= self.cell_width) return false;
+        const left = x + @round((available - box.width()) / 2 - box.x0);
+        const top = y + @round((self.cell_height - box.height()) / 2 - box.y0);
+        im.im_glyph(font.id, size, left, top, color, c);
+        return true;
+    }
+
+    const Box = struct {
+        x0: f32,
+        y0: f32,
+        x1: f32,
+        y1: f32,
+
+        fn of(font: c_int, size: f32, c: u21) Box {
+            var box: Box = undefined;
+            im.im_glyph_box(font, size, c, &box.x0, &box.y0, &box.x1, &box.y1);
+            return box;
+        }
+
+        fn width(self: Box) f32 {
+            return self.x1 - self.x0;
+        }
+
+        fn height(self: Box) f32 {
+            return self.y1 - self.y0;
+        }
+    };
+
     /// セルの中央に、はみ出さない大きさで置く
-    fn place(self: *Fonts, c: u21, x: f32, y: f32, available: f32, color: u32) void {
+    fn place(self: *Fonts, c: u21, x: f32, y: f32, cell: f32, color: u32, widen: bool) void {
         const font = self.color.?;
         var size = font.size;
         const advance = im.im_font_advance(font.id, size, c);
+        const available = if (widen and advance > cell + 0.5) cell + self.cell_width else cell;
         if (advance > available) size = @max(1, @floor(size * available / advance));
         const left = x + @round(@max(0, (available - im.im_font_advance(font.id, size, c)) / 2));
         const height = im.im_font_ascent(font.id, size) - im.im_font_descent(font.id, size);
@@ -284,6 +326,23 @@ test inColor {
         try testing.expect(inColor(c, .of(&.{0xFE0F})));
     }
     try testing.expect(!inColor('1', .of(&.{ 0xFE0F, 0x20E3 })));
+}
+
+/// 右隣が空白のとき、2セルに広げて描く文字。絵文字、記号、アイコン。
+/// 文字は、続け書きの途中で大きさが変わるとおかしいので広げない。区切りの形は、背景の継ぎ目に合わせてある
+fn canWiden(c: u21) bool {
+    if (box_drawing.covers(c)) return false;
+    return switch (c) {
+        0xA9, 0xAE, 0x203C, 0x2049 => true,
+        0x2100...0x2BFF, 0xE000...0xE0AF, 0xE0D8...0xF8FF, 0x1F000...0x1FAFF, 0xF0000...0x10FFFD => width_of(c) == 1 and c != core.image_placeholder,
+        else => false,
+    };
+}
+
+test canWiden {
+    const testing = std.testing;
+    for ([_]u21{ '❤', '⚠', '☀', '©', '→', '①', 0xF115, 0xE0A0, 0xF0001 }) |c| try testing.expect(canWiden(c));
+    for ([_]u21{ 'a', 'α', 'я', '…', '─', '█', '😀', 0xE0B0, 0xE0B4, core.image_placeholder }) |c| try testing.expect(!canWiden(c));
 }
 
 /// かなと、重ねる濁点か半濁点を1文字にしたもの。描くときだけ使い、中身は変えない
@@ -438,12 +497,21 @@ pub fn draw(fonts: *Fonts, colors: *const Colors, grid: *const Grid, top: u64, x
             if (view.char <= ' ' or view.pen.conceal or view.char == core.image_placeholder) continue;
             var rest = view.rest;
             var char = view.char;
+            const widen = widen: {
+                if (view.width != 1 or col + 1 >= grid.size.cols or !canWiden(char)) break :widen false;
+                const next = line.get(col + 1);
+                if (next.width != 1 or next.char > ' ' or next.rest.len > 0) break :widen false;
+                // カーソルや背景の境目にかかると、字の半分が見えなくなる
+                if (cursor) |cur| if (cur.line == number and (cur.col == col or cur.col == col + 1)) break :widen false;
+                if (!std.meta.eql(look.fg, color)) break :widen false;
+                break :widen std.meta.eql(Look.of(colors, next.pen, reverse).bg, look.bg);
+            };
             // 日本語のフォントの多くは、重ねるための濁点を持たない
             if (rest.len > 0) if (voicedKana(char, rest[0])) |kana| {
                 char = kana;
                 rest = rest[1..];
             };
-            fonts.draw(char, x0, y0, cells, pack(color), .{ .bold = view.pen.bold, .faint = view.pen.faint, .look = .of(view.rest) });
+            fonts.draw(char, x0, y0, cells, pack(color), .{ .bold = view.pen.bold, .faint = view.pen.faint, .look = .of(view.rest), .widen = widen });
             for (rest) |c| if (drawsOver(c) and fonts.has(c)) fonts.draw(c, x0, y0, cells, pack(color), .{ .bold = view.pen.bold, .look = .text });
         }
     }

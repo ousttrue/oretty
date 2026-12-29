@@ -107,6 +107,8 @@ void im_rect(float x0, float y0, float x1, float y1, uint32_t color);
 uint32_t im_texture_create(int width, int height, const void *pixels);
 void im_texture_destroy(uint32_t texture);
 void im_image(uint32_t texture, float x0, float y0, float x1, float y1, float u0, float v0, float u1, float v1);
+// 字形のある範囲。im_glyph に渡す (x, y) からの画素数
+void im_glyph_box(int font, float size, uint32_t c, float *x0, float *y0, float *x1, float *y1);
 void im_glyph(int font, float size, float x, float y, uint32_t color, uint32_t c);
 
 #ifdef __cplusplus

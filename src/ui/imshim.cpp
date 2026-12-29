@@ -321,6 +321,11 @@ void im_image(uint32_t texture, float x0, float y0, float x1, float y1, float u0
     target->AddImage((ImTextureID)texture, ImVec2(x0, y0), ImVec2(x1, y1), ImVec2(u0, v0), ImVec2(u1, v1));
 }
 
+void im_glyph_box(int font, float size, uint32_t c, float *x0, float *y0, float *x1, float *y1) {
+    const ImFontGlyph *g = fonts[font]->GetFontBaked(size)->FindGlyph((ImWchar)c);
+    *x0 = g->X0, *y0 = g->Y0, *x1 = g->X1, *y1 = g->Y1;
+}
+
 void im_glyph(int font, float size, float x, float y, uint32_t color, uint32_t c) {
     fonts[font]->RenderChar(target, size, ImVec2(x, y), color, c);
 }

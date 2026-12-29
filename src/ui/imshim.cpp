@@ -244,7 +244,7 @@ bool im_button(const char *name) {
 bool im_check(bool on) { return ImGui::Checkbox("##check", &on); }
 bool im_choice(const char *name, bool on) { return ImGui::RadioButton(name, on); }
 
-bool im_field(const char *text, size_t size, uint32_t color, float width, im_area *out) {
+bool im_field(const char *text, size_t size, uint32_t color, float width, bool plain, im_area *out) {
     const ImVec2 pos = ImGui::GetCursorScreenPos();
     const ImVec2 end(pos.x + width, pos.y + ImGui::GetFrameHeight());
     const bool pressed = ImGui::InvisibleButton("##field", ImVec2(width, end.y - pos.y));
@@ -252,7 +252,7 @@ bool im_field(const char *text, size_t size, uint32_t color, float width, im_are
     *out = {pos.x, pos.y, visible ? width : 0, end.y - pos.y};
     if (!visible) return pressed;
     ImDrawList *list = ImGui::GetWindowDrawList();
-    list->AddRectFilled(pos, end, ImGui::GetColorU32(ImGui::IsItemHovered() ? ImGuiCol_FrameBgHovered : ImGuiCol_FrameBg));
+    if (!plain || ImGui::IsItemHovered()) list->AddRectFilled(pos, end, ImGui::GetColorU32(ImGui::IsItemHovered() ? ImGuiCol_FrameBgHovered : ImGuiCol_FrameBg));
     const ImVec2 pad = ImGui::GetStyle().FramePadding;
     list->PushClipRect(pos, ImVec2(end.x - pad.x, end.y), true);
     list->AddText(ImVec2(pos.x + pad.x, pos.y + pad.y), color, text, text + size);

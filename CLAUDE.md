@@ -89,7 +89,8 @@ src/
   pty/                pty.zig（待ち行列とスレッド）, command.zig（シェルと環境変数）, posix.zig, conpty.zig
   vt/                 core.zig（境界）, parser.zig, state.zig, width.zig, width_table.zig（生成物）, splitter.zig, grid.zig,
                       line.zig（1行分のセル）, reflow.zig（幅に合わせた並べ直し）, key_encoder.zig, mouse_encoder.zig
-  font/               font_file.zig（寸法の読み取り）, color_glyphs.zig（絵文字の色と重ね順）, bitmap_glyphs.zig（絵文字の絵）, locate_linux.zig, locate_windows.zig
+  font/               font_file.zig（寸法の読み取り）, color_glyphs.zig（絵文字の色と重ね順）, bitmap_glyphs.zig（絵文字の絵）, locate_linux.zig, locate_windows.zig,
+                      installed.zig（選べるフォントの一覧）
   gfx/                images.zig（ペイン1つ分の画像。文字との順序をそろえる）, kitty.zig（命令の解釈）, png.zig,
                       image_layer.zig（置き場所と追従）, placeholder.zig（文字を目印にした画像）
   skk/                engine.zig, romaji.zig, kana.zig, number.zig（数値変換）, date.zig（日付の候補）,
@@ -489,6 +490,7 @@ jisx0201 = false
 - 書き換えるのはその項目だけで、コメントと並びは残す（`Config.edit`）。書く前に読み直し、狙いどおりでなければ保存しない。
 - 既定値に戻すと、行ごと消す。同じ行にコメントがあれば、残すために既定値を書く。
 - 項目は `config.zig` の型から並べる。足したら `settings.zig` の `label` にも名前を書く（書かないとビルドできない）。
+- フォントは、導入済みの等幅フォントの一覧から選ぶ（`installed.zig`）。一覧にないものは名前を打つ。「等幅」の印は全角のあるフォントで当てにならないので、`i` や `M` の幅を比べて決める。
 - 文字の欄は `line_edit` で受けるので、SKK も使える。欄のほかは ImGui の部品を使う。
 - 開いたままタブを使える。最後に押した側がキーを受け、タブを選ぶとタブに移る。
 - 位置と大きさは保存しない。

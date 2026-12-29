@@ -20,6 +20,10 @@ pub const Event = union(enum) {
     /// row を選んでから行う
     edit: Row,
     reset: Row,
+    /// フォントの一覧の、何番目か
+    pick: usize,
+    /// 一覧をやめる
+    back,
     step: struct { row: Row, up: bool },
     choose: struct { row: Row, value: Value },
 };
@@ -54,6 +58,13 @@ pub fn draw(settings: *Settings, config: *const Config, about: About, cell_width
     if (!im.im_panel_begin("設定###settings", cell_width * (reset_col + 7), cell_height * 32, &out.area)) out.event = .close;
     defer im.im_panel_end();
     im.im_scroll_begin(cell_height * 1.6);
+    if (settings.picking) |at| {
+        drawFonts(settings, at, cell_width, &out);
+        settings.reveal = false;
+        im.im_scroll_end();
+        drawFooter(settings);
+        return out;
+    }
     var rows: Rows = .{ .config = config };
     var section: []const u8 = "";
     var id: c_int = 0;
@@ -80,6 +91,26 @@ pub fn draw(settings: *Settings, config: *const Config, about: About, cell_width
     im.im_scroll_end();
     drawFooter(settings);
     return out;
+}
+
+fn drawFonts(settings: *Settings, at: usize, cell_width: f32, out: *Shown) void {
+    im.im_heading("導入済みの等幅フォント");
+    for (0..settings.choiceCount()) |i| {
+        im.im_row_begin(@intCast(i), i == at and settings.active, i == at and settings.reveal);
+        defer im.im_row_end();
+        const choice = settings.choiceAt(i);
+        const text = switch (choice) {
+            .default => settings_mod.placeholder(.{ .setting = .@"font.family" }),
+            .type_name => "名前を打つ…",
+            .name => |name| name,
+        };
+        var area: im.Area = .{};
+        if (im.im_field(text.ptr, text.len, if (choice == .name) text_color else dim_color, cell_width * (value_col + field_cols), true, &area)) out.event = .{ .pick = i };
+        if (i == 0) {
+            im.im_column(cell_width * reset_col);
+            if (im.im_button("戻る")) out.event = .back;
+        }
+    }
 }
 
 fn drawRow(settings: *Settings, config: *const Config, row: Row, selected: bool, cell_width: f32, out: *Shown) void {
@@ -128,7 +159,7 @@ fn drawRow(settings: *Settings, config: *const Config, row: Row, selected: bool,
 
 fn drawField(row: Row, text: []const u8, color: u32, width: f32, editing: bool, out: *Shown) void {
     var area: im.Area = .{};
-    if (im.im_field(text.ptr, if (editing) 0 else text.len, color, width, &area)) out.event = .{ .edit = row };
+    if (im.im_field(text.ptr, if (editing) 0 else text.len, color, width, false, &area)) out.event = .{ .edit = row };
     if (editing) out.field = area;
 }
 
@@ -138,6 +169,8 @@ fn drawFooter(settings: *Settings) void {
     if (settings.message.items.len > 0) {
         text = settings.message.items;
         color = warn_color;
+    } else if (settings.picking != null) {
+        text = "選ぶと、すぐ反映して保存します";
     } else if (settings.editor) |*editor| {
         const view = editor.top().view();
         const said = skk_view.noticeText(view.notice);

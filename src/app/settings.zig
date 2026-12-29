@@ -88,6 +88,15 @@ pub fn textOf(config: *const Config, row: Row) []const u8 {
     };
 }
 
+/// フォントを一覧から選んでいるときの、1行分
+pub const Choice = union(enum) {
+    /// 空にして、環境に任せる
+    default,
+    /// 名前を打つ
+    type_name,
+    name: []const u8,
+};
+
 pub const Settings = struct {
     gpa: Allocator,
     env: *const Env,
@@ -98,6 +107,10 @@ pub const Settings = struct {
     reveal: bool = true,
     /// 選んだ行の文字を打っている間の入力欄
     editor: ?Composer = null,
+    /// 選べるフォントの名前。空なら一覧を出さず、名前を打たせる。中身は Settings より長く残しておくこと
+    fonts: []const []const u8 = &.{},
+    /// フォントの一覧を出していれば、選んでいる行
+    picking: ?usize = null,
     /// 下に出す知らせ。空なら操作の説明を出す
     message: std.ArrayList(u8) = .empty,
     /// 変えた後の値
@@ -135,12 +148,18 @@ pub const Settings = struct {
 
     pub fn select(self: *Settings, row: Row) void {
         if (!self.selected.eql(row)) self.endEdit();
+        self.picking = null;
         self.selected = row;
         self.message.clearRetainingCapacity();
     }
 
     pub fn move(self: *Settings, config: *const Config, down: bool) void {
         self.fit(config);
+        if (self.picking) |*at| {
+            at.* = if (down) @min(at.* + 1, self.choiceCount() - 1) else at.* -| 1;
+            self.reveal = true;
+            return;
+        }
         var previous: ?Row = null;
         var rows: Rows = .{ .config = config };
         while (rows.next()) |row| {
@@ -157,6 +176,7 @@ pub const Settings = struct {
 
     /// 選んだ行の値を1つ進めるか戻す
     pub fn step(self: *Settings, config: *const Config, up: bool) ?Change {
+        if (self.picking != null) return null;
         self.fit(config);
         self.message.clearRetainingCapacity();
         const setting = self.selected.setting;
@@ -179,19 +199,75 @@ pub const Settings = struct {
         return if (new.eql(old)) null else .{ .setting = setting, .value = new };
     }
 
-    /// 入と切、選択肢なら変え、ほかは入力を始める
+    /// 一覧の先頭に置く、フォントの名前でない行
+    fn extraChoices(self: *const Settings) usize {
+        return if (self.selected.setting == .@"font.family") 2 else 1;
+    }
+
+    pub fn choiceCount(self: *const Settings) usize {
+        return self.extraChoices() + self.fonts.len;
+    }
+
+    pub fn choiceAt(self: *const Settings, at: usize) Choice {
+        const extra = self.extraChoices();
+        if (at >= extra) return .{ .name = self.fonts[at - extra] };
+        return if (at + 1 == extra) .type_name else .default;
+    }
+
+    /// 一覧を出し、今のフォントを選んでおく。一覧になければ、名前を打つ行にする
+    fn startPick(self: *Settings, config: *const Config) void {
+        const now = textOf(config, self.selected);
+        self.message.clearRetainingCapacity();
+        self.reveal = true;
+        self.picking = if (now.len == 0) 0 else self.extraChoices() - 1;
+        for (self.fonts, self.extraChoices()..) |name, i| if (std.ascii.eqlIgnoreCase(name, now)) {
+            self.picking = i;
+        };
+    }
+
+    /// 一覧を閉じて、元の行へ戻る
+    pub fn endPick(self: *Settings) void {
+        self.picking = null;
+        self.reveal = true;
+    }
+
+    fn pick(self: *Settings, config: *const Config, at: usize) Allocator.Error!?Change {
+        self.endPick();
+        const name = switch (self.choiceAt(@min(at, self.choiceCount() - 1))) {
+            .default => "",
+            .type_name => {
+                try self.startEdit(config);
+                return null;
+            },
+            .name => |name| name,
+        };
+        return self.withText(config, name);
+    }
+
+    /// 入と切、選択肢なら変え、ほかは入力を始める。フォントは一覧を出し、出ていれば選ぶ
     pub fn edit(self: *Settings, config: *const Config) Allocator.Error!?Change {
         self.fit(config);
-        var buf: [64]u8 = undefined;
-        const text = switch (config.get(self.selected.setting)) {
+        if (self.picking) |at| return self.pick(config, at);
+        switch (config.get(self.selected.setting)) {
             .boolean => |on| return self.step(config, !on),
             .choice => return self.step(config, true),
+            else => {},
+        }
+        const font = self.selected.setting == .@"font.family" or self.selected.setting == .@"font.fallback";
+        if (font and self.fonts.len > 0 and self.editor == null) self.startPick(config) else try self.startEdit(config);
+        return null;
+    }
+
+    fn startEdit(self: *Settings, config: *const Config) Allocator.Error!void {
+        var buf: [64]u8 = undefined;
+        const text = switch (config.get(self.selected.setting)) {
+            .boolean, .choice => unreachable, // edit が先に変える
             .integer => |n| std.fmt.bufPrint(&buf, "{d}", .{n}) catch unreachable,
             // とても大きい数や小さい数は、設定が受け付けない
             .number => |n| std.fmt.bufPrint(&buf, "{d}", .{n}) catch "",
             .text, .list => textOf(config, self.selected),
         };
-        if (self.editor != null) return null;
+        if (self.editor != null) return;
         self.message.clearRetainingCapacity();
         var composer: Composer = .init(self.gpa, self.env);
         errdefer composer.deinit();
@@ -201,11 +277,10 @@ pub const Settings = struct {
         if (!std.mem.eql(u8, composer.line.?.text.items, text)) {
             composer.deinit();
             self.say("長すぎるか、制御文字があるので、ここでは直せません", .{});
-            return null;
+            return;
         }
         self.editor = composer;
         self.reveal = true;
-        return null;
     }
 
     /// 入力を終える。値として読めなければ、欄を開いたままにする
@@ -213,9 +288,14 @@ pub const Settings = struct {
         self.fit(config);
         self.message.clearRetainingCapacity();
         const editor = if (self.editor) |*e| e else return null;
+        return self.withText(config, editor.line.?.text.items);
+    }
+
+    /// 選んだ行を、given を打ったときの値に変える
+    fn withText(self: *Settings, config: *const Config, given: []const u8) Allocator.Error!?Change {
         _ = self.arena.reset(.retain_capacity);
         const a = self.arena.allocator();
-        const text = try a.dupe(u8, editor.line.?.text.items);
+        const text = try a.dupe(u8, given);
         const setting = self.selected.setting;
         const old = config.get(setting);
         const new: Value = switch (old) {
@@ -237,6 +317,7 @@ pub const Settings = struct {
 
     /// 並びの中の1つなら消す。足すための行なら、並び全体を既定に戻す
     pub fn reset(self: *Settings, config: *const Config) Allocator.Error!?Change {
+        if (self.picking != null) return null;
         self.fit(config);
         self.endEdit();
         self.message.clearRetainingCapacity();
@@ -364,6 +445,40 @@ test "増減、入と切、選択肢" {
     try testing.expectEqualStrings("en", (try s.edit(&f.config)).?.value.choice);
     try testing.expectEqualStrings("en-jp", s.step(&f.config, false).?.value.choice);
     try testing.expectEqual(null, s.editor);
+}
+
+test "フォントを一覧から選ぶ" {
+    var f: Fixture = undefined;
+    try f.init("[font]\nfamily = \"consolas\"\nfallback = [\"a\"]");
+    defer f.deinit();
+    const s = &f.settings;
+    s.fonts = &.{ "B", "Consolas", "Z" };
+    // 今のものから始まる
+    try testing.expectEqual(null, try s.edit(&f.config));
+    try testing.expectEqualStrings("Consolas", s.choiceAt(s.picking.?).name);
+    for (0..9) |_| s.move(&f.config, true);
+    try testing.expectEqual(null, s.step(&f.config, true));
+    try testing.expectEqual(null, try s.reset(&f.config));
+    try testing.expectEqualStrings("Z", (try s.edit(&f.config)).?.value.text);
+    try testing.expectEqual(null, s.picking);
+    // 環境に任せる
+    _ = try s.edit(&f.config);
+    for (0..9) |_| s.move(&f.config, false);
+    try testing.expectEqualStrings("", (try s.edit(&f.config)).?.value.text);
+    // 名前を打つ
+    _ = try s.edit(&f.config);
+    s.picking = 1;
+    try testing.expectEqual(null, try s.edit(&f.config));
+    try testing.expectEqualStrings("consolas", s.editor.?.line.?.text.items);
+    // 並びに足す。一覧にないものなら、名前を打つ行から始まる
+    s.select(.{ .setting = .@"font.fallback", .item = 0 });
+    _ = try s.edit(&f.config);
+    try testing.expectEqual(Choice.type_name, s.choiceAt(s.picking.?));
+    s.select(.{ .setting = .@"font.fallback", .item = 1 });
+    try testing.expectEqual(null, s.picking);
+    _ = try s.edit(&f.config);
+    s.picking = 3;
+    try Fixture.expectList(try s.edit(&f.config), &.{ "a", "Z" });
 }
 
 test "文字と数の入力" {

@@ -27,31 +27,91 @@ pub fn find(arena: Allocator, env: *const std.process.Environ.Map, family: []con
 }
 
 fn findIn(arena: Allocator, windows_dir: []const u8, family: []const u8, root: usize) ?Found {
-    var key: windows.HANDLE = undefined;
-    const path = std.unicode.utf8ToUtf16LeStringLiteral("Software\\Microsoft\\Windows NT\\CurrentVersion\\Fonts");
-    if (RegOpenKeyExW(root, path, 0, key_read, &key) != 0) return null;
-    defer _ = RegCloseKey(key);
-    const name_buf = arena.alloc(u16, 16 * 1024) catch return null; // 値の名前の上限
-    const data_buf = arena.alloc(u16, 4 * 1024) catch return null;
-    var i: u32 = 0;
-    while (true) : (i += 1) {
-        var name_len: u32 = @intCast(name_buf.len);
-        var data_len: u32 = @intCast(data_buf.len * 2);
-        var kind: u32 = 0;
-        const status = RegEnumValueW(key, i, name_buf.ptr, &name_len, null, &kind, @ptrCast(data_buf.ptr), &data_len);
-        if (status == error_more_data) continue;
-        if (status != 0) return null;
-        if (kind != reg_sz) continue;
-        const name = std.unicode.utf16LeToUtf8Alloc(arena, name_buf[0..name_len]) catch continue;
-        const index = match(name, family) orelse continue;
-        const file16 = std.mem.sliceTo(data_buf[0 .. data_len / 2], 0);
-        const file = std.unicode.utf16LeToUtf8Alloc(arena, file16) catch continue;
-        if (std.fs.path.isAbsolute(file)) return .{ .path = file, .index = index };
-        // 名前だけなら Fonts フォルダにある
-        if (std.mem.indexOfAny(u8, file, "/\\:") != null) continue;
-        return .{ .path = std.fs.path.join(arena, &.{ windows_dir, "Fonts", file }) catch return null, .index = index };
+    var entries = Entries.open(arena, windows_dir, root) orelse return null;
+    defer entries.close();
+    while (entries.next()) |entry| {
+        if (match(entry.name, family)) |index| return .{ .path = entry.path, .index = index };
     }
+    return null;
 }
+
+pub const Named = struct { name: []const u8, path: []const u8, index: u32 };
+
+/// 標準の太さのものをすべて並べる。`find` で見つかる名前で返す
+pub fn all(arena: Allocator, env: *const std.process.Environ.Map) Allocator.Error![]const Named {
+    const windows_dir = env.get("SystemRoot") orelse "C:\\Windows";
+    var out: std.ArrayList(Named) = .empty;
+    for ([_]usize{ hkey_current_user, hkey_local_machine }) |root| {
+        var entries = Entries.open(arena, windows_dir, root) orelse continue;
+        defer entries.close();
+        while (entries.next()) |entry| {
+            const end = std.mem.lastIndexOf(u8, entry.name, " (") orelse entry.name.len;
+            var it = std.mem.splitSequence(u8, entry.name[0..end], " & ");
+            var index: u32 = 0;
+            while (it.next()) |part| : (index += 1) {
+                const name = if (std.ascii.endsWithIgnoreCase(part, " Regular")) part[0 .. part.len - " Regular".len] else part;
+                if (name.len > 0 and !styled(name)) try out.append(arena, .{ .name = name, .path = entry.path, .index = index });
+            }
+        }
+    }
+    return out.items;
+}
+
+/// 太字や斜体など。家族名だけでは区別できないので、名前の終わりで見分ける
+fn styled(name: []const u8) bool {
+    const space = std.mem.lastIndexOfScalar(u8, name, ' ') orelse return false;
+    for ([_][]const u8{
+        "Bold",   "Italic",     "Oblique",    "BoldItalic", "BoldOblique", "Light",     "SemiLight", "ExtraLight",
+        "Thin",   "Medium",     "SemiBold",   "DemiBold",   "ExtraBold",   "UltraBold", "Black",     "Heavy",
+        "Retina", "ExtraBlack", "UltraLight",
+    }) |style| if (std.ascii.eqlIgnoreCase(name[space + 1 ..], style)) return true;
+    return false;
+}
+
+/// レジストリにある、名前とファイルの組
+const Entries = struct {
+    arena: Allocator,
+    windows_dir: []const u8,
+    key: windows.HANDLE,
+    name_buf: []u16,
+    data_buf: []u16,
+    index: u32 = 0,
+
+    const Entry = struct { name: []const u8, path: []const u8 };
+
+    fn open(arena: Allocator, windows_dir: []const u8, root: usize) ?Entries {
+        const name_buf = arena.alloc(u16, 16 * 1024) catch return null; // 値の名前の上限
+        const data_buf = arena.alloc(u16, 4 * 1024) catch return null;
+        var key: windows.HANDLE = undefined;
+        const path = std.unicode.utf8ToUtf16LeStringLiteral("Software\\Microsoft\\Windows NT\\CurrentVersion\\Fonts");
+        if (RegOpenKeyExW(root, path, 0, key_read, &key) != 0) return null;
+        return .{ .arena = arena, .windows_dir = windows_dir, .key = key, .name_buf = name_buf, .data_buf = data_buf };
+    }
+
+    fn close(self: *Entries) void {
+        _ = RegCloseKey(self.key);
+    }
+
+    fn next(self: *Entries) ?Entry {
+        while (true) {
+            var name_len: u32 = @intCast(self.name_buf.len);
+            var data_len: u32 = @intCast(self.data_buf.len * 2);
+            var kind: u32 = 0;
+            const status = RegEnumValueW(self.key, self.index, self.name_buf.ptr, &name_len, null, &kind, @ptrCast(self.data_buf.ptr), &data_len);
+            self.index += 1;
+            if (status == error_more_data) continue;
+            if (status != 0) return null;
+            if (kind != reg_sz) continue;
+            const name = std.unicode.utf16LeToUtf8Alloc(self.arena, self.name_buf[0..name_len]) catch continue;
+            const file16 = std.mem.sliceTo(self.data_buf[0 .. data_len / 2], 0);
+            const file = std.unicode.utf16LeToUtf8Alloc(self.arena, file16) catch continue;
+            if (std.fs.path.isAbsolute(file)) return .{ .name = name, .path = file };
+            // 名前だけなら Fonts フォルダにある
+            if (std.mem.indexOfAny(u8, file, "/\\:") != null) continue;
+            return .{ .name = name, .path = std.fs.path.join(self.arena, &.{ self.windows_dir, "Fonts", file }) catch return null };
+        }
+    }
+};
 
 /// `BIZ UDGothic & BIZ UDPGothic (TrueType)` のような名前の、何番目に当たるか
 fn match(name: []const u8, family: []const u8) ?u32 {
@@ -82,6 +142,11 @@ test match {
     try std.testing.expectEqual(null, match("Consolas Bold (TrueType)", "Consolas"));
     try std.testing.expectEqual(1, match("BIZ UDGothic & BIZ UDPGothic (TrueType);", "BIZ UDPGothic"));
     try std.testing.expectEqual(null, match("BIZ UDGothic Bold & BIZ UDPGothic Bold (TrueType);", "BIZ UDPGothic"));
+}
+
+test styled {
+    for ([_][]const u8{ "Consolas Bold", "Cascadia Code SemiBold", "Consolas Bold Italic" }) |name| try std.testing.expect(styled(name));
+    for ([_][]const u8{ "Consolas", "HackGen Console NF", "Bold" }) |name| try std.testing.expect(!styled(name));
 }
 
 test find {

@@ -31,6 +31,7 @@ const skk_mod = @import("skk.zig");
 const skk_view = @import("../ui/skk_view.zig");
 const image_view = @import("../ui/image_view.zig");
 const settings_mod = @import("settings.zig");
+const installed = @import("../font/installed.zig");
 const update = @import("update.zig");
 const Settings = settings_mod.Settings;
 const settings_view = @import("../ui/settings_view.zig");
@@ -96,6 +97,8 @@ pub const App = struct {
     confirming: ?*Composer = null,
     /// 設定画面。閉じていれば null
     settings: ?Settings = null,
+    /// 設定画面で選べるフォント。画面を開くたびに調べ直す
+    installed_fonts: std.heap.ArenaAllocator,
     /// 最後に描いたときの、設定画面の範囲
     settings_area: tabs_mod.Area = .{},
     focused: bool = true,
@@ -161,6 +164,7 @@ pub const App = struct {
             .tabs = .{ .gpa = gpa },
             .skk = undefined,
             .updater = .{ .gpa = gpa, .io = io, .env = env, .url = @import("build_options").update_url, .wake = glfw.glfwPostEmptyEvent },
+            .installed_fonts = .init(gpa),
             .folder = std.fs.path.dirname(exe_path) orelse "",
             .font_size = @floatCast(std.math.clamp(config.font.size, min_font_size, max_font_size)),
         };
@@ -197,6 +201,7 @@ pub const App = struct {
         self.skk.saveNow(self.io);
         if (self.started) self.saveLayout();
         if (self.settings) |*s| s.deinit();
+        self.installed_fonts.deinit();
         self.tabs.deinit();
         self.skk.deinit();
         self.textures.deinit();
@@ -362,6 +367,9 @@ pub const App = struct {
     fn toggleSettings(self: *App) void {
         if (self.settings != null) return self.closeSettings();
         self.settings = .init(self.gpa, &self.skk.env);
+        _ = self.installed_fonts.reset(.retain_capacity);
+        // 調べられなければ、名前を打って決める
+        self.settings.?.fonts = installed.monospaced(self.installed_fonts.allocator(), self.io, self.env) catch &.{};
         self.unsettle();
     }
 
@@ -415,7 +423,7 @@ pub const App = struct {
 
     fn performSettings(self: *App, s: *Settings, action: Action) void {
         switch (action) {
-            .@"settings.close" => self.closeSettings(),
+            .@"settings.close" => if (s.picking != null) s.endPick() else self.closeSettings(),
             .@"settings.up" => s.move(self.config, false),
             .@"settings.down" => s.move(self.config, true),
             .@"settings.decrease" => self.change(s.step(self.config, false)),
@@ -436,6 +444,11 @@ pub const App = struct {
         if (self.confirming != null) return;
         switch (event) {
             .none, .close, .update => unreachable,
+            .pick => |at| {
+                s.picking = at;
+                self.change(s.edit(self.config) catch null);
+            },
+            .back => s.endPick(),
             .edit => |row| {
                 s.select(row);
                 self.change(s.edit(self.config) catch null);

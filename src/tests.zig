@@ -20,6 +20,7 @@ test {
     _ = @import("font/bitmap_glyphs.zig");
     _ = @import("font/color_glyphs.zig");
     _ = @import("font/font_file.zig");
+    _ = @import("font/installed.zig");
     if (@import("builtin").os.tag == .windows) _ = @import("font/locate_windows.zig");
     if (@import("builtin").os.tag == .linux) _ = @import("font/locate_linux.zig");
     _ = @import("gfx/kitty_test.zig");

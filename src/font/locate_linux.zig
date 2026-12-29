@@ -53,7 +53,39 @@ pub fn find(arena: Allocator, env: *const std.process.Environ.Map, family: []con
     };
 }
 
+pub const Named = struct { name: []const u8, path: []const u8, index: u32 };
+
+/// すべての太さを並べる。`find` で見つかる名前で返す
+pub fn all(arena: Allocator, env: *const std.process.Environ.Map) Allocator.Error![]const Named {
+    _ = env;
+    const fc = load() orelse return &.{};
+    const pattern = fc.create() orelse return &.{};
+    defer fc.destroy(pattern);
+    const wanted = fc.objects() orelse return &.{};
+    defer fc.destroyObjects(wanted);
+    for ([_][*:0]const u8{ "family", "file", "index" }) |name| _ = fc.addObject(wanted, name);
+    const set = fc.list(null, pattern, wanted) orelse return &.{};
+    defer fc.destroySet(set);
+    var out: std.ArrayList(Named) = .empty;
+    const fonts = set.fonts orelse return &.{};
+    for (fonts[0..@intCast(@max(0, set.count))]) |font| {
+        var name: ?[*:0]const u8 = null;
+        var file: ?[*:0]const u8 = null;
+        var index: c_int = 0;
+        if (fc.getString(font, "family", 0, &name) != 0 or fc.getString(font, "file", 0, &file) != 0) continue;
+        _ = fc.getInteger(font, "index", 0, &index);
+        try out.append(arena, .{
+            .name = try arena.dupe(u8, std.mem.span(name orelse continue)),
+            .path = try arena.dupe(u8, std.mem.span(file orelse continue)),
+            .index = @as(u32, @bitCast(index)) & 0xFFFF,
+        });
+    }
+    return out.items;
+}
+
 const Pattern = opaque {};
+const Objects = opaque {};
+const FontSet = extern struct { count: c_int, capacity: c_int, fonts: ?[*]*Pattern };
 
 const Fontconfig = struct {
     parse: *const fn ([*:0]const u8) callconv(.c) ?*Pattern,
@@ -65,6 +97,11 @@ const Fontconfig = struct {
     match: *const fn (?*anyopaque, *Pattern, *c_int) callconv(.c) ?*Pattern,
     getString: *const fn (*Pattern, [*:0]const u8, c_int, *?[*:0]const u8) callconv(.c) c_int,
     getInteger: *const fn (*Pattern, [*:0]const u8, c_int, *c_int) callconv(.c) c_int,
+    objects: *const fn () callconv(.c) ?*Objects,
+    addObject: *const fn (*Objects, [*:0]const u8) callconv(.c) c_int,
+    destroyObjects: *const fn (*Objects) callconv(.c) void,
+    list: *const fn (?*anyopaque, *Pattern, *Objects) callconv(.c) ?*FontSet,
+    destroySet: *const fn (*FontSet) callconv(.c) void,
 
     const names = .{
         .parse = "FcNameParse",
@@ -76,6 +113,11 @@ const Fontconfig = struct {
         .match = "FcFontMatch",
         .getString = "FcPatternGetString",
         .getInteger = "FcPatternGetInteger",
+        .objects = "FcObjectSetCreate",
+        .addObject = "FcObjectSetAdd",
+        .destroyObjects = "FcObjectSetDestroy",
+        .list = "FcFontList",
+        .destroySet = "FcFontSetDestroy",
     };
 };
 

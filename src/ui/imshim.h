@@ -91,7 +91,8 @@ bool im_button(const char *name);
 bool im_check(bool on);
 bool im_choice(const char *name, bool on);
 // 文字の欄。見えていなければ out の幅が 0
-bool im_field(const char *text, size_t size, uint32_t color, float width, im_area *out);
+// plain なら、マウスを重ねるまで背景を塗らない
+bool im_field(const char *text, size_t size, uint32_t color, float width, bool plain, im_area *out);
 
 // 描く先を、すべてのタブより手前にする
 void im_draw_front(void);

@@ -73,7 +73,7 @@ pub fn draw(settings: *Settings, config: *const Config, about: About, cell_width
         const its = config_mod.sectionOf(row.setting);
         if (!std.mem.eql(u8, its, section)) {
             section = its;
-            im.im_heading(if (std.mem.eql(u8, its, "font")) "フォント" else if (std.mem.eql(u8, its, "terminal")) "端末（次に開くタブから）" else "SKK");
+            im.im_heading(if (std.mem.eql(u8, its, "font")) "フォント" else if (std.mem.eql(u8, its, "padding")) "余白（画素）" else if (std.mem.eql(u8, its, "terminal")) "端末（次に開くタブから）" else "SKK");
         }
         const selected = std.meta.eql(row, settings.selected);
         im.im_row_begin(id, selected and settings.active, selected and settings.reveal);
@@ -192,6 +192,10 @@ pub fn drawEditor(editor: *Composer, config: *const Config, fonts: *Fonts, field
     if (field.width <= 0) return;
     const line = editor.topLine() orelse return;
     const view = editor.top().view();
+    // 欄は行間を広げずに描く
+    const line_height = fonts.line_height;
+    fonts.setLineHeight(1);
+    defer fonts.setLineHeight(line_height);
     // 候補の一覧は、欄の下に出す。入らなければ上に出す
     const y = field.y + @round((field.height - fonts.cell_height) / 2);
     const above = @max(0, @floor(y / fonts.cell_height));

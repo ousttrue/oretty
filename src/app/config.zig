@@ -27,8 +27,20 @@ pub const Font = struct {
     family: []const u8 = "",
     fallback: []const []const u8 = &.{},
     size: f64 = 12.0,
+    /// 行の高さ。フォントの本来の高さに掛ける
+    line_height: f64 = 1.0,
     /// 絵文字を色付きで出す。フォントに色のデータがなければ白黒になる
     color_emoji: bool = true,
+};
+
+/// ペインの端と文字の間の余白。拡大率が1のときの画素数
+pub const Padding = struct {
+    left: u32 = 2,
+    top: u32 = 2,
+    right: u32 = 2,
+    bottom: u32 = 2,
+
+    pub const max = 500;
 };
 
 pub const Terminal = struct {
@@ -58,11 +70,12 @@ pub const Kutouten = romaji.Kutouten;
 pub const Romaji = romaji.UserRule;
 
 /// `[keys]` を除く、最上位のテーブル。`Config` のフィールド名と同じ。
-const sections = [_][:0]const u8{ "font", "terminal", "skk" };
+const sections = [_][:0]const u8{ "font", "padding", "terminal", "skk" };
 
 pub const Config = struct {
     arena: std.heap.ArenaAllocator,
     font: Font = .{},
+    padding: Padding = .{},
     terminal: Terminal = .{},
     skk: Skk = .{},
     keymap: Keymap,
@@ -140,6 +153,7 @@ pub const Config = struct {
 
     /// `setting` の今の値。設定と同じ間だけ有効
     pub fn get(self: *const Config, setting: Setting) Value {
+        @setEvalBranchQuota(10_000);
         switch (setting) {
             inline else => |s| return valueOf(@field(@field(self, sectionOf(s)), nameOf(s))),
         }
@@ -147,6 +161,7 @@ pub const Config = struct {
 
     /// `value` は写さずに持つ。種類が合わなければ何もしない
     fn put(self: *Config, setting: Setting, value: Value) void {
+        @setEvalBranchQuota(10_000);
         switch (setting) {
             inline else => |s| {
                 const field = &@field(@field(self, sectionOf(s)), nameOf(s));
@@ -288,6 +303,14 @@ pub const Config = struct {
         if (!(self.font.size >= 4 and self.font.size <= 200)) {
             try problems.add(.err, lineOf(root, &.{ "font", "size" }), "font.size は 4 から 200 までです", .{});
         }
+        if (!(self.font.line_height >= 0.5 and self.font.line_height <= 3)) {
+            try problems.add(.err, lineOf(root, &.{ "font", "line_height" }), "font.line_height は 0.5 から 3 までです", .{});
+        }
+        inline for (comptime std.meta.fieldNames(Padding)) |name| {
+            if (@field(self.padding, name) > Padding.max) {
+                try problems.add(.err, lineOf(root, &.{ "padding", name }), "padding.{s} は {d} までです", .{ name, Padding.max });
+            }
+        }
         if (self.terminal.scrollback > 1_000_000) {
             try problems.add(.err, lineOf(root, &.{ "terminal", "scrollback" }), "terminal.scrollback は 1000000 までです", .{});
         }
@@ -379,6 +402,7 @@ fn defaultField(comptime setting: Setting) @FieldType(@FieldType(Config, section
 }
 
 pub fn defaultOf(setting: Setting) Value {
+    @setEvalBranchQuota(10_000);
     switch (setting) {
         inline else => |s| return valueOf(comptime defaultField(s)),
     }
@@ -821,6 +845,9 @@ test "誤りがあれば設定を返さず、行番号を示す" {
     try expectProblem(2, "[font]\nsize = 0");
     try expectProblem(2, "[font]\nsize = nan");
     try expectProblem(2, "[font]\nfallback = [\"a\", 1]");
+    try expectProblem(2, "[font]\nline_height = 0.4");
+    try expectProblem(2, "[font]\nline_height = nan");
+    try expectProblem(3, "[padding]\nleft = 0\nbottom = 501");
     try expectProblem(2, "[terminal]\nscrollback = -1");
     try expectProblem(2, "[terminal]\nscrollback = 1.5");
     try expectProblem(2, "[terminal]\nscrollback = 2_000_000");
@@ -1018,7 +1045,7 @@ test "どの項目も、書き換えて元に戻せる" {
         };
         var problems: Problems = .init(testing.allocator);
         defer problems.deinit();
-        const source = "# 1\n[terminal]\n[font]\n[skk]\n# 2\n";
+        const source = "# 1\n[terminal]\n[font]\n[padding]\n[skk]\n# 2\n";
         const text = (try Config.edit(testing.allocator, source, setting, changed, &problems)).?;
         defer testing.allocator.free(text);
         var config = (try Config.load(testing.allocator, text, &problems)).?;

@@ -32,6 +32,11 @@ pub fn label(setting: Setting) []const u8 {
         .@"font.fallback" => "補うフォント",
         .@"font.size" => "文字の大きさ",
         .@"font.color_emoji" => "絵文字を色付きにする",
+        .@"font.line_height" => "行の高さ（倍）",
+        .@"padding.left" => "左",
+        .@"padding.top" => "上",
+        .@"padding.right" => "右",
+        .@"padding.bottom" => "下",
         .@"terminal.shell" => "シェル",
         .@"terminal.scrollback" => "履歴の行数",
         .@"terminal.ambiguous_width" => "曖昧幅の文字の幅",
@@ -72,6 +77,8 @@ const Range = struct { min: f64, max: f64, step: f64 = 1 };
 fn range(setting: Setting) Range {
     return switch (setting) {
         .@"font.size" => .{ .min = 4, .max = 96 },
+        .@"font.line_height" => .{ .min = 0.5, .max = 3, .step = 0.1 },
+        .@"padding.left", .@"padding.top", .@"padding.right", .@"padding.bottom" => .{ .min = 0, .max = config_mod.Padding.max },
         .@"terminal.scrollback" => .{ .min = 0, .max = 1_000_000, .step = 1000 },
         .@"terminal.ambiguous_width" => .{ .min = 1, .max = 2 },
         .@"skk.show_candidates_nth" => .{ .min = 1, .max = 100 },
@@ -186,7 +193,9 @@ pub const Settings = struct {
         const new: Value = switch (old) {
             .boolean => .{ .boolean = up },
             .integer => |n| .{ .integer = @intFromFloat(std.math.clamp(@as(f64, @floatFromInt(n)) + by, r.min, r.max)) },
-            .number => |n| .{ .number = std.math.clamp(n + by, r.min, r.max) },
+            .number => |n| .{ // 1.2000000000000002 のような端数を残さない
+                .number = std.math.clamp(@round((n + by) * 1000) / 1000, r.min, r.max),
+            },
             .choice => |now| choice: {
                 const all = Value.choices;
                 for (all, 0..) |name, i| if (std.mem.eql(u8, name, now)) {
@@ -434,6 +443,9 @@ test "増減、入と切、選択肢" {
     s.select(.{ .setting = .@"font.size" });
     try testing.expectEqual(96.0, s.step(&f.config, true).?.value.number);
     try testing.expectEqual(94.5, s.step(&f.config, false).?.value.number);
+    s.select(.{ .setting = .@"font.line_height" });
+    try testing.expectEqual(1.1, s.step(&f.config, true).?.value.number);
+    try testing.expectEqual(0.9, s.step(&f.config, false).?.value.number);
     s.select(.{ .setting = .@"terminal.scrollback" });
     try testing.expectEqual(0, s.step(&f.config, false).?.value.integer);
     s.select(.{ .setting = .@"terminal.ambiguous_width" });

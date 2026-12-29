@@ -267,7 +267,7 @@ ConPTY も自分の画面を並べ直すので、**同じ結果にしないと�
 
 - Windows には「既定の等幅」という指定がないので、表の順に探す。導入済みの一覧はレジストリ（`HKCU` と `HKLM` の `Fonts`）から読む。名前は英語の家族名で書く（例: `HackGen Console NF`）。
 - ImGui の設定で **`IMGUI_USE_WCHAR32` を必ず有効にする**。Nerd Font の一部と絵文字は U+FFFF より上にある。
-- セルの寸法は 1 のフォントで決める。2 から 4 の字形はセル（全角は2セル）に収まるように拡大縮小する。
+- セルの寸法は 1 のフォントで決め、高さには `font.line_height` を掛ける（`Fonts.setLineHeight`）。設定画面とパレットには掛けない。2 から 4 の字形はセル（全角は2セル）に収まるように拡大縮小する。
 - **色付きの絵文字**: `color_font.cpp` が、次の2つの形式を ImGui のアトラスに載せる。グラデーションを使う形式（COLR 版 1）だけのフォントには対応しない。
   - 単色の図形を重ねる形式（COLR 版 0。Windows の Segoe UI Emoji）。`color_glyphs.zig` が表を読む。
   - 絵を PNG で持つ形式（CBDT。Ubuntu の Noto Color Emoji）。`bitmap_glyphs.zig` が読んで縮める。輪郭がないので、白黒では出せない。
@@ -434,7 +434,14 @@ pub fn view(self: *const SkkEngine) SkkView; // モード、未確定文字列�
 family = ""                 # 空なら環境の既定の等幅
 fallback = []
 size = 12.0
+line_height = 1.0           # 行の高さの倍率。文字は行の中央に置く
 color_emoji = true          # false なら絵文字も白黒
+
+[padding]                   # ペインの余白。拡大率 100% での画素数
+left = 2
+top = 2
+right = 2
+bottom = 2
 
 [terminal]
 shell = ""                  # 空なら $SHELL / PowerShell
@@ -501,7 +508,7 @@ jisx0201 = false
 
 ### 設定画面
 
-`settings.open`（`Ctrl+,`）で開く。`[font]` `[terminal]` `[skk]` の全項目を変えられる。`[skk.romaji]` と、場面ごとのキーは、ファイルでだけ変えられる。
+`settings.open`（`Ctrl+,`）で開く。`[font]` `[padding]` `[terminal]` `[skk]` の全項目を変えられる。`[skk.romaji]` と、場面ごとのキーは、ファイルでだけ変えられる。
 
 - 変えるとすぐ `config.toml` に書き、読み直して反映する。画面だけの設定は持たない。
 - 書き換えるのはその項目だけで、コメントと並びは残す（`Config.edit`）。書く前に読み直し、狙いどおりでなければ保存しない。
@@ -598,7 +605,7 @@ jisx0201 = false
   SKK が1行入力より先なのは、辞書登録の途中でも▽や▼の `Enter` `Backspace` `Ctrl+G` を SKK が受けるため。SKK が使わなければ次へ回す。
 - 設定の説明（<https://ousttrue.github.io/oretty/config.html>）とコマンドの説明（`commands.html`）は、`config_doc.zig` が公開のたびに実装から作る。項目を足したら、説明と例もここに書く（書かないとビルドできない）。操作の種類（名前の `.` より前）を足したら `groups` にも足す（足さないとテストが落ちる）。
   同じ所から JSON Schema（`config.schema.json`）も作る。tombi や taplo が、ファイル先頭の `#:schema` から読む。スキーマで表せない検査（キーの重なりなど）は oretty だけが行う。
-- 項目は `config.zig` の `Font` `Terminal` `Skk` にフィールドを足して増やす。読み取り、知らない項目の検出、`--dump-config` はそこから作られる。
+- 項目は `config.zig` の `Font` `Padding` `Terminal` `Skk` にフィールドを足して増やす。読み取り、知らない項目の検出、`--dump-config` はそこから作られる。
 - 既定のキーは `src/app/default_keys.toml` に書く。利用者の設定と同じ経路で読む。Zig のコードには書かない。
   `global` は修飾キー付きか機能キーに限る。文字だけのキーを割り当てたら警告する。
 - 書いたキーだけが既定を上書きする。`"none"` は割り当てを外し、キーを無視する。`"pass"` は以降の文脈を飛ばしてシェルへ送る。

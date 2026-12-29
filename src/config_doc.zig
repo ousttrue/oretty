@@ -38,6 +38,11 @@ fn help(setting: Setting) []const u8 {
         .@"font.family" => "文字に使う等幅フォントの名前。セルの大きさもこのフォントで決まる。空なら環境の既定の等幅フォントを使う。Windows では英語の家族名で書く（例: <code>HackGen Console NF</code>）。",
         .@"font.fallback" => "<code>font.family</code> にない文字を探すフォント。前にあるものを優先する。ここにもなければ、環境の日本語フォント、内蔵のアイコン、絵文字用フォントの順に探す。",
         .@"font.size" => "文字の大きさ（ポイント）。キーで一時的に変えた大きさは保存しない。",
+        .@"font.line_height" => "行の高さ。フォントの本来の高さに掛ける。1.2 なら行の間が2割広がり、文字は行の中央に来る。罫線は広げてもつながる。",
+        .@"padding.left" => "ペインの左端と文字の間。画面の拡大率が 100% のときの画素数で、拡大率に合わせて広がる。",
+        .@"padding.top" => "ペインの上端と文字の間。",
+        .@"padding.right" => "ペインの右端と文字の間。1文字に満たない端数も右に空く。",
+        .@"padding.bottom" => "ペインの下端と文字の間。1行に満たない端数も下に空く。",
         .@"font.color_emoji" => "全角の絵文字を色付きで出す。<code>false</code> なら白黒で出す。白黒の字形がない絵文字は色付きになる。",
         .@"terminal.shell" => "起動するコマンド。空なら Windows は PowerShell、Linux は <code>$SHELL</code>。絶対パスか、PATH から探せる名前で書く。作業フォルダからは探さない。次に開くタブから効く。",
         .@"terminal.scrollback" => "さかのぼれる履歴の行数。0 なら残さない。次に開くタブから効く。",
@@ -60,6 +65,8 @@ fn example(setting: Setting) Value {
         .@"font.family" => .{ .text = "HackGen Console NF" },
         .@"font.fallback" => .{ .list = &.{ "BIZ UDGothic", "MS Gothic" } },
         .@"font.size" => .{ .number = 14 },
+        .@"font.line_height" => .{ .number = 1.2 },
+        .@"padding.left", .@"padding.top", .@"padding.right", .@"padding.bottom" => .{ .integer = 8 },
         .@"terminal.shell" => .{ .text = "pwsh -NoLogo" },
         .@"terminal.scrollback" => .{ .integer = 50000 },
         .@"terminal.ambiguous_width" => .{ .integer = 2 },
@@ -72,12 +79,14 @@ fn example(setting: Setting) Value {
     };
 }
 
-const Limits = struct { min: u32, max: ?u32 };
+const Limits = struct { min: f64, max: ?f64 };
 
 /// 数の項目に書ける範囲。`Config` の検査と同じことを、テストで確かめている
 fn limits(setting: Setting) ?Limits {
     return switch (setting) {
         .@"font.size" => .{ .min = 4, .max = 200 },
+        .@"font.line_height" => .{ .min = 0.5, .max = 3 },
+        .@"padding.left", .@"padding.top", .@"padding.right", .@"padding.bottom" => .{ .min = 0, .max = config_mod.Padding.max },
         .@"terminal.scrollback" => .{ .min = 0, .max = 1_000_000 },
         .@"terminal.ambiguous_width" => .{ .min = 1, .max = 2 },
         .@"skk.show_candidates_nth" => .{ .min = 1, .max = null },
@@ -730,8 +739,8 @@ test "例と範囲は、設定が受け付けるものと同じ" {
             continue;
         };
         const of = struct {
-            fn f(s: Setting, n: u32) Value {
-                return if (config_mod.defaultOf(s) == .number) .{ .number = @floatFromInt(n) } else .{ .integer = n };
+            fn f(s: Setting, n: f64) Value {
+                return if (config_mod.defaultOf(s) == .number) .{ .number = n } else .{ .integer = @intFromFloat(n) };
             }
         }.f;
         try testing.expect(try accepts(setting, of(setting, l.min)));

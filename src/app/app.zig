@@ -51,7 +51,11 @@ const min_frame_gap = 1.0 / 120.0;
 const settle_frames = 3;
 /// 枠の端からこの幅までは、境目をつかむ場所かもしれない
 const edge = 8;
+/// 画面の下に出す知らせの余白
 const padding = 2;
+
+/// ペインの余白（画素）
+const Margin = struct { left: f32 = 0, top: f32 = 0, right: f32 = 0, bottom: f32 = 0 };
 const wheel_lines = 3;
 /// 続けて押したとみなす間隔（秒）
 const multi_click = 0.4;
@@ -108,6 +112,7 @@ pub const App = struct {
     /// コマンドパレット。開いていれば、すべてのキーを受ける
     palette: ?Palette = null,
     palette_area: tabs_mod.Area = .{},
+    margin: Margin = .{},
     /// 描いているタブで、検索に合ったもの
     found: std.ArrayList(@import("selection.zig").Range) = .empty,
     /// パレットで使った順番
@@ -291,7 +296,11 @@ pub const App = struct {
         var sx: f32 = 1;
         var sy: f32 = 1;
         glfw.glfwGetWindowContentScale(self.window, &sx, &sy);
+        self.fonts.line_height = @floatCast(self.config.font.line_height);
         self.fonts.setSize(self.font_size * 96.0 / 72.0 * sy);
+        inline for (comptime std.meta.fieldNames(Margin)) |name| {
+            @field(self.margin, name) = @round(@as(f32, @floatFromInt(@field(self.config.padding, name))) * sy);
+        }
         self.dirty = true;
     }
 
@@ -349,7 +358,9 @@ pub const App = struct {
         }
         self.fonts.color_emoji = new.font.color_emoji;
         // 書き換えていなければ、キーで変えた大きさを保つ
-        if (old.font.size != new.font.size) self.setFontSize(@floatCast(new.font.size));
+        if (old.font.size != new.font.size) {
+            self.setFontSize(@floatCast(new.font.size));
+        } else if (old.font.line_height != new.font.line_height or !std.meta.eql(old.padding, new.padding)) self.applyFontSize();
         if (!eql(old.skk.dictionaries, new.skk.dictionaries)) {
             self.skk.dictionaries.clearSystem();
             self.loadSystemDictionaries();
@@ -833,12 +844,12 @@ pub const App = struct {
     fn gridSize(self: *const App, area: tabs_mod.Area) pty.Size {
         const cells = struct {
             fn f(length: f32, cell: f32) u16 {
-                return @intFromFloat(std.math.clamp(@floor((length - 2 * padding) / cell), 1, max_size));
+                return @intFromFloat(std.math.clamp(@floor(length / cell), 1, max_size));
             }
         }.f;
         return .{
-            .cols = cells(area.width, self.fonts.cell_width),
-            .rows = cells(area.height, self.fonts.cell_height),
+            .cols = cells(area.width - self.margin.left - self.margin.right, self.fonts.cell_width),
+            .rows = cells(area.height - self.margin.top - self.margin.bottom, self.fonts.cell_height),
             .cell_width = @intFromFloat(self.fonts.cell_width),
             .cell_height = @intFromFloat(self.fonts.cell_height),
         };
@@ -973,13 +984,13 @@ pub const App = struct {
             panel = settings_view.draw(s, self.config, .{
                 .version = self.version orelse "oretty " ++ @import("build_options").version ++ "（自分でビルドしたもの）",
                 .button = if (self.version == null) null else if (self.updater.package != null) "更新して開き直す" else "新しい版を調べる",
-            }, self.fonts.cell_width, self.fonts.cell_height);
+            }, self.fonts.cell_width, self.fonts.text_height);
             const a = panel.area;
             self.settings_area = .{ .x = a.x, .y = a.y, .width = a.width, .height = a.height };
         }
         var listed: palette_view.Shown = .{};
         if (self.palette) |*p| {
-            listed = palette_view.draw(p, &self.config.keymap, self.fonts.cell_width, self.fonts.cell_height);
+            listed = palette_view.draw(p, &self.config.keymap, self.fonts.cell_width, self.fonts.text_height);
             const a = listed.area;
             self.palette_area = .{ .x = a.x, .y = a.y, .width = a.width, .height = a.height };
         }
@@ -1033,8 +1044,8 @@ pub const App = struct {
 
         pane.resize(self.gridSize(tab.area));
         pane.dirty = false;
-        const x = tab.area.x + padding;
-        const y = tab.area.y + padding;
+        const x = tab.area.x + self.margin.left;
+        const y = tab.area.y + self.margin.top;
         // 続けられなくなっていれば出る
         if (tab.copy) |*c| if (c.cursor(pane) == null) tab.endCopy();
         const copying: ?*CopyMode = if (tab.copy) |*c| c else null;
@@ -1372,8 +1383,8 @@ pub const App = struct {
         const x, const y = self.mousePixel();
         const cols: f64 = @floatFromInt(pane.grid.size.cols);
         const rows: f64 = @floatFromInt(pane.grid.size.rows);
-        const col = (x - tab.area.x - padding) / self.fonts.cell_width;
-        const row = (y - tab.area.y - padding) / self.fonts.cell_height;
+        const col = (x - tab.area.x - self.margin.left) / self.fonts.cell_width;
+        const row = (y - tab.area.y - self.margin.top) / self.fonts.cell_height;
         const r: u16 = @intFromFloat(std.math.clamp(@floor(row), 0, rows - 1));
         const c: u16 = @intFromFloat(std.math.clamp(@floor(col), 0, cols - 1));
         return .{

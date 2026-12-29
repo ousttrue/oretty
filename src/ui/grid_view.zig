@@ -84,6 +84,11 @@ pub const Fonts = struct {
     cell_width: f32 = 8,
     cell_height: f32 = 16,
     ascent: f32 = 12,
+    /// 行の高さの倍率。`setLineHeight` で変える
+    line_height: f32 = 1,
+    /// 倍率を掛ける前の高さと、文字の下の線の位置
+    text_height: f32 = 16,
+    text_ascent: f32 = 12,
 
     const none = 255;
     const Font = struct { id: c_int, height_per_em: f32, size: f32 = 16 };
@@ -134,10 +139,18 @@ pub const Fonts = struct {
         for (self.list.items) |*font| font.size = @round(em * font.height_per_em);
         if (self.color) |*font| font.size = @round(em * font.height_per_em);
         const first = self.list.items[0];
-        self.ascent = @round(im.im_font_ascent(first.id, first.size));
-        self.cell_height = @max(1, self.ascent + @ceil(-im.im_font_descent(first.id, first.size)));
+        self.text_ascent = @round(im.im_font_ascent(first.id, first.size));
+        self.text_height = @max(1, self.text_ascent + @ceil(-im.im_font_descent(first.id, first.size)));
+        self.setLineHeight(self.line_height);
         self.cell_width = @max(1, @round(im.im_font_advance(first.id, first.size, 'M')));
         im.im_font_ui(if (self.ui >= 0) self.ui else first.id, first.size);
+    }
+
+    /// 文字は行の中央に置く
+    pub fn setLineHeight(self: *Fonts, scale: f32) void {
+        self.line_height = scale;
+        self.cell_height = @max(1, @round(self.text_height * scale));
+        self.ascent = self.text_ascent + @floor((self.cell_height - self.text_height) / 2);
     }
 
     fn choose(self: *Fonts, c: u21) u8 {
@@ -466,6 +479,6 @@ fn drawDecoration(fonts: *const Fonts, pen: core.Pen, x: f32, y: f32, w: f32, fg
             }
         },
     }
-    if (pen.strike) line(x, y + @round(fonts.ascent * 0.65), w, fg);
+    if (pen.strike) line(x, y + @round(fonts.ascent - fonts.text_ascent * 0.35), w, fg);
     if (pen.overline) line(x, y, w, fg);
 }

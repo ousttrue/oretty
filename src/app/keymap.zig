@@ -178,6 +178,11 @@ pub const Keymap = struct {
         return null;
     }
 
+    /// 設定に書かれた順
+    pub fn iterator(self: *const Keymap, context: Context) Table.Iterator {
+        return self.tables.getPtrConst(context).iterator();
+    }
+
     /// 全文脈の割り当てを `[keys.*]` として書く。読み直すと同じ表になる。
     pub fn writeToml(self: *const Keymap, writer: *Writer) Writer.Error!void {
         try writer.writeAll("# 使える Action\n");

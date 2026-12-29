@@ -76,6 +76,13 @@ SKK の辞書がなければ、取ってくるためのコマンドが表示さ�
 
 `--init` で作ったファイルには、全項目と全キーが既定値のまま、コメントで入っている。行頭の `#` を外して値を変え、保存するとすぐに反映される。
 `Ctrl+,` で設定画面が開く。変えるとすぐ反映され、このファイルに保存される。キーの割り当ては、ファイルに書いて変える。
+全項目の説明は <https://ousttrue.github.io/oretty/config.html> にある。
+tombi や taplo などの言語サーバーでは、先頭に次の行があると補完と検査が使える（`--init` で作ったファイルには入っている。下を1行空ける）。
+
+```toml
+#:schema https://ousttrue.github.io/oretty/config.schema.json
+```
+
 `oretty --dump-config` で、今の設定をすべて書き出せる。
 
 ## ライセンス

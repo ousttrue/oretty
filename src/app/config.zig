@@ -14,6 +14,9 @@ const Keymap = @import("keymap.zig").Keymap;
 const Chord = @import("keymap.zig").Chord;
 const romaji = @import("../skk/romaji.zig");
 
+/// エディタの言語サーバーが読む JSON Schema。`config_doc.zig` が作る
+pub const schema_url = "https://ousttrue.github.io/oretty/config.schema.json";
+
 /// 間違えて巨大なファイルを置いても読み込まないための上限
 const max_file_size = 1024 * 1024;
 
@@ -529,7 +532,8 @@ fn valueOf(value: anytype) Value {
     };
 }
 
-fn writeValue(writer: *Writer, value: Value) Writer.Error!void {
+/// TOML の値として書く
+pub fn writeValue(writer: *Writer, value: Value) Writer.Error!void {
     switch (value) {
         .boolean => |b| try writer.print("{}", .{b}),
         .integer => |n| try writer.print("{d}", .{n}),
@@ -587,8 +591,10 @@ fn rewrite(gpa: Allocator, source: []const u8, setting: Setting, value: Value) A
                 const end = lineEnd(source, at);
                 const line = std.mem.trim(u8, source[at..end], " \t\r\n");
                 if (line.len > 0 and line[0] == '[') break;
-                if (line.len > 0 and line[0] == '#' and std.mem.startsWith(u8, line[1..], nameOf(setting)) and
-                    std.mem.startsWith(u8, std.mem.trimStart(u8, line[1 + nameOf(setting).len ..], " "), "="))
+                // エディタの整形で「# size = 12.0」になっていることもある
+                const comment = std.mem.trimStart(u8, if (line.len > 0 and line[0] == '#') line[1..] else "", " ");
+                if (std.mem.startsWith(u8, comment, nameOf(setting)) and
+                    std.mem.startsWith(u8, std.mem.trimStart(u8, comment[nameOf(setting).len..], " "), "="))
                 {
                     from = end;
                     break;
@@ -811,6 +817,7 @@ test "1つの項目だけを書き換え、ほかは残す" {
     try expectEdit("[skk.romaji]\n\"z.\" = \"…\"\n", .@"skk.jisx0201", .{ .boolean = true }, "[skk.romaji]\n\"z.\" = \"…\"\n\n[skk]\njisx0201 = true\n");
     // --init のひな形では、同じ項目の行の下
     try expectEdit("[font]\n#family = \"\"\n#size = 12.0\n#x\n[skk]\n", size, big, "[font]\n#family = \"\"\n#size = 12.0\nsize = 14.0\n#x\n[skk]\n");
+    try expectEdit("[font]\n# size = 12.0\n# x\n", size, big, "[font]\n# size = 12.0\nsize = 14.0\n# x\n");
     // 変える
     try expectEdit("[font]\r\n  size=13 # 見やすい\r\n", size, big, "[font]\r\n  size=14.0 # 見やすい\r\n");
     try expectEdit("font = { size = 13, color_emoji = false }", size, big, "font = { size = 14.0, color_emoji = false }");

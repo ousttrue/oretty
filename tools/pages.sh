@@ -23,6 +23,10 @@ cp /usr/include/wayland-*.h "$work/wayland/"
 zig build -Doptimize=ReleaseSafe -Dtarget=x86_64-linux-gnu.2.31 -Dwayland-headers="$work/wayland" --prefix "$work/linux/oretty"
 zig build -Doptimize=ReleaseSafe -Dtarget=x86_64-windows-gnu --prefix "$work/windows/oretty"
 
+# 設定の説明。ビルドしたものと同じソースから作る
+zig build config-doc --prefix "$work/doc"
+cp "$work/doc/config.html" "$work/doc/config.schema.json" "$out/"
+
 for os in linux windows; do
     dir=$work/$os/oretty
     mv "$dir/bin/"* "$dir/"
@@ -70,6 +74,7 @@ HTML
 <li><code>oretty --init</code> を実行し、表示されたコマンドで SKK の辞書を置く</li>
 <li><code>oretty</code> を起動し、<code>Ctrl+J</code> でかな入力に切り替える</li>
 </ol>
+<p><a href="config.html">設定ファイルの場所と書式、全項目、キーの割り当て</a></p>
 <p>Windows の実行ファイルには署名がないので、初めて起動するときに警告が出ることがある。</p>
 </html>
 HTML

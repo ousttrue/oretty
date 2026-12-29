@@ -41,6 +41,16 @@ pub fn build(b: *std.Build) void {
     update.addCopyFileToSource(table.addOutputFileArg("width_table.zig"), "src/vt/width_table.zig");
     b.step("width-table", "文字幅の表 src/vt/width_table.zig を作り直す").dependOn(&update.step);
 
+    const doc = b.addRunArtifact(b.addExecutable(.{
+        .name = "config_doc",
+        .root_module = b.createModule(.{ .root_source_file = b.path("src/config_doc.zig"), .target = b.graph.host }),
+    }));
+    doc.addArg(@import("build.zig.zon").version);
+    const doc_step = b.step("config-doc", "設定の説明 config.html と、JSON Schema を作る");
+    for ([_][]const u8{ "config.html", "config.schema.json" }) |name| {
+        doc_step.dependOn(&b.addInstallFile(doc.addOutputFileArg(name), name).step);
+    }
+
     const run_step = b.step("run", "oretty を起動する");
     if (target.result.os.tag != .windows and target.result.os.tag != .linux) {
         run_step.dependOn(&b.addFail("Windows と Linux だけに対応しています").step);

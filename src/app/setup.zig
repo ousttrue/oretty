@@ -16,7 +16,8 @@ const Dict = @import("../skk/dict.zig").Dict;
 const large_name = "SKK-JISYO.L";
 const large_url = "https://raw.githubusercontent.com/skk-dev/dict/master/" ++ large_name;
 
-const header =
+// #:schema は先頭に置き、空行で区切る。tombi や taplo が、項目の補完と検査に使う
+const header = "#:schema " ++ config_mod.schema_url ++ "\n\n" ++
     \\# oretty の設定。保存すると、動いている oretty にもすぐ反映される。
     \\# 「#size = 12.0」のように # の直後から始まる行が設定で、書いてある値は既定値。
     \\# 行頭の # を外して値を変えると、その項目だけが既定から変わる。

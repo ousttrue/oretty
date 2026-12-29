@@ -78,6 +78,7 @@ XDG の変数が未設定なら `~/.config`、`~/.local/share` を使う。
 build.zig / build.zig.zon
 src/
   main.zig            起動、イベントループ
+  config_doc.zig      設定の説明（HTML）と JSON Schema を作る。ビルドのときだけ動かす
   app/                app.zig（ウィンドウとループ）, pane.zig（シェル1つ分）, selection.zig,
                       tabs.zig（タブの一覧、移動先の選び方、配置の保存）, input_router, action, keymap, default_keys.toml,
                       config, toml, problems, watcher.zig（設定ファイルの変化を知る）,
@@ -515,6 +516,8 @@ jisx0201 = false
 - 狭い文脈から順に探す: `confirm` → SKK → `line_edit` → `scrollback` → `global` → シェルへ。
   設定画面がキーを受けている間は、`confirm` → SKK → `line_edit`（欄がなければ `settings`）→ `global` で終わり、シェルへは送らない。
   SKK が1行入力より先なのは、辞書登録の途中でも▽や▼の `Enter` `Backspace` `Ctrl+G` を SKK が受けるため。SKK が使わなければ次へ回す。
+- 設定の説明（<https://ousttrue.github.io/oretty/config.html>）は、`config_doc.zig` が公開のたびに実装から作る。項目を足したら、説明と例もここに書く（書かないとビルドできない）。
+  同じ所から JSON Schema（`config.schema.json`）も作る。tombi や taplo が、ファイル先頭の `#:schema` から読む。スキーマで表せない検査（キーの重なりなど）は oretty だけが行う。
 - 項目は `config.zig` の `Font` `Terminal` `Skk` にフィールドを足して増やす。読み取り、知らない項目の検出、`--dump-config` はそこから作られる。
 - 既定のキーは `src/app/default_keys.toml` に書く。利用者の設定と同じ経路で読む。Zig のコードには書かない。
   `global` は修飾キー付きか機能キーに限る。文字だけのキーを割り当てたら警告する。
@@ -619,6 +622,7 @@ zig build -Doptimize=ReleaseSafe               # 配布用。zig-out/bin/oretty.
 zig build -Dtarget=x86_64-windows-gnu
 zig build -Dtarget=x86_64-linux-gnu -Dwayland-headers=<フォルダ>   # Windows から Linux 向け
 
+zig build config-doc                           # 設定の説明と JSON Schema（zig-out/config.*）
 zig build width-table                          # 文字幅の表を作り直す。third_party/unicode を替えたときだけ
 ```
 

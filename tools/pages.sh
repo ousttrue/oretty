@@ -1,0 +1,78 @@
+#!/bin/sh
+# 配布用にビルドし、ダウンロードのページと一緒にまとめる。Linux で動かす。
+#   tools/pages.sh <出力フォルダ>
+# 要るもの: zig, python3, libwayland-dev
+set -eu
+
+out=${1:?出力フォルダを指定してください}
+if [ -e "$out" ]; then
+    echo "すでにあります: $out" >&2
+    exit 1
+fi
+cd "$(dirname "$0")/.."
+version=$(sed -n 's/^ *\.version = "\(.*\)",.*/\1/p' build.zig.zon)
+commit=$(git rev-parse --short HEAD 2>/dev/null || echo unknown)
+date=$(date -u '+%Y-%m-%d %H:%M UTC')
+work=$(mktemp -d)
+mkdir -p "$out"
+out=$(cd "$out" && pwd)
+
+# CPU と glibc を固定する。何も指定しないと、ビルドした機械でしか動かないものになりうる
+mkdir "$work/wayland"
+cp /usr/include/wayland-*.h "$work/wayland/"
+zig build -Doptimize=ReleaseSafe -Dtarget=x86_64-linux-gnu.2.31 -Dwayland-headers="$work/wayland" --prefix "$work/linux/oretty"
+zig build -Doptimize=ReleaseSafe -Dtarget=x86_64-windows-gnu --prefix "$work/windows/oretty"
+
+for os in linux windows; do
+    dir=$work/$os/oretty
+    mv "$dir/bin/"* "$dir/"
+    rmdir "$dir/bin"
+    rm -f "$dir/oretty.pdb"
+    cp README.md LICENSE "$dir/"
+    printf 'oretty %s (%s) %s\n' "$version" "$commit" "$date" > "$dir/VERSION.txt"
+done
+tar -C "$work/linux" --owner=0 --group=0 -czf "$out/oretty-linux-x86_64.tar.gz" oretty
+(cd "$work/windows" && python3 -m zipfile -c "$out/oretty-windows-x86_64.zip" oretty)
+(cd "$out" && sha256sum oretty-linux-x86_64.tar.gz oretty-windows-x86_64.zip > SHA256SUMS.txt)
+touch "$out/.nojekyll" # Jekyll を通さず、そのまま公開する
+
+row() { # 名前 ファイル
+    size=$(du -k "$out/$2" | cut -f1)
+    printf '<tr><td>%s</td><td><a href="%s">%s</a></td><td>%s KB</td></tr>\n' "$1" "$2" "$2" "$size"
+}
+{
+    cat <<HTML
+<!DOCTYPE html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>oretty</title>
+<style>
+:root { color-scheme: light dark; }
+body { max-width: 44rem; margin: 3rem auto; padding: 0 1rem; font-family: system-ui, sans-serif; line-height: 1.7; }
+table { border-collapse: collapse; }
+td { padding: .3rem 1rem .3rem 0; }
+</style>
+<h1>oretty</h1>
+<p>日本語入力（SKK）を内蔵したターミナルエミュレータ。</p>
+<h2>最新のビルド</h2>
+<p>$version（$commit）、$date</p>
+<table>
+HTML
+    row 'Windows（x64）' oretty-windows-x86_64.zip
+    row 'Linux（x86_64、Wayland）' oretty-linux-x86_64.tar.gz
+    cat <<'HTML'
+</table>
+<p><a href="SHA256SUMS.txt">SHA-256</a></p>
+<h2>使い始める</h2>
+<ol>
+<li>展開して、中のファイルを同じフォルダに置いたままにする</li>
+<li><code>oretty --init</code> を実行し、表示されたコマンドで SKK の辞書を置く</li>
+<li><code>oretty</code> を起動し、<code>Ctrl+J</code> でかな入力に切り替える</li>
+</ol>
+<p>Windows の実行ファイルには署名がないので、初めて起動するときに警告が出ることがある。</p>
+</html>
+HTML
+} > "$out/index.html"
+rm -r "$work"
+ls -l "$out"

@@ -95,7 +95,9 @@ src/
   ui/                 imshim.cpp / .h / .zig, imconfig_oretty.h, glfw.zig（使う API の宣言）, grid_view.zig,
                       color_font.cpp（色付きの絵文字）, box_drawing.zig（罫線とブロック要素）, image_view.zig（テクスチャ）, skk_view.zig,
                       wayland/（wayland-scanner が作ったヘッダーと、xkbcommon の必要な分だけの宣言）
-tools/                width_table.zig（文字幅の表を作る）, wayland_protocols.sh（src/ui/wayland を作る）
+tools/                width_table.zig（文字幅の表を作る）, wayland_protocols.sh（src/ui/wayland を作る）,
+                      pages.sh（配布用にまとめる）, ci_zig.sh（GitHub Actions で Zig を入れる）
+.github/workflows/    pages.yml（push のたびにビルドして公開する）
 third_party/          バージョン固定したソース。監査記録は AUDIT.md、配布に添えるライセンスの一覧は LICENSES.md
 ```
 
@@ -614,6 +616,16 @@ zig build width-table                          # 文字幅の表を作り直す�
 - 未確認: ふつうの Linux デスクトップ（GNOME など）、画面の拡大率が1以外の Wayland。
 - `zig build` は、配布に添えるライセンス文を `zig-out/licenses/` に置く。依存を足したら、`build.zig` の `installLicenses` と `third_party/LICENSES.md` にも足す。
 - 依存はソースを `third_party/` に固定し、ビルド中にダウンロードしない。
+
+### ビルド済みの公開
+
+`master` に push すると、GitHub Actions が両 OS でテストし、通れば最新のビルドを `gh-pages` ブランチに置く（<https://ousttrue.github.io/oretty/>）。
+
+- 外部のアクションは使わない。使うなら4章の監査が要る。Zig はハッシュを照合してから使う。
+- `gh-pages` は毎回1コミットに作り直す。前のビルドは残らない。残したい版は、タグと Release で持つ。
+- 両 OS 向けを Linux でビルドする。CPU と glibc（2.31）を固定する。指定しないと、ビルドした機械に合わせたものになる。
+- Zig の版を上げたら、`tools/ci_zig.sh` の版とハッシュも替える。
+- まとめる所だけなら、Linux で `sh tools/pages.sh <出力フォルダ>` で試せる。
 
 ## 14. 未決
 

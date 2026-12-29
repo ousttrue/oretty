@@ -14,7 +14,9 @@ Linux は WSL でしか動作を確かめていない。
 
 ## 使い始める
 
-[Zig 0.17.1](https://ziglang.org/download/) でビルドする。ほかの依存はリポジトリに入っている。
+ビルド済みの最新版は <https://ousttrue.github.io/oretty/> にある。展開して、中のファイルを同じフォルダに置いたまま使う。
+
+自分でビルドするなら、[Zig 0.17.1](https://ziglang.org/download/) を使う。ほかの依存はリポジトリに入っている。
 Linux では Wayland のヘッダーも要る（Ubuntu なら `sudo apt install libwayland-dev`）。
 
 ```
@@ -23,10 +25,10 @@ zig build -Doptimize=ReleaseSafe
 
 `zig-out/bin/` にできる。Windows では `conpty.dll` と `OpenConsole.exe` を `oretty.exe` と同じ場所に置いておくこと（ないと画像が出ない）。
 
-次に、設定ファイルと辞書のフォルダを用意する。
+次に、設定ファイルと辞書のフォルダを用意する（自分でビルドしたなら、`zig-out/bin/` の中の `oretty` を使う）。
 
 ```
-zig-out/bin/oretty --init
+oretty --init
 ```
 
 SKK の辞書がなければ、取ってくるためのコマンドが表示される。それを実行してから、引数なしで起動する。

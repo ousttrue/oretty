@@ -83,7 +83,7 @@ src/
   app/                app.zig（ウィンドウとループ）, pane.zig（シェル1つ分）, selection.zig,
                       tabs.zig（タブの一覧、移動先の選び方、配置の保存）, input_router, action, keymap, default_keys.toml,
                       config, toml, problems, watcher.zig（設定ファイルの変化を知る）,
-                      settings.zig（設定画面の中身）, update.zig（最新のビルドへの入れ替え）,
+                      palette.zig（コマンドパレットの中身）, settings.zig（設定画面の中身）, update.zig（最新のビルドへの入れ替え）,
                       console.zig（コマンドとしての出力）, setup.zig（`--init`）, skk.zig（キーの受け渡し、辞書の読み込みと保存）,
                       clock.zig（今日の日付）, composer.zig（SKK と1行入力を重ねる。辞書登録もここ）, line_edit.zig（欄の中身）
   pty/                pty.zig（待ち行列とスレッド）, command.zig（シェルと環境変数）, posix.zig, conpty.zig
@@ -98,7 +98,7 @@ src/
                       dictionaries.zig（個人とシステムをまとめる）, encoding.zig
   ui/                 imshim.cpp / .h / .zig, imconfig_oretty.h, glfw.zig（使う API の宣言）, grid_view.zig,
                       color_font.cpp（色付きの絵文字）, box_drawing.zig（罫線とブロック要素）, image_view.zig（テクスチャ）, skk_view.zig,
-                      settings_view.zig（設定画面を描く）,
+                      settings_view.zig（設定画面を描く）, palette_view.zig（コマンドパレットを描く）,
                       wayland/（wayland-scanner が作ったヘッダーと、xkbcommon の必要な分だけの宣言）
 tools/                width_table.zig（文字幅の表を作る）, icon.zig（アイコンを作る）, wayland_protocols.sh（src/ui/wayland を作る）,
                       pages.sh（配布用にまとめる）, ci_zig.sh（GitHub Actions で Zig を入れる）,
@@ -454,6 +454,7 @@ jisx0201 = false
 "z." = "…"
 
 [keys.global]
+"ctrl+shift+p" = "palette.open"
 "ctrl+shift+c" = "copy"
 "ctrl+shift+v" = "paste"
 "ctrl+shift+t" = "tab.new"
@@ -476,12 +477,22 @@ jisx0201 = false
 - `tab.next` と `tab.previous` は同じ枠の中を回る。`pane.focus_*` は、その向きで辺が重なる一番近い枠へ移る。
 - `tab.close`（`Ctrl+Shift+W`）はタブを1つ閉じる。`pane.close` は枠を中のタブごと閉じ、既定のキーはない。どちらも確認しない。
 - シェルが終わったタブは閉じる。最後のタブが閉じたら終了する。
-- `tab.rename`（`Ctrl+Shift+R`）で名前を付けると、シェルのタイトルより優先する。空にすると元に戻る。欄はタブの一番上の行に出す。
+- `tab.rename`（コマンドパレットから）で名前を付けると、シェルのタイトルより優先する。空にすると元に戻る。欄はタブの一番上の行に出す。
 - 枠の中のタブが1つなら、タブ名の帯を隠す（名前はウィンドウのタイトルに出る）。タイトルが届いていないタブは「シェル <番号>」と出す。
 - 引き出して枠の外で離したタブは、浮かせずに戻す。
 - 終了時に配置を保存し、次の起動で同じ枠とタブを、付けた名前で開く。シェルの中身と作業フォルダは戻さない。
   ImGui は誤った配置で止まることがあるので、チェックサムが合わないファイルは使わない。複数の oretty を使うと、最後に終わったものが残る。
 - ImGui は変化を何回かに分けて反映するので、操作の後に数回だけ余分に描く。1つのタブの上でマウスが動くだけなら描かない。
+
+### コマンドパレット
+
+`palette.open`（`Ctrl+Shift+P`）で開き、操作を探して実行する。**たまにしか使わない操作には既定のキーを割り当てず、ここから使う**。
+
+- 出すのは `Action.inPalette` のもの。操作を足せば自動で並ぶ。SKK や1行入力など、場面の限られる操作は出さない。
+- 打った文字を空白で区切り、すべてを説明か操作の名前に含むものに絞る。欄は `line_edit` なので、SKK も使える。
+- 最近使ったものを上に出す。順番は保存しない。
+- 今のキーを右に出す。
+- 開いている間は、パレットがすべてのキーを受ける。`global` のほかの操作を使うか、外を押すと閉じる。
 
 ### 設定画面
 
@@ -498,9 +509,9 @@ jisx0201 = false
 
 ### 更新
 
-`app.update`（`Ctrl+Shift+U`、設定画面の「新しい版を調べる」）で、公開している最新のビルドに入れ替える。**通信するのは、頼まれたときだけ**。
+`app.update`（コマンドパレット、設定画面の「新しい版を調べる」）で、公開している最新のビルドに入れ替える。**通信するのは、頼まれたときだけ**。
 
-- 1回目は、動いたまま別スレッドで取ってくる。もう一度押すと確認し、入れ替えて開き直す。シェルは終わるが、タブの配置は戻る。
+- 1回目は、動いたまま別スレッドで取ってくる。もう一度選ぶと確認し、入れ替えて開き直す。シェルは終わるが、タブの配置は戻る。
 - 公開場所の `VERSION.txt` が手元と違えば、新しいとみなす。前後は比べない。
 - 取ったものは `SHA256SUMS.txt` と照合し、新しい実行ファイルが `--version` で動くことを確かめてから入れ替える。
   ハッシュは同じ場所から取るので、壊れや取り違えは見つかるが、**公開場所そのものが乗っ取られると防げない**。守っているのは HTTPS と GitHub のアカウント。
@@ -527,12 +538,14 @@ jisx0201 = false
 | `scrollback` | 履歴を見ている間 |
 | `line_edit` | タブ名、辞書登録、検索、設定画面の入力 |
 | `settings` | 設定画面 |
+| `palette` | コマンドパレット |
 | `confirm` | はい / いいえの確認 |
 | `skk.ascii` `skk.zenkaku` `skk.abbrev` | 各入力モード |
 | `skk.kana` `skk.midashi` `skk.henkan` `skk.list` | かなモードの■、▽、▼、候補一覧 |
 
 - 狭い文脈から順に探す: `confirm` → SKK → `line_edit` → `scrollback` → `global` → シェルへ。
   設定画面がキーを受けている間は、`confirm` → SKK → `line_edit`（欄がなければ `settings`）→ `global` で終わり、シェルへは送らない。
+  コマンドパレットが開いている間は、`confirm` → SKK → `line_edit` → `palette` → `global` で終わる。
   SKK が1行入力より先なのは、辞書登録の途中でも▽や▼の `Enter` `Backspace` `Ctrl+G` を SKK が受けるため。SKK が使わなければ次へ回す。
 - 設定の説明（<https://ousttrue.github.io/oretty/config.html>）は、`config_doc.zig` が公開のたびに実装から作る。項目を足したら、説明と例もここに書く（書かないとビルドできない）。
   同じ所から JSON Schema（`config.schema.json`）も作る。tombi や taplo が、ファイル先頭の `#:schema` から読む。スキーマで表せない検査（キーの重なりなど）は oretty だけが行う。

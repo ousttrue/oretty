@@ -123,6 +123,12 @@
 "escape" = "settings.close"
 "ctrl+g" = "settings.close"
 
+[keys.palette]              # 決定と取り消し、文字の編集は line_edit
+"up" = "palette.up"
+"ctrl+p" = "palette.up"
+"down" = "palette.down"
+"ctrl+n" = "palette.down"
+
 [keys.scrollback]
 "up" = "scroll.line_up"
 "down" = "scroll.line_down"
@@ -132,16 +138,16 @@
 "end" = "scroll.bottom"
 "escape" = "scroll.bottom"
 
+# たまにしか使わない操作には割り当てず、コマンドパレットから使う
 [keys.global]
+"ctrl+shift+p" = "palette.open"
 "ctrl+shift+c" = "copy"
 "ctrl+shift+v" = "paste"
 "ctrl+shift+j" = { action = "send_text", text = "\n" }
 "ctrl+," = "settings.open"
-"ctrl+shift+u" = "app.update"
 "ctrl+shift+t" = "tab.new"
 "ctrl+tab" = "tab.next"
 "ctrl+shift+tab" = "tab.previous"
-"ctrl+shift+r" = "tab.rename"
 "ctrl+shift+e" = "pane.split_right"
 "ctrl+shift+o" = "pane.split_down"
 "ctrl+shift+w" = "tab.close"
@@ -152,8 +158,5 @@
 "ctrl+=" = "font.increase"
 "ctrl+shift+;" = "font.increase"    # 日本語配列の +
 "ctrl+-" = "font.decrease"
-"ctrl+0" = "font.reset"
 "shift+pageup" = "scroll.page_up"
 "shift+pagedown" = "scroll.page_down"
-"shift+home" = "scroll.top"
-"shift+end" = "scroll.bottom"

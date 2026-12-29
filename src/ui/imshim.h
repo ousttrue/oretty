@@ -73,7 +73,8 @@ typedef struct {
 } im_area;
 
 // 手前に浮くウィンドウ。閉じるボタンが押されたら false。どちらでも im_panel_end を呼ぶ
-bool im_panel_begin(const char *title, float width, float height, im_area *out);
+// y は出す高さ。0 なら一番上、0.5 なら中央
+bool im_panel_begin(const char *title, float width, float height, float y, im_area *out);
 void im_panel_end(void);
 // 下に footer の高さを残して、中だけを送れるようにする
 void im_scroll_begin(float footer);

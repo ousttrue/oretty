@@ -34,6 +34,9 @@ const settings_mod = @import("settings.zig");
 const installed = @import("../font/installed.zig");
 const update = @import("update.zig");
 const Settings = settings_mod.Settings;
+const palette_mod = @import("palette.zig");
+const Palette = palette_mod.Palette;
+const palette_view = @import("../ui/palette_view.zig");
 const settings_view = @import("../ui/settings_view.zig");
 const Composer = @import("composer.zig").Composer;
 
@@ -101,6 +104,12 @@ pub const App = struct {
     installed_fonts: std.heap.ArenaAllocator,
     /// 最後に描いたときの、設定画面の範囲
     settings_area: tabs_mod.Area = .{},
+    /// コマンドパレット。開いていれば、すべてのキーを受ける
+    palette: ?Palette = null,
+    palette_area: tabs_mod.Area = .{},
+    /// パレットで使った順番
+    used: palette_mod.Used = .initFill(0),
+    used_count: u32 = 0,
     focused: bool = true,
     dirty: bool = true,
     /// 変化がなくても、あと何回描くか
@@ -200,6 +209,7 @@ pub const App = struct {
         // 閉じるのを待たされても、覚えたことは先に残す
         self.skk.saveNow(self.io);
         if (self.started) self.saveLayout();
+        if (self.palette) |*p| p.deinit();
         if (self.settings) |*s| s.deinit();
         self.installed_fonts.deinit();
         self.tabs.deinit();
@@ -295,6 +305,7 @@ pub const App = struct {
 
     fn composing(self: *const App) bool {
         if (self.confirming != null) return true;
+        if (self.palette) |*p| if (p.editor.busy()) return true;
         if (self.settings) |*s| if (s.editor) |*editor| if (editor.busy()) return true;
         for (self.tabs.list.items) |tab| if (tab.pane.skk.busy() or tab.input().busy()) return true;
         return false;
@@ -360,6 +371,77 @@ pub const App = struct {
         if (self.config.terminal.ambiguous_width != 1 and !pty.supportsAmbiguousWide()) {
             self.configNotice("terminal.ambiguous_width = 2 は、同梱の ConPTY がないと使えません", .{});
         }
+    }
+
+    // ---- コマンドパレット ----
+
+    fn togglePalette(self: *App) void {
+        if (self.palette != null) return self.closePalette();
+        self.palette = .init(self.gpa, &self.skk.env, &self.used);
+        self.unsettle();
+    }
+
+    fn closePalette(self: *App) void {
+        const p = if (self.palette) |*p| p else return;
+        if (self.confirming == &p.editor) self.confirming = null;
+        p.deinit();
+        self.palette = null;
+        self.palette_area = .{};
+        // ImGui が、ほかのタブを選ばないようにする
+        self.want_focus = self.tabs.focused;
+        self.unsettle();
+    }
+
+    fn handlePalette(self: *App, p: *Palette, chord: Chord) void {
+        self.dirty = true;
+        const keymap = &self.config.keymap;
+        // メモリが足りなければ、そのキーはなかったことにする
+        const step = p.editor.press(keymap, chord) catch return;
+        self.skk.schedule(glfw.glfwGetTime());
+        switch (step.next) {
+            .done, .shell, .text => return p.filter(&self.used),
+            .confirm_delete => {
+                self.confirming = &p.editor;
+                return;
+            },
+            .accept => return self.runChosen(p),
+            .cancel => return self.closePalette(),
+            .action => |action| return self.performPalette(p, action),
+            .pass => {},
+        }
+        for ([_]@import("action.zig").Context{ .palette, .global }) |context| {
+            switch (keymap.get(context, chord) orelse continue) {
+                .action => |action| return self.performPalette(p, action),
+                .send_text => |text| return self.insertPalette(p, text),
+                .none, .pass => return,
+            }
+        }
+    }
+
+    fn performPalette(self: *App, p: *Palette, action: Action) void {
+        switch (action) {
+            .@"palette.up" => p.move(false),
+            .@"palette.down" => p.move(true),
+            .paste => self.perform(.paste), // 欄に入る
+            .@"palette.open" => self.closePalette(),
+            else => {
+                self.closePalette();
+                self.perform(action);
+            },
+        }
+    }
+
+    fn insertPalette(self: *App, p: *Palette, text: []const u8) void {
+        _ = p.editor.insert(text);
+        p.filter(&self.used);
+    }
+
+    fn runChosen(self: *App, p: *const Palette) void {
+        const action = p.chosen() orelse return;
+        self.used_count += 1;
+        self.used.set(action, self.used_count);
+        self.closePalette();
+        self.perform(action);
     }
 
     // ---- 設定画面 ----
@@ -490,6 +572,10 @@ pub const App = struct {
 
     /// 貼り付けなど、SKK を通さない文字を欄に入れる。欄がなければ false
     fn insertText(self: *App, text: []const u8) bool {
+        if (self.palette) |*p| {
+            self.insertPalette(p, text);
+            return true;
+        }
         if (self.activeSettings()) |s| {
             // シェルへ送ると驚くので、欄がなければ捨てる
             if (s.editor) |*editor| _ = editor.insert(text);
@@ -499,10 +585,10 @@ pub const App = struct {
         return tab.input().insert(text);
     }
 
-    fn overSettings(self: *App) bool {
+    fn overPanel(self: *App) bool {
         if (self.settings == null) return false;
         const x, const y = self.mousePixel();
-        return self.settings_area.contains(x, y);
+        return self.settings_area.contains(x, y) or self.palette_area.contains(x, y);
     }
 
     // ---- 更新 ----
@@ -528,8 +614,8 @@ pub const App = struct {
             .failed => |err| self.notice("更新できません: {s}", .{update.errorText(err)}),
             // 打っている途中のキーで答えてしまわないように、ここでは尋ねない
             .ready => if (self.config.keymap.find(.global, .@"app.update")) |chord| {
-                self.notice("新しい版を取りました。もう一度 {f} で入れ替えて開き直します: {s}", .{ chord, self.updater.package.?.version });
-            } else self.notice("新しい版を取りました。設定画面のボタンで入れ替えて開き直します: {s}", .{self.updater.package.?.version}),
+                self.notice("新しい版を取りました。もう一度 {f} で開き直します: {s}", .{ chord, self.updater.package.?.version });
+            } else self.notice("新しい版を取りました。もう一度更新を選ぶと開き直します: {s}", .{self.updater.package.?.version}),
             .found => unreachable,
         }
     }
@@ -842,8 +928,19 @@ pub const App = struct {
             const a = panel.area;
             self.settings_area = .{ .x = a.x, .y = a.y, .width = a.width, .height = a.height };
         }
+        var listed: palette_view.Shown = .{};
+        if (self.palette) |*p| {
+            listed = palette_view.draw(p, &self.config.keymap, self.fonts.cell_width, self.fonts.cell_height);
+            const a = listed.area;
+            self.palette_area = .{ .x = a.x, .y = a.y, .width = a.width, .height = a.height };
+        }
         im.im_draw_front();
-        if (self.settings) |*s| settings_view.drawEditor(s, self.config, &self.fonts, panel.field, window.height);
+        // 手前に描くので、パレットに隠れる欄は描かない
+        if (self.palette) |*p| {
+            settings_view.drawEditor(&p.editor, self.config, &self.fonts, listed.field, window.height);
+        } else if (self.settings) |*s| if (s.editor) |*editor| {
+            settings_view.drawEditor(editor, self.config, &self.fonts, panel.field, window.height);
+        };
         if (self.asking_update) {
             var buf: [256]u8 = undefined;
             const version = self.updater.package.?.version;
@@ -860,6 +957,12 @@ pub const App = struct {
         if (self.want_focus == reported or self.settle == 0) self.want_focus = null;
         if (closed) |tab| self.closeTab(tab);
         self.settingsEvent(panel.event);
+        if (self.palette) |*p| if (self.confirming == null) {
+            if (listed.clicked) |i| {
+                p.selected = i;
+                self.runChosen(p);
+            } else if (listed.close) self.closePalette();
+        };
     }
 
     fn drawTab(self: *App, tab: *Tab) im.Tab {
@@ -890,7 +993,7 @@ pub const App = struct {
             .line = pane.grid.firstVisible() + pos.row,
             .col = @min(pos.col, pane.grid.size.cols - 1),
             .shape = pane.cursor_shape orelse .block,
-            .focused = self.focused and tab == self.tabs.focused and line == null and self.activeSettings() == null,
+            .focused = self.focused and tab == self.tabs.focused and line == null and self.activeSettings() == null and self.palette == null,
             .color = if (pane.skk.root.enabled) skk_view.cursorColor(&base) else null,
         } else null;
         grid_view.draw(&self.fonts, &pane.grid, pane.visibleTop(), x, y, reverse, cursor, pane.selectedRange(), .{
@@ -980,6 +1083,7 @@ pub const App = struct {
         }
         if (self.asking_update) return self.answerUpdate(chord);
         if (self.confirming) |input| return self.confirm(input, chord);
+        if (self.palette) |*p| return self.handlePalette(p, chord);
         if (self.activeSettings()) |s| return self.handleSettings(s, chord);
         const pane = if (self.tabs.focused) |tab| tab.pane else null;
         if (self.tabs.focused) |tab| if (self.compose(tab, chord)) return;
@@ -1048,6 +1152,7 @@ pub const App = struct {
     fn perform(self: *App, action: Action) void {
         if (action == .@"tab.new") return self.openBeside(null); // タブがなくても使える
         if (action == .@"settings.open") return self.toggleSettings();
+        if (action == .@"palette.open") return self.togglePalette();
         if (action == .@"app.update") return self.requestUpdate();
         const tab = self.tabs.focused orelse return;
         const pane = tab.pane;
@@ -1135,7 +1240,7 @@ pub const App = struct {
 
     /// 枠の境目から離れて、タブの中身の上にあるときのタブ
     fn inside(self: *App) ?*Tab {
-        if (self.overSettings()) return null;
+        if (self.overPanel()) return null;
         const x, const y = self.mousePixel();
         const tab = self.tabs.at(x, y) orelse return null;
         const a = tab.area;
@@ -1146,7 +1251,7 @@ pub const App = struct {
     /// マウスの操作を受けるタブ。ImGui がタブ名や境目の操作に使っていれば null
     fn underMouse(self: *App) ?*Tab {
         if (self.mouse_tab) |tab| return tab;
-        if (im.im_mouse_taken() or self.overSettings()) return null;
+        if (im.im_mouse_taken() or self.overPanel()) return null;
         const x, const y = self.mousePixel();
         return self.tabs.at(x, y);
     }
@@ -1264,8 +1369,11 @@ pub const App = struct {
         };
         const self = from(window);
         im.im_mouse_button(window, which, action, mods);
-        if (action != glfw.release) if (self.settings) |*s| {
-            s.active = self.overSettings();
+        if (action != glfw.release) if (self.palette != null) {
+            // 外を押したら閉じるだけにする
+            if (!self.overPanel()) return self.closePalette();
+        } else if (self.settings) |*s| {
+            s.active = self.overPanel();
         };
         self.unsettle();
         self.button(name, action != glfw.release, glfw.modsOf(mods));

@@ -195,13 +195,14 @@ void im_tab_remove(int tab) {
 const char *im_layout_save(size_t *size) { return ImGui::SaveIniSettingsToMemory(size); }
 void im_layout_load(const char *text, size_t size) { ImGui::LoadIniSettingsFromMemory(text, size); }
 
-bool im_panel_begin(const char *title, float width, float height, im_area *out) {
+bool im_panel_begin(const char *title, float width, float height, float y, im_area *out) {
     const ImVec2 screen = ImGui::GetIO().DisplaySize;
     // 開いたときと、文字の大きさを変えたときに合わせる
-    static float last;
+    static ImGuiStorage widths;
+    float &last = *widths.GetFloatRef(ImHashStr(title));
     ImGui::SetNextWindowSize(ImVec2(ImMin(width, screen.x), ImMin(height, screen.y)), width == last ? ImGuiCond_Appearing : ImGuiCond_Always);
     last = width;
-    ImGui::SetNextWindowPos(ImVec2(screen.x * 0.5f, screen.y * 0.5f), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowPos(ImVec2(screen.x * 0.5f, screen.y * y), ImGuiCond_Appearing, ImVec2(0.5f, y));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1);
     bool open = true;
     // 配置の保存には含めない。タブの枠にも入れない

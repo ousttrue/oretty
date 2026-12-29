@@ -94,6 +94,7 @@ fn contextHelp(context: Context) []const u8 {
         .@"skk.list" => "SKK の候補一覧",
         .line_edit => "タブ名、辞書登録、設定画面などの1行入力",
         .settings => "設定画面",
+        .palette => "コマンドパレット。文字の編集と決定は <code>line_edit</code>",
         .scrollback => "履歴を見ている間",
         .global => "いつでも。修飾キー付きか機能キーに限る",
     };
@@ -296,7 +297,7 @@ fn writeKeys(arena: Allocator, w: *Writer, config: *const Config) !void {
     for (std.enums.values(Action)) |action| try w.print("<tr><td><code>{s}</code></td><td>{s}</td></tr>\n", .{ @tagName(action), action.description() });
     try w.writeAll(
         \\</table>
-        \\<p><code>skk.</code> <code>confirm.</code> <code>line_edit.</code> <code>settings.</code> で始まる操作は、その場面でだけ使える。<code>skk.toggle</code> と <code>settings.open</code> は、どこでも使える。</p>
+        \\<p><code>skk.</code> <code>confirm.</code> <code>line_edit.</code> <code>settings.</code> <code>palette.</code> で始まる操作は、その場面でだけ使える。<code>skk.toggle</code>、<code>settings.open</code>、<code>palette.open</code> は、どこでも使える。</p>
         \\<h3>場面と既定のキー</h3>
         \\<p>上にある場面から順に探す。</p>
         \\

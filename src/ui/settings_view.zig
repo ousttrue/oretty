@@ -8,6 +8,7 @@ const settings_mod = @import("../app/settings.zig");
 const Settings = settings_mod.Settings;
 const Row = settings_mod.Row;
 const Rows = settings_mod.Rows;
+const Composer = @import("../app/composer.zig").Composer;
 const config_mod = @import("../app/config.zig");
 const Config = config_mod.Config;
 const Value = config_mod.Value;
@@ -36,8 +37,8 @@ pub const Shown = struct {
     field: im.Area = .{},
 };
 
-const text_color = 0xFFF0F0F0;
-const dim_color = 0xFFB8A8A0;
+pub const text_color = 0xFFF0F0F0;
+pub const dim_color = 0xFFB8A8A0;
 const warn_color = 0xFF80C8FF;
 
 /// セル単位の横の位置
@@ -55,7 +56,7 @@ pub const About = struct {
 pub fn draw(settings: *Settings, config: *const Config, about: About, cell_width: f32, cell_height: f32) Shown {
     var out: Shown = .{};
     settings.fit(config);
-    if (!im.im_panel_begin("設定###settings", cell_width * (reset_col + 7), cell_height * 32, &out.area)) out.event = .close;
+    if (!im.im_panel_begin("設定###settings", cell_width * (reset_col + 7), cell_height * 32, 0.5, &out.area)) out.event = .close;
     defer im.im_panel_end();
     im.im_scroll_begin(cell_height * 1.6);
     if (settings.picking) |at| {
@@ -172,18 +173,22 @@ fn drawFooter(settings: *Settings) void {
     } else if (settings.picking != null) {
         text = "選ぶと、すぐ反映して保存します";
     } else if (settings.editor) |*editor| {
-        const view = editor.top().view();
-        const said = skk_view.noticeText(view.notice);
-        const mode = skk_view.label(&view);
-        text = if (said.len > 0) said else if (mode.len > 0) mode else "決定すると保存します。並びの中の1つを空にすると、消えます";
-        if (said.len > 0 or mode.len > 0) color = warn_color;
+        return drawHint(editor, "決定すると保存します。並びの中の1つを空にすると、消えます");
     }
     im.im_text(text.ptr, text.len, color);
 }
 
+/// SKK の知らせかモードを出す。なければ usual
+pub fn drawHint(editor: *Composer, usual: []const u8) void {
+    const view = editor.top().view();
+    const said = skk_view.noticeText(view.notice);
+    const mode = skk_view.label(&view);
+    const text = if (said.len > 0) said else if (mode.len > 0) mode else usual;
+    im.im_text(text.ptr, text.len, if (said.len > 0 or mode.len > 0) warn_color else dim_color);
+}
+
 /// 打っている欄を重ねる。すべてのウィンドウを描いた後で呼ぶ
-pub fn drawEditor(settings: *Settings, config: *const Config, fonts: *Fonts, field: im.Area, screen_height: f32) void {
-    const editor = if (settings.editor) |*e| e else return;
+pub fn drawEditor(editor: *Composer, config: *const Config, fonts: *Fonts, field: im.Area, screen_height: f32) void {
     if (field.width <= 0) return;
     const line = editor.topLine() orelse return;
     const view = editor.top().view();

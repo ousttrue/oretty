@@ -20,6 +20,8 @@ pub const Context = enum {
     line_edit,
     /// 設定画面
     settings,
+    /// コマンドパレット
+    palette,
     scrollback,
     global,
 };
@@ -56,6 +58,10 @@ pub const Action = enum {
     @"scroll.bottom",
 
     @"app.update",
+
+    @"palette.open",
+    @"palette.up",
+    @"palette.down",
 
     @"settings.open",
     @"settings.close",
@@ -135,7 +141,10 @@ pub const Action = enum {
             .@"scroll.page_down" => "履歴を1画面進む",
             .@"scroll.top" => "履歴の先頭へ",
             .@"scroll.bottom" => "履歴を抜けて最新の行へ",
-            .@"app.update" => "最新のビルドを取ってくる。もう一度押すと、入れ替えて開き直す",
+            .@"app.update" => "最新のビルドに更新する（2回目で開き直す）",
+            .@"palette.open" => "コマンドパレットを開く。開いていれば閉じる",
+            .@"palette.up" => "上の操作へ",
+            .@"palette.down" => "下の操作へ",
             .@"settings.open" => "設定画面を開く。開いていれば閉じる",
             .@"settings.close" => "設定画面を閉じる",
             .@"settings.up" => "上の項目へ",
@@ -189,14 +198,25 @@ pub const Action = enum {
 
     /// その文脈で意味を持つか。持たない割り当ては設定の誤りとして扱う。
     pub fn allowedIn(self: Action, context: Context) bool {
-        if (self == .@"skk.toggle" or self == .@"settings.open") return true;
+        if (self == .@"skk.toggle" or self == .@"settings.open" or self == .@"palette.open") return true;
         const name = @tagName(self);
         const context_name = @tagName(context);
         if (std.mem.startsWith(u8, name, "skk.")) return std.mem.startsWith(u8, context_name, "skk.");
         if (std.mem.startsWith(u8, name, "confirm.")) return context == .confirm;
         if (std.mem.startsWith(u8, name, "line_edit.")) return context == .line_edit;
         if (std.mem.startsWith(u8, name, "settings.")) return context == .settings;
+        if (std.mem.startsWith(u8, name, "palette.")) return context == .palette;
         return true;
+    }
+
+    /// コマンドパレットに出すか。場面の限られる操作と、1行ずつの移動は出さない
+    pub fn inPalette(self: Action) bool {
+        return switch (self) {
+            .send_text, .@"palette.open", .@"scroll.line_up", .@"scroll.line_down" => false,
+            .@"settings.open" => true,
+            .@"skk.toggle" => false,
+            else => self.allowedIn(.global),
+        };
     }
 };
 

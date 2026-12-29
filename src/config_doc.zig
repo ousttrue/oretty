@@ -6,6 +6,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Writer = std.Io.Writer;
+const schemes = @import("app/schemes.zig");
 const config_mod = @import("app/config.zig");
 const Config = config_mod.Config;
 const Setting = config_mod.Setting;
@@ -44,6 +45,7 @@ fn help(setting: Setting) []const u8 {
         .@"padding.right" => "ペインの右端と文字の間。1文字に満たない端数も右に空く。",
         .@"padding.bottom" => "ペインの下端と文字の間。1行に満たない端数も下に空く。",
         .@"font.color_emoji" => "全角の絵文字を色付きで出す。<code>false</code> なら白黒で出す。白黒の字形がない絵文字は色付きになる。",
+        .@"colors.scheme" => "配色の名前。下の色を書くと、その色だけが変わる。色が空なら、配色の色を使う。",
         .@"colors.foreground" => "指定のない文字の色。カーソルにも使う（SKK を使っている間は、モードごとの色になる）。",
         .@"colors.background" => "指定のない背景の色。",
         .@"colors.selection" => "コピーモードで選んだ所の背景。",
@@ -87,6 +89,7 @@ fn example(setting: Setting) Value {
         .@"font.size" => .{ .number = 14 },
         .@"font.line_height" => .{ .number = 1.2 },
         .@"padding.left", .@"padding.top", .@"padding.right", .@"padding.bottom" => .{ .integer = 8 },
+        .@"colors.scheme" => .{ .choice = "nord" },
         .@"colors.black" => .{ .color = .{ 0x00, 0x00, 0x00 } },
         .@"colors.red" => .{ .color = .{ 0xCD, 0x00, 0x00 } },
         .@"colors.green" => .{ .color = .{ 0x00, 0xCD, 0x00 } },
@@ -160,7 +163,7 @@ fn typeName(value: Value) []const u8 {
         .integer => "整数",
         .number => "数",
         .text => "文字列",
-        .color => "色。<code>\"#rrggbb\"</code> の形で、赤、緑、青を16進2桁ずつ書く",
+        .color => "色。<code>\"#rrggbb\"</code> の形で、赤、緑、青を16進2桁ずつ書く。空なら配色の色",
         .list => "文字列の配列",
         .choice => "文字列（決まった中から選ぶ）",
     };
@@ -343,6 +346,14 @@ const sample =
     \\"ctrl+shift+n" = "tab.new"
 ;
 
+/// 名前と、文字、背景、ANSI の 1 から 6 番の見本
+fn writeScheme(w: *Writer, name: []const u8) !void {
+    const s = schemes.get(std.meta.stringToEnum(schemes.Name, name).?);
+    try w.print("<div class=\"scheme\" style=\"color:{s};background:{s}\">\"{s}\"", .{ &config_mod.colorText(s.foreground), &config_mod.colorText(s.background), name });
+    for (s.ansi[1..7]) |c| try w.print("<span style=\"background:{s}\"></span>", .{&config_mod.colorText(c)});
+    try w.writeAll("</div>\n");
+}
+
 fn writeSetting(w: *Writer, config: *const Config, setting: Setting) !void {
     const value = config.get(setting);
     try w.print("<section class=\"setting\" id=\"{s}\">\n<h4><code>{s}</code> {s}</h4>\n<p>{s}</p>\n<table>\n", .{ @tagName(setting), config_mod.nameOf(setting), settings.label(setting), help(setting) });
@@ -354,7 +365,11 @@ fn writeSetting(w: *Writer, config: *const Config, setting: Setting) !void {
     try w.writeAll("</td></tr>\n");
     if (value == .choice) {
         try w.writeAll("<tr><th>選択肢</th><td>");
-        for (Value.choices, 0..) |choice, i| {
+        for (config_mod.choicesOf(setting), 0..) |choice, i| {
+            if (setting == .@"colors.scheme") {
+                try writeScheme(w, choice);
+                continue;
+            }
             if (i > 0) try w.writeAll("、");
             try w.print("<code>\"{s}\"</code>（{s}）", .{ choice, settings.choiceLabel(choice) });
         }
@@ -437,6 +452,7 @@ const groups = [_]struct { id: []const u8, title: []const u8 }{
     .{ .id = "font", .title = "文字の大きさ" },
     .{ .id = "scroll", .title = "履歴" },
     .{ .id = "copy_mode", .title = "コピーモードと検索" },
+    .{ .id = "colors", .title = "配色" },
     .{ .id = "app", .title = "更新" },
     .{ .id = "palette", .title = "コマンドパレット" },
     .{ .id = "key_capture", .title = "キーの割り当て待ち" },
@@ -466,6 +482,7 @@ fn detail(action: Action) ?[]const u8 {
         .@"copy_mode.open" => "キーボードで画面と履歴を動き、選んでコピーする。動きは tmux の vi 風の設定に合わせてある。入っている間は、出力が届いても見ている所は動かない。マウスでドラッグしても入り、右上の札で行、矩形、文字を切り替えられる。",
         .@"copy_mode.select_line" => "折り返してつながった行は、まとめて選ぶ。",
         .@"copy_mode.search_backward" => "コピーモードの外で使うと、入ってから検索を始める。打つたびに探し、<kbd>Enter</kbd> でそこに残り、<kbd>Esc</kbd> で元の所に戻る。英字の大文字を含めたときだけ、大文字と小文字を区別する。",
+        .@"colors.choose" => "右端に一覧を出す。選ぶとその場で反映し、決定すると設定ファイルに保存する。やめると元に戻る。",
         .@"app.update" => "1回目は裏でダウンロードし、2回目で確認してから開き直す。シェルはすべて終わるが、タブの配置は戻る。配布しているビルドだけで使える。",
         .@"palette.open" => "文字を打つと、説明と名前の両方から探す。空白で区切ると、すべてを含むものに絞る。最近使ったものが上に出る。",
         .@"palette.assign_key" => "割り当てたいキーを押すと、設定ファイルの <a href=\"config.html#keys.global\"><code>[keys.global]</code></a> に保存する。それまでのキーは外れる。",
@@ -661,8 +678,8 @@ fn settingSchema(arena: Allocator, j: *Json, setting: Setting) !void {
     });
     switch (config_mod.defaultOf(setting)) {
         .list => try field(j, "items", .{ .type = "string" }),
-        .choice => try field(j, "enum", Value.choices),
-        .color => try field(j, "pattern", "^#[0-9A-Fa-f]{6}$"),
+        .choice => try field(j, "enum", config_mod.choicesOf(setting)),
+        .color => try field(j, "pattern", "^(#[0-9A-Fa-f]{6})?$"),
         else => {},
     }
     if (limits(setting)) |l| {
@@ -685,7 +702,7 @@ fn settingSchema(arena: Allocator, j: *Json, setting: Setting) !void {
 
 fn jsonValue(j: *Json, value: Value) !void {
     switch (value) {
-        .color => |c| try j.write(&config_mod.colorText(c)),
+        .color => |color| try j.write(if (color) |c| &config_mod.colorText(c) else ""),
         inline else => |v| try j.write(v),
     }
 }

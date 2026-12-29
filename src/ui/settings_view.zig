@@ -3,6 +3,7 @@
 const std = @import("std");
 const im = @import("imshim.zig");
 const grid_view = @import("grid_view.zig");
+const schemes = @import("../app/schemes.zig");
 const Fonts = @import("grid_view.zig").Fonts;
 const skk_view = @import("skk_view.zig");
 const settings_mod = @import("../app/settings.zig");
@@ -24,6 +25,8 @@ pub const Event = union(enum) {
     reset: Row,
     /// フォントの一覧の、何番目か
     pick: usize,
+    /// 配色の一覧の何番目かを、決めずに試す
+    try_choice: usize,
     /// 一覧をやめる
     back,
     step: struct { row: Row, up: bool },
@@ -57,6 +60,7 @@ pub const About = struct {
 pub fn draw(settings: *Settings, config: *const Config, about: About, cell_width: f32, cell_height: f32) Shown {
     var out: Shown = .{};
     settings.fit(config);
+    if (settings.trying() != null) return drawSchemes(settings, settings.picking.?, cell_width, cell_height);
     if (!im.im_panel_begin("設定###settings", cell_width * (reset_col + 7), cell_height * 32, 0.5, &out.area)) out.event = .close;
     defer im.im_panel_end();
     im.im_scroll_begin(cell_height * 1.6);
@@ -115,6 +119,40 @@ fn drawFonts(settings: *Settings, at: usize, cell_width: f32, out: *Shown) void 
     }
 }
 
+/// 右端に出す配色の一覧。選んでいるものは、端末にもう反映されている
+fn drawSchemes(settings: *Settings, at: usize, cell_width: f32, cell_height: f32) Shown {
+    const name_cols = 18;
+    const swatch_cols = 2;
+    var out: Shown = .{};
+    im.im_side_begin("配色###schemes", cell_width * (name_cols + swatch_cols * 8 + 4), &out.area);
+    defer im.im_panel_end();
+    im.im_heading("配色");
+    im.im_scroll_begin(cell_height * 4.5);
+    for (0..settings.choiceCount()) |i| {
+        im.im_row_begin(@intCast(i), i == at and settings.active, i == at and settings.reveal);
+        defer im.im_row_end();
+        const name = settings.choiceAt(i).name;
+        var area: im.Area = .{};
+        if (im.im_field(name.ptr, name.len, text_color, cell_width * name_cols, true, &area)) out.event = .{ .try_choice = i };
+        // 背景、文字、ANSI の 1 から 6 番
+        const scheme = schemes.get(std.meta.stringToEnum(schemes.Name, name).?);
+        for ([_]grid_view.Rgb{ scheme.background, scheme.foreground } ++ scheme.ansi[1..7].*, 0..) |c, k| {
+            im.im_column(cell_width * @as(f32, @floatFromInt(name_cols + swatch_cols * k)));
+            im.im_swatch(grid_view.pack(c), cell_width * swatch_cols);
+        }
+    }
+    settings.reveal = false;
+    im.im_scroll_end();
+    const hint = "選ぶと、その場で試せます";
+    im.im_text(hint, hint.len, dim_color);
+    im.im_row_begin(-1, false, false);
+    defer im.im_row_end();
+    if (im.im_button("決定")) out.event = .{ .pick = at };
+    im.im_column(cell_width * 10);
+    if (im.im_button("やめる")) out.event = .back;
+    return out;
+}
+
 fn drawRow(settings: *Settings, config: *const Config, row: Row, selected: bool, cell_width: f32, out: *Shown) void {
     const value = config.get(row.setting);
     const first = (row.item orelse 0) == 0;
@@ -128,7 +166,9 @@ fn drawRow(settings: *Settings, config: *const Config, row: Row, selected: bool,
         .boolean => |on| if (im.im_check(on)) {
             out.event = .{ .step = .{ .row = row, .up = !on } };
         },
-        .choice => |now| for (Value.choices, 0..) |choice, i| {
+        .choice => |now| if (row.setting == .@"colors.scheme") {
+            drawField(row, now, text_color, cell_width * field_cols, editing, out);
+        } else for (config_mod.choicesOf(row.setting), 0..) |choice, i| {
             if (i > 0) im.im_column(cell_width * @as(f32, @floatFromInt(value_col + 9 * i)));
             var label: [16]u8 = undefined;
             const text = std.fmt.bufPrintSentinel(&label, "{s}", .{settings_mod.choiceLabel(choice)}, 0) catch unreachable;
@@ -147,10 +187,11 @@ fn drawRow(settings: *Settings, config: *const Config, row: Row, selected: bool,
             if (im.im_button("+")) out.event = .{ .step = .{ .row = row, .up = true } };
         },
         .color => |c| {
-            const text = config_mod.colorText(c);
-            drawField(row, &text, text_color, cell_width * 12, editing, out);
+            const shown = settings_mod.colorOf(config, row.setting);
+            const text = config_mod.colorText(shown);
+            drawField(row, &text, if (c != null) text_color else dim_color, cell_width * 12, editing, out);
             im.im_column(cell_width * (value_col + 13));
-            im.im_swatch(grid_view.pack(c), cell_width * 7);
+            im.im_swatch(grid_view.pack(shown), cell_width * 7);
         },
         .text, .list => {
             const text = settings_mod.textOf(config, row);

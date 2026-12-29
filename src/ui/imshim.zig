@@ -38,6 +38,7 @@ pub extern fn im_draw_front() void;
 
 pub const Area = extern struct { x: f32 = 0, y: f32 = 0, width: f32 = 0, height: f32 = 0 };
 pub extern fn im_panel_begin(title: [*:0]const u8, width: f32, height: f32, y: f32, out: *Area) bool;
+pub extern fn im_side_begin(title: [*:0]const u8, width: f32, out: *Area) void;
 pub extern fn im_panel_end() void;
 pub extern fn im_scroll_begin(footer: f32) void;
 pub extern fn im_scroll_end() void;

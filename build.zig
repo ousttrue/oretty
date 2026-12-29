@@ -111,6 +111,12 @@ fn installLicenses(b: *std.Build, os: std.Target.Os.Tag, conpty: bool) void {
         .install_dir = .prefix,
         .install_subdir = "licenses/nerd-fonts/licenses",
     });
+    b.installFile("third_party/color-schemes/SOURCES.md", "licenses/color-schemes/SOURCES.md");
+    b.installDirectory(.{
+        .source_dir = b.path("third_party/color-schemes/licenses"),
+        .install_dir = .prefix,
+        .install_subdir = "licenses/color-schemes/licenses",
+    });
     if (conpty) {
         b.installFile("third_party/conpty/LICENSE", "licenses/conpty.txt");
         b.installFile("third_party/conpty/NOTICE.md", "licenses/conpty-NOTICE.md");

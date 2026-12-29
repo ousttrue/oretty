@@ -22,9 +22,10 @@ comptime {
 const image_view = @import("image_view.zig");
 const ImageView = image_view.ImageView;
 
-const Colors = @import("../app/config.zig").Colors;
+const schemes = @import("../app/schemes.zig");
+const Colors = schemes.Scheme;
 
-pub const Rgb = [3]u8;
+pub const Rgb = schemes.Rgb;
 
 fn resolve(colors: *const Colors, color: core.Color, default: Rgb) Rgb {
     return switch (color) {

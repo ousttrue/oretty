@@ -61,6 +61,10 @@ nav.toc code { padding: 0; background: none; }
 nav.toc > ul { display: flex; flex-wrap: wrap; }
 nav.toc ul ul { display: none; }
 
+.scheme { display: flex; align-items: center; gap: .3rem; padding: .2rem .6rem; font-family: monospace; }
+.scheme span { width: 1.2rem; height: 1rem; }
+.scheme span:first-of-type { margin-left: auto; }
+
 .download { display: flex; flex-wrap: wrap; gap: 1rem; margin: 1.2rem 0; }
 .download a { flex: 1 1 16rem; padding: .9rem 1.2rem; border: 1px solid var(--accent); border-radius: .6rem; text-decoration: none; }
 .download a:hover { background: var(--soft); }

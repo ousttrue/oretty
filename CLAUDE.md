@@ -83,7 +83,7 @@ src/
   doc.css             公開するページに共通の見た目
   app/                app.zig（ウィンドウとループ）, pane.zig（シェル1つ分）, selection.zig,
                       tabs.zig（タブの一覧、移動先の選び方、配置の保存）, input_router, action, keymap, default_keys.toml,
-                      config, toml, problems, watcher.zig（設定ファイルの変化を知る）,
+                      config, schemes.zig（選べる配色）, toml, problems, watcher.zig（設定ファイルの変化を知る）,
                       palette.zig（コマンドパレットの中身）, settings.zig（設定画面の中身）, update.zig（最新のビルドへの入れ替え）,
                       copy_mode.zig（コピーモード）, search.zig（文字を探す）, console.zig（コマンドとしての出力）, setup.zig（`--init`）, skk.zig（キーの受け渡し、辞書の読み込みと保存）,
                       clock.zig（今日の日付）, composer.zig（SKK と1行入力を重ねる。辞書登録もここ）, line_edit.zig（欄の中身）
@@ -135,6 +135,7 @@ third_party/          バージョン固定したソース。監査記録は AUD
 | ConPTY パッケージ | 1.25.261221001 | **監査済み・採用** | Microsoft 配布、MIT。署名とハッシュを確認。実行ファイルなので全部は読めていない |
 | Nerd Fonts（Symbols Only、Mono） | 3.5.1 | **監査済み・採用可** | ハッシュ照合済み。元のアイコン集ごとに別ライセンスがあるので、配布には出典の一覧（`third_party/nerd-fonts/SOURCES.md`）と `licenses/` を添える |
 | Unicode の公開データ（文字幅） | 16.0.0 | **監査済み・採用** | Unicode License V3。`EastAsianWidth.txt` と `DerivedGeneralCategory.txt` だけ。実行されるコードはない。同梱の ConPTY と同じ版 |
+| 配色15個（iTerm2-Color-Schemes `76947939`、Solarized、Dracula） | 左のとおり | **監査済み・採用** | 色の値だけを `schemes.zig` に写した。MIT と Apache 2.0 のものだけ。出どころは `third_party/color-schemes/SOURCES.md` |
 | libwayland、libxkbcommon、EGL、fontconfig | OS のもの | 同梱しない | Linux だけ。実行時に OS のものを読み込む。前の3つは GLFW が、fontconfig は `locate_linux.zig` が使う |
 | DDSKK | `e8bf68b2` | 組み込まない | 動作の確認にだけ使う資料。GPL なので、コードや表を写さず動作仕様から書く |
 | SKK 辞書 | — | 同梱しない | SKK-JISYO.L は GPL v2 以降。利用者が用意したファイルを読む。`--init` は入手先（skk-dev/dict）を示すだけ |
@@ -443,13 +444,11 @@ top = 2
 right = 2
 bottom = 2
 
-[colors]                    # "#rrggbb"
-foreground = "#d8d8d8"
-background = "#181818"
-selection = "#2f4f7f"
-search = "#5c4810"
-black = "#202020"           # ここから ANSI の 0 から 15。red green yellow blue magenta cyan white
-bright_black = "#707070"    # bright_red … bright_white
+[colors]
+scheme = "oretty"           # 配色の名前。下の色が空なら、配色の色を使う
+foreground = ""             # "#rrggbb"。background selection search も同じ
+black = ""                  # ANSI の 0 から 15。red green yellow blue magenta cyan white
+bright_black = ""           # bright_red … bright_white
 
 [terminal]
 shell = ""                  # 空なら $SHELL / PowerShell
@@ -488,6 +487,10 @@ jisx0201 = false
 
 ### 色
 
+- `scheme` で配色を選び、個別に書いた色はそれを上書きする（`Colors.resolve`）。配色は、暗いもの11個（既定の `oretty` を含む）と明るいもの5個。
+- 設定画面で配色を選ぶ間は、設定画面を隠して右端に一覧を出し、タブの枠を左に縮める（`im_side_begin`）。選んでいるものをすぐ端末に反映し、決定で保存、やめると元に戻る（`Settings.trying`、`App.updateColors`）。
+- `colors.choose`（コマンドパレットから）は、同じ一覧を直接出す。選び終えると設定画面には寄らず、端末に戻る。
+- 配色を足すときは、ライセンスを作者の公開元で確かめ、`SOURCES.md` と `AUDIT.md` にも書く。
 - 変えられるのは、文字、背景、選択、検索、ANSI の16色。16 から 255 番は xterm の計算式で決め、アプリが RGB で指定した色はそのまま使う。
 - 開いているタブにもすぐ効く。セルは色を番号で持つので、表示済みの文字も変わる。背景色の問い合わせ（OSC 11）にも、変えた色を答える。
 - カーソルは文字の色。SKK、設定画面、パレット、コピーモードの枠や札の色は変えられない。

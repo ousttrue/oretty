@@ -96,6 +96,7 @@ pub const Action = enum {
     @"copy_mode.search_previous",
 
     @"app.update",
+    @"colors.choose",
 
     @"palette.open",
     @"palette.up",
@@ -217,6 +218,7 @@ pub const Action = enum {
             .@"copy_mode.search_next" => "同じ向きの次へ",
             .@"copy_mode.search_previous" => "逆向きの次へ",
             .@"app.update" => "最新のビルドに更新する（2回目で開き直す）",
+            .@"colors.choose" => "配色を選ぶ。端末に反映しながら試せる",
             .@"palette.open" => "コマンドパレットを開く。開いていれば閉じる",
             .@"palette.up" => "上の操作へ",
             .@"palette.down" => "下の操作へ",

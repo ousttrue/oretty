@@ -213,6 +213,14 @@ bool im_panel_begin(const char *title, float width, float height, float y, im_ar
     return open;
 }
 
+void im_side_begin(const char *title, float width, im_area *out) {
+    const float screen = ImGui::GetIO().DisplaySize.x;
+    // 次のフレームから、タブの枠がこの分だけ左に縮む
+    ImGui::BeginViewportSideBar(title, nullptr, ImGuiDir_Right, ImMin(width, screen * 0.6f), ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    const ImVec2 pos = ImGui::GetWindowPos(), size = ImGui::GetWindowSize();
+    *out = {pos.x, pos.y, size.x, size.y};
+}
+
 void im_panel_end(void) { ImGui::End(); }
 
 void im_scroll_begin(float footer) { ImGui::BeginChild("items", ImVec2(0, -footer), 0, ImGuiWindowFlags_NoNav); }

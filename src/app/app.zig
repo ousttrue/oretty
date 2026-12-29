@@ -36,6 +36,7 @@ const installed = @import("../font/installed.zig");
 const update = @import("update.zig");
 const Settings = settings_mod.Settings;
 const palette_mod = @import("palette.zig");
+const schemes = @import("schemes.zig");
 const Palette = palette_mod.Palette;
 const palette_view = @import("../ui/palette_view.zig");
 const settings_view = @import("../ui/settings_view.zig");
@@ -113,6 +114,8 @@ pub const App = struct {
     palette: ?Palette = null,
     palette_area: tabs_mod.Area = .{},
     margin: Margin = .{},
+    /// 設定から決まる、いま使う色
+    colors: schemes.Scheme,
     /// 描いているタブで、検索に合ったもの
     found: std.ArrayList(@import("selection.zig").Range) = .empty,
     /// パレットで使った順番
@@ -173,6 +176,7 @@ pub const App = struct {
             .env = env,
             .window = window,
             .config = config,
+            .colors = config.colors.resolve(),
             .watcher = watcher,
             .arena = .init(gpa),
             .font_arena = undefined,
@@ -357,7 +361,7 @@ pub const App = struct {
             } else |_| self.configNotice("使えるフォントがないので、前のフォントのままです", .{});
         }
         self.fonts.color_emoji = new.font.color_emoji;
-        for (self.tabs.list.items) |tab| tab.pane.vt.setDefaultColors(new.colors.foreground, new.colors.background);
+        self.updateColors();
         // 書き換えていなければ、キーで変えた大きさを保つ
         if (old.font.size != new.font.size) {
             self.setFontSize(@floatCast(new.font.size));
@@ -372,6 +376,20 @@ pub const App = struct {
             self.configNotice("terminal の設定は、次に開くタブから使います", .{});
         }
         self.noticeUnsupported();
+    }
+
+    /// 試している配色があれば、それを使う
+    fn updateColors(self: *App) void {
+        // 決めた直後は、読み直すまで試した色のままにする
+        if (self.stale) return;
+        var wanted = self.config.colors;
+        if (self.settings) |*s| if (s.trying()) |name| {
+            wanted.scheme = name;
+        };
+        const colors = wanted.resolve();
+        if (std.meta.eql(colors, self.colors)) return;
+        self.colors = colors;
+        for (self.tabs.list.items) |tab| tab.pane.vt.setDefaultColors(colors.foreground, colors.background);
     }
 
     fn eql(a: anytype, b: @TypeOf(a)) bool {
@@ -514,6 +532,30 @@ pub const App = struct {
         self.unsettle();
     }
 
+    /// 配色の一覧だけを出す。設定画面が開いていれば、その中で選ぶ
+    fn chooseScheme(self: *App) void {
+        if (self.settings) |*s| {
+            if (s.trying() != null) {
+                s.endPick();
+                return self.finishScheme();
+            }
+        } else {
+            self.settings = .init(self.gpa, &self.skk.env);
+            self.settings.?.scheme_only = true;
+        }
+        self.settings.?.chooseScheme(self.config);
+        self.unsettle();
+    }
+
+    /// 配色を選ぶためだけに開いたのなら、選び終えたときに閉じる
+    fn finishScheme(self: *App) void {
+        const s = if (self.settings) |*s| s else return;
+        if (!s.scheme_only or s.picking != null) return;
+        // 保存できなかった理由は、画面を閉じても見せる
+        if (s.message.items.len > 0) self.notice("{s}", .{s.message.items});
+        self.closeSettings();
+    }
+
     fn closeSettings(self: *App) void {
         const s = if (self.settings) |*s| s else return;
         if (s.editor) |*editor| if (self.confirming == editor) {
@@ -534,6 +576,7 @@ pub const App = struct {
     }
 
     fn handleSettings(self: *App, s: *Settings, chord: Chord) void {
+        defer self.finishScheme();
         self.dirty = true;
         const keymap = &self.config.keymap;
         if (s.editor) |*editor| {
@@ -563,6 +606,8 @@ pub const App = struct {
     }
 
     fn performSettings(self: *App, s: *Settings, action: Action) void {
+        // 配色の一覧を出し入れすると、タブの枠の大きさが変わる
+        self.unsettle();
         switch (action) {
             .@"settings.close" => if (s.picking != null) s.endPick() else self.closeSettings(),
             .@"settings.up" => s.move(self.config, false),
@@ -578,6 +623,7 @@ pub const App = struct {
     fn settingsEvent(self: *App, event: settings_view.Event) void {
         const s = if (self.settings) |*s| s else return;
         if (event == .none) return;
+        defer self.finishScheme();
         self.unsettle();
         if (event == .close) return self.closeSettings();
         if (event == .update) return self.requestUpdate();
@@ -589,6 +635,7 @@ pub const App = struct {
                 s.picking = at;
                 self.change(s.edit(self.config) catch null);
             },
+            .try_choice => |at| s.picking = at,
             .back => s.endPick(),
             .edit => |row| {
                 s.select(row);
@@ -758,8 +805,8 @@ pub const App = struct {
             .command = &command,
             .env = &env,
             .wake = .{ .func = wake },
-            .fg = self.config.colors.foreground,
-            .bg = self.config.colors.background,
+            .fg = self.colors.foreground,
+            .bg = self.colors.background,
             .skk = &self.skk.env,
         });
         errdefer pane.destroy();
@@ -964,6 +1011,7 @@ pub const App = struct {
         self.settle -|= 1;
         self.dirty = self.settle > 0;
 
+        self.updateColors();
         self.textures.sweep(self.tabs.list.items);
         im.im_new_frame();
         for (self.tabs.list.items) |tab| if (tab.place) |place| {
@@ -1051,7 +1099,7 @@ pub const App = struct {
         if (tab.copy) |*c| if (c.cursor(pane) == null) tab.endCopy();
         const copying: ?*CopyMode = if (tab.copy) |*c| c else null;
         const reverse = pane.vt.modes().reverse;
-        im.im_rect(tab.area.x, tab.area.y, tab.area.x + tab.area.width, tab.area.y + tab.area.height, color(if (reverse) self.config.colors.foreground else self.config.colors.background));
+        im.im_rect(tab.area.x, tab.area.y, tab.area.x + tab.area.width, tab.area.y + tab.area.height, color(if (reverse) self.colors.foreground else self.colors.background));
         const pos = pane.vt.cursor();
         const input = tab.input();
         const base = pane.skk.root.view();
@@ -1074,7 +1122,7 @@ pub const App = struct {
         } else null;
         self.found.clearRetainingCapacity();
         if (copying) |c| c.query.visible(&pane.grid, pane.visibleTop(), pane.grid.size.rows, self.gpa, &self.found) catch {};
-        grid_view.draw(&self.fonts, &self.config.colors, &pane.grid, pane.visibleTop(), x, y, reverse, cursor, pane.selectedRange(), self.found.items, .{
+        grid_view.draw(&self.fonts, &self.colors, &pane.grid, pane.visibleTop(), x, y, reverse, cursor, pane.selectedRange(), self.found.items, .{
             .cache = &self.textures,
             .layer = pane.images.active(&pane.grid),
             .size = pane.grid.size,
@@ -1248,6 +1296,7 @@ pub const App = struct {
         if (action == .@"tab.new") return self.openBeside(null); // タブがなくても使える
         if (action == .@"settings.open") return self.toggleSettings();
         if (action == .@"palette.open") return self.togglePalette();
+        if (action == .@"colors.choose") return self.chooseScheme();
         if (action == .@"app.update") return self.requestUpdate();
         const tab = self.tabs.focused orelse return;
         const pane = tab.pane;

@@ -3,6 +3,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const config_mod = @import("config.zig");
+const schemes = @import("schemes.zig");
 const Config = config_mod.Config;
 const Setting = config_mod.Setting;
 const Value = config_mod.Value;
@@ -37,6 +38,7 @@ pub fn label(setting: Setting) []const u8 {
         .@"padding.top" => "上",
         .@"padding.right" => "右",
         .@"padding.bottom" => "下",
+        .@"colors.scheme" => "配色",
         .@"colors.foreground" => "文字",
         .@"colors.background" => "背景",
         .@"colors.selection" => "選んだ所の背景",
@@ -109,13 +111,26 @@ fn range(setting: Setting) Range {
 /// row の行に出す文字。並びと文字列のほかは空
 pub fn textOf(config: *const Config, row: Row) []const u8 {
     return switch (config.get(row.setting)) {
-        .text => |text| text,
+        .text, .choice => |text| text,
         .list => |items| if (row.item.? < items.len) items[row.item.?] else "",
         else => "",
     };
 }
 
-/// フォントを一覧から選んでいるときの、1行分
+/// 色の項目で、いま使っている色
+pub fn colorOf(config: *const Config, setting: Setting) config_mod.Rgb {
+    const scheme = config.colors.resolve();
+    return switch (setting) {
+        .@"colors.foreground" => scheme.foreground,
+        .@"colors.background" => scheme.background,
+        .@"colors.selection" => scheme.selection,
+        .@"colors.search" => scheme.search,
+        // ANSI の16色は、番号の順に並んでいる
+        else => scheme.ansi[@backingInt(setting) - @backingInt(Setting.@"colors.black")],
+    };
+}
+
+/// フォントか配色を一覧から選んでいるときの、1行分
 pub const Choice = union(enum) {
     /// 空にして、環境に任せる
     default,
@@ -138,6 +153,8 @@ pub const Settings = struct {
     fonts: []const []const u8 = &.{},
     /// フォントの一覧を出していれば、選んでいる行
     picking: ?usize = null,
+    /// 配色を選ぶためだけに開いた。選び終えたら閉じる
+    scheme_only: bool = false,
     /// 下に出す知らせ。空なら操作の説明を出す
     message: std.ArrayList(u8) = .empty,
     /// 変えた後の値
@@ -217,7 +234,7 @@ pub const Settings = struct {
                 .number = std.math.clamp(@round((n + by) * 1000) / 1000, r.min, r.max),
             },
             .choice => |now| choice: {
-                const all = Value.choices;
+                const all = config_mod.choicesOf(setting);
                 for (all, 0..) |name, i| if (std.mem.eql(u8, name, now)) {
                     break :choice .{ .choice = all[(i + if (up) 1 else all.len - 1) % all.len] };
                 };
@@ -230,16 +247,24 @@ pub const Settings = struct {
 
     /// 一覧の先頭に置く、フォントの名前でない行
     fn extraChoices(self: *const Settings) usize {
-        return if (self.selected.setting == .@"font.family") 2 else 1;
+        return switch (self.selected.setting) {
+            .@"colors.scheme" => 0,
+            .@"font.family" => 2,
+            else => 1,
+        };
+    }
+
+    fn names(self: *const Settings) []const []const u8 {
+        return if (self.selected.setting == .@"colors.scheme") config_mod.choicesOf(.@"colors.scheme") else self.fonts;
     }
 
     pub fn choiceCount(self: *const Settings) usize {
-        return self.extraChoices() + self.fonts.len;
+        return self.extraChoices() + self.names().len;
     }
 
     pub fn choiceAt(self: *const Settings, at: usize) Choice {
         const extra = self.extraChoices();
-        if (at >= extra) return .{ .name = self.fonts[at - extra] };
+        if (at >= extra) return .{ .name = self.names()[at - extra] };
         return if (at + 1 == extra) .type_name else .default;
     }
 
@@ -248,10 +273,24 @@ pub const Settings = struct {
         const now = textOf(config, self.selected);
         self.message.clearRetainingCapacity();
         self.reveal = true;
-        self.picking = if (now.len == 0) 0 else self.extraChoices() - 1;
-        for (self.fonts, self.extraChoices()..) |name, i| if (std.ascii.eqlIgnoreCase(name, now)) {
+        self.picking = if (now.len == 0) 0 else self.extraChoices() -| 1;
+        for (self.names(), self.extraChoices()..) |name, i| if (std.ascii.eqlIgnoreCase(name, now)) {
             self.picking = i;
         };
+    }
+
+    /// 一覧で選んでいて、まだ決めていない配色
+    pub fn trying(self: *const Settings) ?schemes.Name {
+        const at = self.picking orelse return null;
+        if (self.selected.setting != .@"colors.scheme") return null;
+        return std.meta.stringToEnum(schemes.Name, self.choiceAt(at).name);
+    }
+
+    /// 配色の一覧を出す
+    pub fn chooseScheme(self: *Settings, config: *const Config) void {
+        self.select(.{ .setting = .@"colors.scheme" });
+        self.active = true;
+        self.startPick(config);
     }
 
     /// 一覧を閉じて、元の行へ戻る
@@ -270,6 +309,10 @@ pub const Settings = struct {
             },
             .name => |name| name,
         };
+        if (self.selected.setting == .@"colors.scheme") {
+            const new: Value = .{ .choice = name };
+            return if (new.eql(config.get(.@"colors.scheme"))) null else .{ .setting = .@"colors.scheme", .value = new };
+        }
         return self.withText(config, name);
     }
 
@@ -279,7 +322,10 @@ pub const Settings = struct {
         if (self.picking) |at| return self.pick(config, at);
         switch (config.get(self.selected.setting)) {
             .boolean => |on| return self.step(config, !on),
-            .choice => return self.step(config, true),
+            .choice => if (self.selected.setting == .@"colors.scheme") {
+                self.startPick(config);
+                return null;
+            } else return self.step(config, true),
             else => {},
         }
         const font = self.selected.setting == .@"font.family" or self.selected.setting == .@"font.fallback";
@@ -294,7 +340,7 @@ pub const Settings = struct {
             .integer => |n| std.fmt.bufPrint(&buf, "{d}", .{n}) catch unreachable,
             // とても大きい数や小さい数は、設定が受け付けない
             .number => |n| std.fmt.bufPrint(&buf, "{d}", .{n}) catch "",
-            .color => |c| std.fmt.bufPrint(&buf, "{s}", .{&config_mod.colorText(c)}) catch unreachable,
+            .color => |c| std.fmt.bufPrint(&buf, "{s}", .{&config_mod.colorText(c orelse colorOf(config, self.selected.setting))}) catch unreachable,
             .text, .list => textOf(config, self.selected),
         };
         if (self.editor != null) return;
@@ -338,7 +384,7 @@ pub const Settings = struct {
                 return null;
             } },
             .text => .{ .text = text },
-            .color => .{ .color = config_mod.parseColor(text) orelse {
+            .color => .{ .color = if (text.len == 0) null else config_mod.parseColor(text) orelse {
                 self.say("#rrggbb の形で書きます（例: #ff8800）", .{});
                 return null;
             } },
@@ -518,6 +564,38 @@ test "フォントを一覧から選ぶ" {
     try Fixture.expectList(try s.edit(&f.config), &.{ "a", "Z" });
 }
 
+test "配色と色" {
+    var f: Fixture = undefined;
+    try f.init("[colors]\nscheme = \"nord\"\nred = \"#010203\"");
+    defer f.deinit();
+    const s = &f.settings;
+    s.select(.{ .setting = .@"colors.scheme" });
+    try testing.expectEqualStrings("one-half-dark", s.step(&f.config, true).?.value.choice);
+    try testing.expectEqual(null, try s.edit(&f.config));
+    try testing.expectEqualStrings("nord", s.choiceAt(s.picking.?).name);
+    // 動くだけなら試すだけで、やめれば元のまま
+    try testing.expectEqual(schemes.Name.nord, s.trying().?);
+    s.move(&f.config, true);
+    try testing.expectEqual(schemes.Name.@"one-half-dark", s.trying().?);
+    s.endPick();
+    try testing.expectEqual(null, s.trying());
+    s.select(.{ .setting = .@"font.size" });
+    s.chooseScheme(&f.config);
+    try testing.expectEqual(schemes.Name.nord, s.trying().?);
+    s.endPick();
+    _ = try s.edit(&f.config);
+    s.picking = s.choiceCount() - 1;
+    try testing.expectEqualStrings("solarized-light", (try s.edit(&f.config)).?.value.choice);
+    try testing.expectEqual(null, s.picking);
+
+    const nord = f.config.colors.resolve();
+    try testing.expectEqual(config_mod.Rgb{ 1, 2, 3 }, colorOf(&f.config, .@"colors.red"));
+    try testing.expectEqual(nord.ansi[15], colorOf(&f.config, .@"colors.bright_white"));
+    // 空にすると、配色のままに戻る
+    try testing.expectEqual(null, (try f.enter(.{ .setting = .@"colors.red" }, "")).?.value.color);
+    try testing.expectEqual(null, try f.enter(.{ .setting = .@"colors.blue" }, ""));
+}
+
 test "文字と数の入力" {
     var f: Fixture = undefined;
     try f.init("[terminal]\nshell = \"a\\nb\"\n[font]\nfallback = [\"a\", \"b\"]");
@@ -526,7 +604,7 @@ test "文字と数の入力" {
     try testing.expectEqualStrings("漢字", (try f.enter(.{ .setting = .@"font.family" }, "漢字")).?.value.text);
     try testing.expectEqual(null, try f.enter(.{ .setting = .@"font.family" }, ""));
     try testing.expectEqual(20.5, (try f.enter(.{ .setting = .@"font.size" }, "20.5")).?.value.number);
-    try testing.expectEqual([3]u8{ 0xFF, 0x88, 0 }, (try f.enter(.{ .setting = .@"colors.red" }, "#ff8800")).?.value.color);
+    try testing.expectEqual(@as(?config_mod.Rgb, .{ 0xFF, 0x88, 0 }), (try f.enter(.{ .setting = .@"colors.red" }, "#ff8800")).?.value.color);
     try testing.expectEqual(null, try f.enter(.{ .setting = .@"colors.red" }, "ff8800"));
     try testing.expect(s.editor != null and s.message.items.len > 0);
     // 読めない数なら、欄を残す

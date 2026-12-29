@@ -15,6 +15,7 @@ const Chord = @import("keymap.zig").Chord;
 const Binding = @import("keymap.zig").Binding;
 const Action = @import("action.zig").Action;
 const romaji = @import("../skk/romaji.zig");
+const schemes = @import("schemes.zig");
 
 /// エディタの言語サーバーが読む JSON Schema。`config_doc.zig` が作る
 pub const schema_url = "https://ousttrue.github.io/oretty/config.schema.json";
@@ -43,44 +44,47 @@ pub const Padding = struct {
     pub const max = 500;
 };
 
-/// TOML では `"#rrggbb"`
-pub const Rgb = [3]u8;
+pub const Rgb = schemes.Rgb;
 
+/// 色は TOML では `"#rrggbb"`。null は空文字列で、scheme の色を使う
 pub const Colors = struct {
-    foreground: Rgb = .{ 0xD8, 0xD8, 0xD8 },
-    background: Rgb = .{ 0x18, 0x18, 0x18 },
-    /// 選んだ所と、検索で見つけた所の背景
-    selection: Rgb = .{ 0x2F, 0x4F, 0x7F },
-    search: Rgb = .{ 0x5C, 0x48, 0x10 },
+    scheme: schemes.Name = .oretty,
+    foreground: ?Rgb = null,
+    background: ?Rgb = null,
+    selection: ?Rgb = null,
+    search: ?Rgb = null,
     // ここから16個は ANSI の番号の順
-    black: Rgb = .{ 0x20, 0x20, 0x20 },
-    red: Rgb = .{ 0xD0, 0x5A, 0x5A },
-    green: Rgb = .{ 0x7F, 0xB3, 0x5A },
-    yellow: Rgb = .{ 0xD2, 0xA5, 0x4C },
-    blue: Rgb = .{ 0x5F, 0x92, 0xD6 },
-    magenta: Rgb = .{ 0xB0, 0x78, 0xC8 },
-    cyan: Rgb = .{ 0x4F, 0xAF, 0xB0 },
-    white: Rgb = .{ 0xC8, 0xC8, 0xC8 },
-    bright_black: Rgb = .{ 0x70, 0x70, 0x70 },
-    bright_red: Rgb = .{ 0xF0, 0x80, 0x80 },
-    bright_green: Rgb = .{ 0xA0, 0xD8, 0x78 },
-    bright_yellow: Rgb = .{ 0xF0, 0xCA, 0x70 },
-    bright_blue: Rgb = .{ 0x88, 0xB4, 0xF4 },
-    bright_magenta: Rgb = .{ 0xD0, 0x9C, 0xE8 },
-    bright_cyan: Rgb = .{ 0x78, 0xD4, 0xD4 },
-    bright_white: Rgb = .{ 0xFF, 0xFF, 0xFF },
+    black: ?Rgb = null,
+    red: ?Rgb = null,
+    green: ?Rgb = null,
+    yellow: ?Rgb = null,
+    blue: ?Rgb = null,
+    magenta: ?Rgb = null,
+    cyan: ?Rgb = null,
+    white: ?Rgb = null,
+    bright_black: ?Rgb = null,
+    bright_red: ?Rgb = null,
+    bright_green: ?Rgb = null,
+    bright_yellow: ?Rgb = null,
+    bright_blue: ?Rgb = null,
+    bright_magenta: ?Rgb = null,
+    bright_cyan: ?Rgb = null,
+    bright_white: ?Rgb = null,
 
-    /// xterm の256色。0 から 15 は設定の色
-    pub fn indexed(self: *const Colors, n: u8) Rgb {
-        if (n < 16) {
-            const first = comptime std.meta.fieldIndex(Colors, "black").?;
-            inline for (comptime std.meta.fieldNames(Colors)[first..][0..16], 0..) |name, i| if (n == i) return @field(self, name);
-            unreachable;
+    const ansi_names = blk: {
+        const all = std.meta.fieldNames(Colors);
+        break :blk all[all.len - 16 ..][0..16];
+    };
+
+    /// 実際に使う色
+    pub fn resolve(self: *const Colors) schemes.Scheme {
+        var out = schemes.get(self.scheme);
+        inline for (.{ "foreground", "background", "selection", "search" }) |name| {
+            if (@field(self, name)) |c| @field(out, name) = c;
         }
-        if (n >= 232) return @splat(8 + (n - 232) * 10);
-        const i = n - 16;
-        var out: Rgb = undefined;
-        for (&out, [_]u8{ i / 36, i / 6 % 6, i % 6 }) |*c, level| c.* = if (level == 0) 0 else 55 + level * 40;
+        inline for (ansi_names, &out.ansi) |name, *slot| if (@field(self, name)) |c| {
+            slot.* = c;
+        };
         return out;
     }
 };
@@ -227,7 +231,7 @@ pub const Config = struct {
                 const tag = @tagName(comptime std.meta.activeTag(valueOf(@as(@TypeOf(field.*), defaultField(s)))));
                 if (!std.mem.eql(u8, @tagName(value), tag)) return;
                 const new = @field(value, tag);
-                field.* = if (@TypeOf(field.*) == Kutouten) std.meta.stringToEnum(Kutouten, new) orelse return else new;
+                field.* = if (@typeInfo(@TypeOf(field.*)) == .@"enum") std.meta.stringToEnum(@TypeOf(field.*), new) orelse return else new;
             },
         }
     }
@@ -467,6 +471,15 @@ pub fn defaultOf(setting: Setting) Value {
     }
 }
 
+/// 選択肢の項目で選べるもの。ほかの項目なら空
+pub fn choicesOf(setting: Setting) []const []const u8 {
+    return switch (setting) {
+        .@"skk.kutouten" => std.meta.fieldNames(Kutouten),
+        .@"colors.scheme" => std.meta.fieldNames(schemes.Name),
+        else => &.{},
+    };
+}
+
 /// 設定の値。文字列は持ち主の設定が持つ
 pub const Value = union(enum) {
     boolean: bool,
@@ -474,11 +487,10 @@ pub const Value = union(enum) {
     number: f64,
     text: []const u8,
     list: []const []const u8,
-    color: Rgb,
-    /// `choices` のどれか
+    /// null なら配色のまま
+    color: ?Rgb,
+    /// `choicesOf` のどれか
     choice: []const u8,
-
-    pub const choices = std.meta.fieldNames(Kutouten);
 
     pub fn eql(a: Value, b: Value) bool {
         if (std.meta.activeTag(a) != b) return false;
@@ -488,7 +500,7 @@ pub const Value = union(enum) {
             .list => |x| x.len == b.list.len and for (x, b.list) |i, j| {
                 if (!std.mem.eql(u8, i, j)) break false;
             } else true,
-            .color => |x| std.mem.eql(u8, &x, &b.color),
+            .color => |x| std.meta.eql(x, b.color),
             inline .boolean, .integer, .number => |x, tag| x == @field(b, @tagName(tag)),
         };
     }
@@ -608,7 +620,11 @@ fn readValue(arena: Allocator, comptime T: type, value: toml.Value) Allocator.Er
             else => null,
         },
         []const u8 => return if (value.data == .string) try arena.dupe(u8, value.data.string) else null,
-        Rgb => return if (value.data == .string) parseColor(value.data.string) else null,
+        ?Rgb => {
+            if (value.data != .string) return null;
+            if (value.data.string.len == 0) return @as(?Rgb, null);
+            return parseColor(value.data.string) orelse return null;
+        },
         []const []const u8 => {
             if (value.data != .array) return null;
             const items = value.data.array.items.items;
@@ -626,7 +642,7 @@ fn readValue(arena: Allocator, comptime T: type, value: toml.Value) Allocator.Er
             };
             return out;
         },
-        Kutouten => return if (value.data == .string) std.meta.stringToEnum(T, value.data.string) else null,
+        Kutouten, schemes.Name => return if (value.data == .string) std.meta.stringToEnum(T, value.data.string) else null,
         else => @compileError("設定に使えない型です: " ++ @typeName(T)),
     }
 }
@@ -637,10 +653,10 @@ fn expectedForm(comptime T: type) []const u8 {
         u32 => " 0 以上の整数",
         f64 => "数",
         []const u8 => "文字列",
-        Rgb => " \"#rrggbb\" の形",
+        ?Rgb => " \"#rrggbb\" の形",
         []const []const u8 => "文字列の配列",
         []const Romaji => "、値が文字列のテーブル",
-        Kutouten => blk: {
+        Kutouten, schemes.Name => blk: {
             var text: []const u8 = "";
             for (std.meta.fieldNames(T)) |name| text = text ++ " \"" ++ name ++ "\"";
             break :blk text ++ " のどれか";
@@ -673,9 +689,9 @@ fn valueOf(value: anytype) Value {
         u32 => .{ .integer = value },
         f64 => .{ .number = value },
         []const u8 => .{ .text = value },
-        Rgb => .{ .color = value },
+        ?Rgb => .{ .color = value },
         []const []const u8 => .{ .list = value },
-        Kutouten => .{ .choice = @tagName(value) },
+        Kutouten, schemes.Name => .{ .choice = @tagName(value) },
         else => |T| @compileError("設定に使えない型です: " ++ @typeName(T)),
     };
 }
@@ -690,7 +706,7 @@ pub fn writeValue(writer: *Writer, value: Value) Writer.Error!void {
             if (n == @trunc(n)) try writer.writeAll(".0");
         },
         .text, .choice => |text| try toml.writeString(writer, text),
-        .color => |c| try writer.print("\"{s}\"", .{&colorText(c)}),
+        .color => |color| if (color) |c| try writer.print("\"{s}\"", .{&colorText(c)}) else try writer.writeAll("\"\""),
         .list => |items| {
             try writer.writeByte('[');
             for (items, 0..) |item, i| {
@@ -913,7 +929,7 @@ test "誤りがあれば設定を返さず、行番号を示す" {
     try expectProblem(2, "[font]\nline_height = 0.4");
     try expectProblem(2, "[font]\nline_height = nan");
     try expectProblem(3, "[padding]\nleft = 0\nbottom = 501");
-    for ([_][]const u8{ "ff0000", "#ff000", "#ff00000", "#+f0000", "#ff_000", "red", "" }) |bad| {
+    for ([_][]const u8{ "ff0000", "#ff000", "#ff00000", "#+f0000", "#ff_000", "red" }) |bad| {
         var buf: [64]u8 = undefined;
         try expectProblem(2, try std.fmt.bufPrint(&buf, "[colors]\nred = \"{s}\"", .{bad}));
     }
@@ -985,15 +1001,20 @@ test "書き出した設定を読み直すと同じになる" {
 test "色は番号の順に並ぶ" {
     var config = try expectLoad("[colors]\nred = \"#FF0010\"\nbright_white = \"#fdf6e3\"", 0);
     defer config.deinit();
-    const c = &config.colors;
-    try testing.expectEqual(Rgb{ 0xFF, 0x00, 0x10 }, c.indexed(1));
-    try testing.expectEqual(c.black, c.indexed(0));
-    try testing.expectEqual(c.white, c.indexed(7));
-    try testing.expectEqual(c.bright_black, c.indexed(8));
-    try testing.expectEqual(Rgb{ 0xFD, 0xF6, 0xE3 }, c.indexed(15));
-    try testing.expectEqual(Rgb{ 0, 0, 0 }, c.indexed(16));
-    try testing.expectEqual(Rgb{ 255, 135, 0 }, c.indexed(208));
-    try testing.expectEqual(Rgb{ 238, 238, 238 }, c.indexed(255));
+    var c = config.colors.resolve();
+    try testing.expectEqual(Rgb{ 0xFF, 0x00, 0x10 }, c.ansi[1]);
+    try testing.expectEqual(Rgb{ 0xFD, 0xF6, 0xE3 }, c.ansi[15]);
+    try testing.expectEqual(schemes.get(.oretty).ansi[7], c.ansi[7]);
+
+    var other = try expectLoad("[colors]\nscheme = \"nord\"\nbackground = \"#000001\"\nbright_black = \"#010203\"\nred = \"\"", 0);
+    defer other.deinit();
+    c = other.colors.resolve();
+    const nord = schemes.get(.nord);
+    try testing.expectEqual(Rgb{ 0, 0, 1 }, c.background);
+    try testing.expectEqual(nord.foreground, c.foreground);
+    try testing.expectEqual(nord.ansi[1], c.ansi[1]);
+    try testing.expectEqual(Rgb{ 1, 2, 3 }, c.ansi[8]);
+    try expectProblem(2, "[colors]\nscheme = \"Nord\"");
 }
 
 test "ファイルから読む" {
@@ -1126,7 +1147,7 @@ test "どの項目も、書き換えて元に戻せる" {
             .text => .{ .text = "QZ" },
             .color => .{ .color = .{ 0x01, 0xAB, 0xFF } },
             .list => .{ .list = &.{ "a", "b" } },
-            .choice => .{ .choice = "en-jp" },
+            .choice => .{ .choice = if (setting == .@"colors.scheme") "nord" else "en-jp" },
         };
         var problems: Problems = .init(testing.allocator);
         defer problems.deinit();

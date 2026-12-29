@@ -67,6 +67,7 @@ SKK の辞書がなければ、取ってくるためのコマンドが表示さ�
 | 分割した枠の間を移る | `Ctrl+Shift+矢印` |
 | コピーモード（tmux の vi 風。`Space` で選択、`V` で行、`v` で矩形、`Enter` でコピー、`q` で出る） | `Ctrl+Shift+X` |
 | 画面と履歴を検索（`Enter` の後は `n` / `N` で次へ） | `Ctrl+Shift+F` |
+| URL を開く（コピーモードでは `u`） | `Ctrl+クリック`。アプリが付けたリンクはクリックだけ |
 | 文字を大きく / 小さく | `Ctrl+=` / `Ctrl+-` |
 | 履歴をさかのぼる / 進む | `Shift+PageUp` / `Shift+PageDown` |
 

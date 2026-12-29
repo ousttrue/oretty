@@ -90,6 +90,7 @@ const Screen = struct {
             .clear_scrollback => self.scrolled_out = 0,
             .pen => |p| self.pen = p,
             .bell => self.bells += 1,
+            .link => {},
             .prop => |p| switch (p) {
                 .alt_screen => |on| self.alt = on,
                 .title => |t| {

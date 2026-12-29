@@ -279,6 +279,7 @@ void im_swatch(uint32_t color, float width) {
     list->AddRect(pos, end, ImGui::GetColorU32(ImGuiCol_Border));
 }
 
+void im_hand(void) { ImGui::SetMouseCursor(ImGuiMouseCursor_Hand); }
 void im_draw_front(void) { target = ImGui::GetForegroundDrawList(); }
 
 void im_rect(float x0, float y0, float x1, float y1, uint32_t color) {

@@ -13,6 +13,7 @@ pub const Line = line_mod.Line;
 const Row = line_mod.Row;
 const reflow_mod = @import("reflow.zig");
 const Flow = reflow_mod.Flow;
+const Links = @import("links.zig").Links;
 
 /// line は行の通し番号
 pub const Place = struct {
@@ -71,6 +72,7 @@ pub const Grid = struct {
     max_history: usize,
     pen: core.Pen = .{},
     marks: std.ArrayList(Mark) = .empty,
+    links: Links = .{},
     /// 直前の通知で並べ直したときの、通常画面の行の移り先
     moved: std.ArrayList(reflow_mod.Piece) = .empty,
     /// 並べ直した行より下の、空の行の移り先
@@ -93,6 +95,7 @@ pub const Grid = struct {
         self.clearHistory();
         self.history.deinit(self.gpa);
         self.marks.deinit(self.gpa);
+        self.links.deinit(self.gpa);
         self.moved.deinit(self.gpa);
         self.* = undefined;
     }
@@ -121,9 +124,28 @@ pub const Grid = struct {
                 else => return,
             },
             .resize => |r| self.resize(r.size, r.up_primary, r.up_alternate, r.cursor),
+            .link => |l| {
+                l.id.* = self.linkId(l.url);
+                return;
+            },
             .bell, .reply, .clipboard => return,
         }
         self.revision +%= 1;
+    }
+
+    /// 覚えられなければ 0
+    fn linkId(self: *Grid, url: []const u8) u16 {
+        if (self.links.find(url)) |id| return id;
+        if (self.links.crowded()) {
+            var used: Links.Used = .empty;
+            used.set(self.pen.link);
+            for ([_]*const Screen{ &self.primary, &self.alternate }) |screen| for (screen.rows) |*row| {
+                for (row.styles.items) |pen| used.set(pen.link);
+            };
+            for (0..self.history.len) |i| for (self.history.at(i).styles) |pen| used.set(pen.link);
+            self.links.sweep(self.gpa, &used);
+        }
+        return self.links.add(self.gpa, url) catch 0;
     }
 
     fn active(self: *Grid) *Screen {

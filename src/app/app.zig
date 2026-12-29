@@ -22,6 +22,7 @@ const wayland = builtin.os.tag == .linux;
 const font_file = @import("../font/font_file.zig");
 const bitmap_glyphs = @import("../font/bitmap_glyphs.zig");
 const mouse_encoder = @import("../vt/mouse_encoder.zig");
+const url_mod = @import("url.zig");
 const Place = @import("../vt/grid.zig").Place;
 const config_mod = @import("config.zig");
 const Problems = @import("problems.zig").Problems;
@@ -139,6 +140,12 @@ pub const App = struct {
     mouse: [2]f64 = .{ 0, 0 },
     /// 押したままのボタンを受けているタブ
     mouse_tab: ?*Tab = null,
+    /// マウスがウィンドウの中にある
+    mouse_inside: bool = false,
+    /// 前に描いたとき、URL を指していた
+    pointing: bool = false,
+    /// アプリが付けたリンクの上で押した。引かずに離せば開く
+    link_pressed: bool = false,
     /// 左ボタンで選んでいる最中か
     selecting: bool = false,
     clicks: u8 = 0,
@@ -1169,9 +1176,16 @@ pub const App = struct {
             .focused = active,
             .color = if (pane.skk.root.enabled) skk_view.cursorColor(&base) else null,
         } else null;
+        const pointed = self.pointedUrl(tab);
+        defer if (pointed) |p| self.gpa.free(p.url);
+        if (pointed != null) im.im_hand();
+        if (tab == self.inside() and (pointed != null) != self.pointing) {
+            self.pointing = pointed != null;
+            self.unsettle(); // マウスの形は、次の回に変わる
+        }
         self.found.clearRetainingCapacity();
         if (copying) |c| c.query.visible(&pane.grid, pane.visibleTop(), pane.grid.size.rows, self.gpa, &self.found) catch {};
-        grid_view.draw(&self.fonts, &self.colors, &pane.grid, pane.visibleTop(), x, y, reverse, cursor, pane.selectedRange(), self.found.items, .{
+        grid_view.draw(&self.fonts, &self.colors, &pane.grid, pane.visibleTop(), x, y, reverse, cursor, pane.selectedRange(), self.found.items, if (pointed) |p| .{ .range = p.range, .link = p.link } else null, .{
             .cache = &self.textures,
             .layer = pane.images.active(&pane.grid),
             .size = pane.grid.size,
@@ -1207,6 +1221,14 @@ pub const App = struct {
         });
         if (copying) |c| tab.copy_buttons = copy_view.draw(&self.fonts, pane, c, tab.area, row);
         if (copying != null or pane.top != null) copy_view.drawScrollbar(pane, tab.area, copying != null);
+        if (pointed) |p| {
+            // 見た目と違う所へ飛ばすリンクがあるので、行き先を見せる
+            const url_row: f32 = if (self.pointer(tab).cell.row == last) 0 else @floatFromInt(last);
+            const url_y = y + url_row * self.fonts.cell_height;
+            const right = @min(x + @as(f32, @floatFromInt(p.url.len + 2)) * self.fonts.cell_width, tab.area.x + tab.area.width);
+            im.im_rect(x, url_y, right, url_y + self.fonts.cell_height, 0xFF403020);
+            self.fonts.drawText(p.url, x + self.fonts.cell_width, url_y, right, 0xFFF0F0F0);
+        }
         return state;
     }
 
@@ -1400,6 +1422,12 @@ pub const App = struct {
                 } else if (tab.copy) |*c| switch (c.perform(pane, action)) {
                     .stay => {},
                     .copy => self.finishCopy(tab),
+                    .open_url => if (url_mod.at(&pane.grid, self.gpa, c.cursor(pane).?)) |found| {
+                        defer self.gpa.free(found.url);
+                        self.openUrl(found.url);
+                    } else {
+                        c.notice = .no_url;
+                    },
                     .close => tab.endCopy(),
                 };
                 self.dirty = true;
@@ -1493,6 +1521,31 @@ pub const App = struct {
         };
     }
 
+    /// 指している URL。受け取った側が解放する。アプリが付けたリンクは指すだけ、そのまま書かれた URL は Ctrl も要る。
+    /// コピーモードでは、押すとカーソルが動くので、どちらにも Ctrl が要る。
+    /// アプリがマウスを使っているときは、ほかの操作と同じく Shift も要る
+    fn pointedUrl(self: *App, tab: *Tab) ?url_mod.Found {
+        if (!self.mouse_inside or self.selecting or self.palette != null or self.confirming != null or self.asking_update) return null;
+        const mods = glfw.currentMods(self.window);
+        if (tab != self.inside()) return null;
+        if (!mods.ctrl and (tab.copy != null or !self.overLink(tab))) return null;
+        if (!mods.shift and tab.copy == null and tab.pane.vt.modes().mouse != .none) return null;
+        const at = self.pointer(tab);
+        return if (at.outside == 0) url_mod.at(&tab.pane.grid, self.gpa, at.place) else null;
+    }
+
+    /// アプリが付けたリンクの上にいる
+    fn overLink(self: *App, tab: *const Tab) bool {
+        const at = self.pointer(tab);
+        const line = tab.pane.grid.line(at.place.line) orelse return false;
+        return at.outside == 0 and line.get(at.place.col).pen.link != 0;
+    }
+
+    fn openUrl(self: *App, url: []const u8) void {
+        url_mod.open(self.gpa, self.io, url) catch |err| self.notice("URL を開けません: {s}: {s}", .{ url, @errorName(err) });
+        self.dirty = true;
+    }
+
     fn button(self: *App, which: mouse_encoder.Button, pressed: bool, mods: @import("keymap.zig").Mods) void {
         const tab = self.underMouse() orelse return;
         const pane = tab.pane;
@@ -1510,7 +1563,15 @@ pub const App = struct {
                 _ = pane.reportMouse(event);
                 pane.reported = .none;
             }
-            if (which == .left) self.selecting = false;
+            if (which == .left) {
+                self.selecting = false;
+                const clicked = self.link_pressed and self.drag_place == null and std.meta.eql(at.place, self.click_place);
+                self.link_pressed = false;
+                if (clicked) if (self.pointedUrl(tab)) |found| {
+                    defer self.gpa.free(found.url);
+                    self.openUrl(found.url);
+                };
+            }
             if (!self.selecting and pane.reported == .none) self.mouse_tab = null;
             return;
         }
@@ -1521,6 +1582,10 @@ pub const App = struct {
             if (buttons.kind.contains(x, y)) return c.cycle(pane);
             if (buttons.copy.contains(x, y)) return self.finishCopy(tab);
             if (buttons.cancel.contains(x, y)) return tab.endCopy();
+        };
+        if (which == .left and glfw.currentMods(self.window).ctrl) if (self.pointedUrl(tab)) |found| {
+            defer self.gpa.free(found.url);
+            return self.openUrl(found.url);
         };
         // Shift を押していれば、アプリがマウスを使っていても文字を選べる
         if (!mods.shift and !self.selecting and tab.copy == null and pane.reportMouse(event)) {
@@ -1540,7 +1605,10 @@ pub const App = struct {
         self.drag_place = null;
         if (self.clicks == 1) {
             // 普段なら、引き始めるまで選ばない
-            const c = if (tab.copy) |*c| c else return;
+            const c = if (tab.copy) |*c| c else {
+                self.link_pressed = self.overLink(tab);
+                return;
+            };
             c.setSelect(pane, .none);
             return c.moveTo(pane, here);
         }
@@ -1575,8 +1643,10 @@ pub const App = struct {
     }
 
     fn onKey(window: *glfw.Window, key: c_int, scancode: c_int, action: c_int, mods: c_int) callconv(.c) void {
-        if (action == glfw.release) return;
         const self = from(window);
+        // Ctrl と Shift で、URL の見せ方が変わる
+        if (key >= 340 and key <= 345) self.dirty = true;
+        if (action == glfw.release) return;
         self.router.key(self.gpa, glfw.keyOf(key, scancode, mods), glfw.modsOf(mods));
     }
 
@@ -1587,6 +1657,7 @@ pub const App = struct {
 
     fn onEnter(window: *glfw.Window, entered: c_int) callconv(.c) void {
         im.im_mouse_enter(window, entered);
+        from(window).mouse_inside = entered != 0;
         from(window).unsettle();
     }
 
@@ -1615,6 +1686,8 @@ pub const App = struct {
         self.mouse = .{ x, y };
         const px, const py = self.mousePixel();
         im.im_mouse_pos(window, px, py);
+        self.mouse_inside = true;
+        if (self.pointing or glfw.currentMods(window).ctrl or (if (self.inside()) |tab| self.overLink(tab) else false)) self.dirty = true;
         // 1つのタブの上で動く間は、ImGui の表示は変わらない
         if (before == null or before != self.inside() or im.im_mouse_taken()) self.unsettle();
         const tab = self.underMouse() orelse return;

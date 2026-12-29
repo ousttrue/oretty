@@ -40,6 +40,8 @@ pub const Pen = struct {
     overline: bool = false,
     /// selective の消去で残る（DECSCA）
     protected: bool = false,
+    /// 開けるリンク（links.zig）の番号。0 はなし
+    link: u16 = 0,
 };
 
 pub const CursorShape = enum { block, underline, bar };
@@ -88,6 +90,8 @@ pub const Event = union(enum) {
     reply: []const u8,
     /// クリップボードに入れてほしい文字。Base64 のまま届き、正しいとは限らない
     clipboard: []const u8,
+    /// この後の文字に付けるリンク。届くのは開いてよい URL だけ。画面を持つ側が、番号を id に書く
+    link: struct { url: []const u8, id: *u16 },
     /// 大きさを変える。行を減らすときは、先に各画面を up 行だけ上へ送る。
     /// 通常画面は、代わりに中身を並べ直し、移った位置を cursor に書いてもよい
     resize: struct { size: Size, up_primary: u16, up_alternate: u16, cursor: *Reflowed },

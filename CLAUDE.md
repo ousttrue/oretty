@@ -86,11 +86,11 @@ src/
                       tabs.zig（タブの一覧、移動先の選び方、配置の保存）, input_router, action, keymap, default_keys.toml,
                       config, schemes.zig（選べる配色）, toml, problems, watcher.zig（設定ファイルの変化を知る）,
                       palette.zig（コマンドパレットの中身）, settings.zig（設定画面の中身）, update.zig（最新のビルドへの入れ替え）,
-                      window_size.zig（ウィンドウの大きさの保存）, copy_mode.zig（コピーモード）, search.zig（文字を探す）, console.zig（コマンドとしての出力）, setup.zig（`--init`）, xdg_entry.zig（`--xdg-entry`）, skk.zig（キーの受け渡し、辞書の読み込みと保存）,
+                      window_size.zig（ウィンドウの大きさの保存）, copy_mode.zig（コピーモード）, search.zig（文字を探す）, url.zig（URL を見つけて開く）, console.zig（コマンドとしての出力）, setup.zig（`--init`）, xdg_entry.zig（`--xdg-entry`）, skk.zig（キーの受け渡し、辞書の読み込みと保存）,
                       clock.zig（今日の日付）, composer.zig（SKK と1行入力を重ねる。辞書登録もここ）, line_edit.zig（欄の中身）
   pty/                pty.zig（待ち行列とスレッド）, command.zig（シェルと環境変数）, posix.zig, conpty.zig
   vt/                 core.zig（境界）, parser.zig, state.zig, width.zig, width_table.zig（生成物）, splitter.zig, grid.zig,
-                      line.zig（1行分のセル）, reflow.zig（幅に合わせた並べ直し）, key_encoder.zig, mouse_encoder.zig
+                      line.zig（1行分のセル）, links.zig（リンクの行き先）, reflow.zig（幅に合わせた並べ直し）, key_encoder.zig, mouse_encoder.zig
   font/               font_file.zig（寸法の読み取り）, color_glyphs.zig（絵文字の色と重ね順）, bitmap_glyphs.zig（絵文字の絵）, locate_linux.zig, locate_windows.zig,
                       installed.zig（選べるフォントの一覧）
   gfx/                images.zig（ペイン1つ分の画像。文字との順序をそろえる）, kitty.zig（命令の解釈）, png.zig,
@@ -198,6 +198,8 @@ pub const Event = union(enum) {
     prop: Prop,        // タイトル、カーソル形状、代替画面など
     bell,
     reply: []const u8, // PTY へ返す
+    clipboard: []const u8, // Base64 のまま
+    link: struct { url: []const u8, id: *u16 }, // 番号は Grid が書く
     resize: struct { size: Size, up_primary: u16, up_alternate: u16, cursor: *Reflowed }, // 縮める前に上へ送る行数と、並べ直した後のカーソル
 };
 ```
@@ -590,6 +592,7 @@ jisx0201 = false
 | コピーして出る（選択がなければ出るだけ） | `Enter` `y` |
 | 古いほうへ / 新しいほうへ検索 | `?` / `/` |
 | 同じ向きの次 / 逆向きの次 | `n` / `N` |
+| カーソルの所の URL を開く | `u` |
 | 選択を外す、出る / すぐ出る | `Esc` `Ctrl+[` `Ctrl+G` / `q` |
 
 ### 検索
@@ -609,6 +612,24 @@ jisx0201 = false
 - アプリがマウスを使っているときは、操作をアプリへ送る。**Shift を押しながらなら、oretty の選択とスクロールになる**。
 - 選択の端は Grid の `Mark` で持つ。
 - ボタンの割り当ては、今は変えられない。
+
+### URL
+
+下線と行き先が出ているときにクリックすると、既定のブラウザーで開く。コピーモードでは `u` で、カーソルの所の URL を開く。
+
+| | 下線が出て、開けるとき |
+|---|---|
+| アプリが文字に付けたリンク（OSC 8） | マウスを重ねる |
+| そのまま書かれた URL | `Ctrl` を押しながらマウスを重ねる |
+
+- そのまま書かれた URL は、指したときに探す（`url.zig`）。
+- OSC 8 のリンクは、引かずに離したときに開く。引けば、普段どおり選択になる。コピーモードでは押すとカーソルが動くので、OSC 8 にも `Ctrl` が要る。
+- **開くのは `http://` と `https://` だけ**。端末の出力は信用できないので、`file:` やアプリを起動する種類のリンクは、ただの文字として扱う。空白、引用符、全角の文字などを含むものも開かない（`links.openable`）。
+- 見た目と違う所へ飛ばすリンクがあるので、開く前に行き先を一番下の行に出す。指しているのが一番下の行なら、一番上に出す。
+- URL の後ろの句読点と、対になっていない括弧は含めない。全角の文字で終わる。折り返した行はつなぐ。アプリが自分で改行した URL はつながらない。
+- リンクは文字の属性（`Pen.link`）に番号で持ち、行き先は Grid の `links` に置く。使わなくなった番号は、溜まったときに画面と履歴を調べて捨てる。同じ行き先は同じ番号になり、一緒に下線が付く。
+- アプリがマウスを使っているときは、どちらにも `Shift` を足す。
+- Windows は `ShellExecuteW`、Linux は `xdg-open` を使う。
 
 ### 規則
 

@@ -420,8 +420,11 @@ const Look = struct {
     }
 };
 
+/// マウスが指している URL。下線を引く
+pub const Hover = struct { range: ?selection.Range, link: u16 };
+
 /// top は一番上に見せる行の番号
-pub fn draw(fonts: *Fonts, colors: *const Colors, grid: *const Grid, top: u64, x: f32, y: f32, reverse: bool, cursor: ?Cursor, selected: ?selection.Range, found: []const selection.Range, images: ImageView) void {
+pub fn draw(fonts: *Fonts, colors: *const Colors, grid: *const Grid, top: u64, x: f32, y: f32, reverse: bool, cursor: ?Cursor, selected: ?selection.Range, found: []const selection.Range, hover: ?Hover, images: ImageView) void {
     const cw = fonts.cell_width;
     const ch = fonts.cell_height;
     images.draw(.behind_background);
@@ -456,6 +459,7 @@ pub fn draw(fonts: *Fonts, colors: *const Colors, grid: *const Grid, top: u64, x
         const line = grid.line(number) orelse continue;
         const y0 = y + @as(f32, @floatFromInt(row)) * ch;
         const chosen = if (selected) |r| selection.columns(grid, r, number) else null;
+        const pointed = if (hover) |h| if (h.range) |r| selection.columns(grid, r, number) else null else null;
         for (0..grid.size.cols) |col| {
             const view = line.get(col);
             if (view.width == 0) continue;
@@ -489,7 +493,10 @@ pub fn draw(fonts: *Fonts, colors: *const Colors, grid: *const Grid, top: u64, x
                     .bar => im.im_rect(x0, y0, x0 + 2, y0 + ch, c),
                 }
             };
-            drawDecoration(fonts, colors, view.pen, x0, y0, cells * cw, color);
+            var pen = view.pen;
+            const linked = if (hover) |h| h.link != 0 and pen.link == h.link else false;
+            if (linked or (if (pointed) |c| col >= c.from and col < c.to else false)) pen.underline = .single;
+            drawDecoration(fonts, colors, pen, x0, y0, cells * cw, color);
             // 画像の目印は、画像がなくても空白に見せる
             if (view.char <= ' ' or view.pen.conceal or view.char == core.image_placeholder) continue;
             var rest = view.rest;

@@ -184,6 +184,7 @@
 "/" = "copy_mode.search_forward"
 "n" = "copy_mode.search_next"
 "N" = "copy_mode.search_previous"
+"u" = "copy_mode.open_url"
 "escape" = "copy_mode.cancel"
 "ctrl+[" = "copy_mode.cancel"
 "ctrl+g" = "copy_mode.cancel"

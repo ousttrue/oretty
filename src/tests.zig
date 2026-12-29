@@ -23,6 +23,8 @@ test {
     _ = @import("app/tabs.zig");
     _ = @import("app/toml.zig");
     _ = @import("app/update.zig");
+    _ = @import("app/url.zig");
+    _ = @import("vt/links.zig");
     _ = @import("app/watcher.zig");
     _ = @import("font/bitmap_glyphs.zig");
     _ = @import("font/color_glyphs.zig");

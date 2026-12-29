@@ -99,6 +99,8 @@ bool im_choice(const char *name, bool on);
 void im_swatch(uint32_t color, float width);
 bool im_field(const char *text, size_t size, uint32_t color, float width, bool plain, im_area *out);
 
+// 次の回まで、マウスの形を手にする
+void im_hand(void);
 // 描く先を、すべてのタブより手前にする
 void im_draw_front(void);
 // 色は 0xAABBGGRR

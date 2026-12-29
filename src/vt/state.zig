@@ -6,6 +6,7 @@
 const std = @import("std");
 const core = @import("core.zig");
 const parser = @import("parser.zig");
+const links = @import("links.zig");
 const Csi = parser.Csi;
 const Pos = core.Pos;
 const Rect = core.Rect;
@@ -333,6 +334,15 @@ pub const State = struct {
             0, 2 => if (body.len <= max_title and std.unicode.utf8ValidateSlice(body)) {
                 self.emit(.{ .prop = .{ .title = body } });
             },
+            8 => {
+                const sep = std.mem.indexOfScalar(u8, body, ';') orelse return;
+                const url = body[sep + 1 ..];
+                var pen = self.pen;
+                pen.link = 0;
+                // 開けないものは、ただの文字として扱う
+                if (links.openable(url)) self.emit(.{ .link = .{ .url = url, .id = &pen.link } });
+                self.setPen(pen);
+            },
             10, 11 => if (std.mem.eql(u8, body, "?")) {
                 const c = if (command == 10) self.default_fg else self.default_bg;
                 self.reply("\x1b]{d};rgb:{x:0>2}{x:0>2}/{x:0>2}{x:0>2}/{x:0>2}{x:0>2}\x1b\\", .{ command, c[0], c[0], c[1], c[1], c[2], c[2] });
@@ -515,7 +525,10 @@ pub const State = struct {
         self.pending_wrap = s.pending_wrap and self.modes.autowrap and self.cursor.col == self.size.cols - 1;
         self.charsets = s.charsets;
         self.modes.origin = s.origin;
-        self.setPen(s.pen);
+        // 保存した後に、リンクの番号は別のものになっているかもしれない
+        var pen = s.pen;
+        pen.link = self.pen.link;
+        self.setPen(pen);
     }
 
     // ---- 範囲 ----
@@ -799,7 +812,7 @@ pub const State = struct {
 
     fn sgr(self: *State, params: []const parser.Param) void {
         var pen = self.pen;
-        if (params.len == 0) pen = .{ .protected = pen.protected };
+        if (params.len == 0) pen = .{ .protected = pen.protected, .link = pen.link };
         var i: usize = 0;
         while (i < params.len) {
             // `:` でつながった分は、まとめて1つの指定
@@ -838,7 +851,7 @@ pub const State = struct {
 
     fn applySgr(pen: *core.Pen, code: u16) void {
         switch (code) {
-            0 => pen.* = .{ .protected = pen.protected },
+            0 => pen.* = .{ .protected = pen.protected, .link = pen.link },
             1 => pen.bold = true,
             2 => pen.faint = true,
             3 => pen.italic = true,

@@ -34,6 +34,7 @@ pub extern fn im_tab_end() void;
 pub extern fn im_tab_remove(tab: c_int) void;
 pub extern fn im_layout_save(size: *usize) [*]const u8;
 pub extern fn im_layout_load(text: [*]const u8, size: usize) void;
+pub extern fn im_hand() void;
 pub extern fn im_draw_front() void;
 
 pub const Area = extern struct { x: f32 = 0, y: f32 = 0, width: f32 = 0, height: f32 = 0 };

@@ -13,8 +13,8 @@ const Pane = @import("pane.zig").Pane;
 
 pub const Select = enum { none, char, line, block };
 
-/// 続けるか、出るか、選んだものをコピーして出るか
-pub const After = enum { stay, close, copy };
+/// 続けるか、出るか、選んだものをコピーして出るか、カーソルの所の URL を開くか
+pub const After = enum { stay, close, copy, open_url };
 
 pub const CopyMode = struct {
     mark: grid_mod.MarkId,
@@ -32,7 +32,7 @@ pub const CopyMode = struct {
     /// 検索の結果。次に動くまで見せる
     notice: Notice = .none,
 
-    pub const Notice = enum { none, missing, oldest, newest };
+    pub const Notice = enum { none, missing, oldest, newest, no_url };
 
     /// 検索の欄
     pub const Field = struct {
@@ -133,6 +133,7 @@ pub const CopyMode = struct {
             .@"copy_mode.search_forward" => self.openField(pane, false, false),
             .@"copy_mode.search_next" => self.find(pane, self.older),
             .@"copy_mode.search_previous" => self.find(pane, !self.older),
+            .@"copy_mode.open_url" => return .open_url,
             else => {},
         }
         return .stay;

@@ -52,6 +52,8 @@ pub const Pane = struct {
     title: std.ArrayList(u8) = .empty,
     title_changed: bool = false,
     bell: bool = false,
+    /// アプリがクリップボードに入れてほしい文字。受け取った側が解放する
+    clipboard: ?[]u8 = null,
     /// 描き直しが必要
     dirty: bool = true,
 
@@ -88,6 +90,7 @@ pub const Pane = struct {
         self.images.deinit();
         self.grid.deinit();
         self.title.deinit(self.gpa);
+        if (self.clipboard) |text| self.gpa.free(text);
         self.gpa.destroy(self);
     }
 
@@ -101,6 +104,10 @@ pub const Pane = struct {
             },
             .reply => |bytes| self.shell.write(bytes) catch {},
             .bell => self.bell = true,
+            .clipboard => |encoded| if (decodeClipboard(self.gpa, encoded)) |text| {
+                if (self.clipboard) |old| self.gpa.free(old);
+                self.clipboard = text;
+            },
             .prop => |prop| switch (prop) {
                 .title => |text| self.setTitle(text),
                 .cursor_shape => |shape| self.cursor_shape = shape,
@@ -109,6 +116,29 @@ pub const Pane = struct {
             },
             else => {},
         }
+    }
+
+    /// 文字として読めなければ null。改行は LF にそろえる
+    fn decodeClipboard(gpa: Allocator, encoded: []const u8) ?[]u8 {
+        // 末尾の = を付けないアプリもある
+        const body = std.mem.trimEnd(u8, encoded, "=");
+        const decoder = std.base64.standard_no_pad.Decoder;
+        const buf = gpa.alloc(u8, decoder.calcSizeForSlice(body) catch return null) catch return null;
+        defer gpa.free(buf);
+        decoder.decode(buf, body) catch return null;
+        if (std.mem.indexOfScalar(u8, buf, 0) != null or !std.unicode.utf8ValidateSlice(buf)) return null;
+        return std.mem.replaceOwned(u8, gpa, buf, "\r\n", "\n") catch null;
+    }
+
+    test decodeClipboard {
+        const testing = std.testing;
+        for ([_][2][]const u8{ .{ "5ryi5a2X", "漢字" }, .{ "YQ==", "a" }, .{ "YQ", "a" }, .{ "YQ0KYg==", "a\nb" } }) |case| {
+            const text = decodeClipboard(testing.allocator, case[0]).?;
+            defer testing.allocator.free(text);
+            try testing.expectEqualStrings(case[1], text);
+        }
+        // Base64 でない、UTF-8 でない、NUL を含む
+        for ([_][]const u8{ "a", "Y Q=", "!", "/w==", "YQBi" }) |bad| try testing.expectEqual(null, decodeClipboard(testing.allocator, bad));
     }
 
     fn sendReply(context: *anyopaque, text: []const u8) void {

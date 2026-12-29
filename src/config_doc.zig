@@ -70,6 +70,7 @@ fn help(setting: Setting) []const u8 {
         .@"terminal.shell" => "起動するコマンド。空なら Windows は PowerShell、Linux は <code>$SHELL</code>。絶対パスか、PATH から探せる名前で書く。作業フォルダからは探さない。次に開くタブから効く。",
         .@"terminal.scrollback" => "さかのぼれる履歴の行数。0 なら残さない。次に開くタブから効く。",
         .@"terminal.ambiguous_width" => "<code>…</code> や <code>○</code> のような、幅が決まっていない文字を何セルで出すか。2 にすると Nerd Font のアイコンも2セルになる。Windows では同梱の ConPTY が要る。次に開くタブから効く。",
+        .@"terminal.clipboard_write" => "アプリがクリップボードに書き込むのを許す（OSC 52）。SSH の先や tmux の中の Neovim でコピーしたものが、手元に届く。<code>false</code> なら無視する。読み出しには、いつも応えない。",
         .@"skk.dictionaries" => "SKK のシステム辞書。前にあるものを優先する。UTF-8 と EUC-JP を読める。先頭の <code>~</code> はホームフォルダになる。Windows でも区切りは <code>/</code> で書ける。",
         .@"skk.egg_like_newline" => "<code>true</code> なら、変換中の Enter は確定だけをして、改行を送らない。",
         .@"skk.delete_implies_kakutei" => "<code>true</code> なら、▼での Backspace は、末尾の1字を消して確定する。",

@@ -337,7 +337,14 @@ pub const State = struct {
                 const c = if (command == 10) self.default_fg else self.default_bg;
                 self.reply("\x1b]{d};rgb:{x:0>2}{x:0>2}/{x:0>2}{x:0>2}/{x:0>2}{x:0>2}\x1b\\", .{ command, c[0], c[0], c[1], c[1], c[2], c[2] });
             },
-            // 52（クリップボード）の問い合わせには答えない。中身が漏れるため
+            52 => {
+                const sep = std.mem.indexOfScalar(u8, body, ';') orelse return;
+                // 空は既定の場所。c はクリップボード、s は設定しだいで選ぶ場所。p（選択範囲）だけなら何もしない
+                if (sep > 0 and std.mem.indexOfAny(u8, body[0..sep], "cs") == null) return;
+                const data64 = body[sep + 1 ..];
+                // 問い合わせには答えない。中身が漏れるため
+                if (data64.len > 0 and data64[0] != '?') self.emit(.{ .clipboard = data64 });
+            },
             else => {},
         }
     }

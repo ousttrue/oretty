@@ -121,7 +121,7 @@ pub const Grid = struct {
                 else => return,
             },
             .resize => |r| self.resize(r.size, r.up_primary, r.up_alternate, r.cursor),
-            .bell, .reply => return,
+            .bell, .reply, .clipboard => return,
         }
         self.revision +%= 1;
     }

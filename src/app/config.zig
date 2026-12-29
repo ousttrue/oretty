@@ -113,6 +113,8 @@ pub const Terminal = struct {
     /// 行数。0 なら履歴を残さない
     scrollback: u32 = 10000,
     ambiguous_width: u32 = 1,
+    /// アプリがクリップボードに書き込むのを許す（OSC 52）
+    clipboard_write: bool = true,
 };
 
 pub const Skk = struct {

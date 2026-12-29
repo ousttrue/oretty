@@ -1033,6 +1033,11 @@ pub const App = struct {
             self.dirty = true; // タブ名
             if (tab == self.tabs.focused) self.updateTitle();
         }
+        if (pane.clipboard) |text| {
+            pane.clipboard = null;
+            defer self.gpa.free(text);
+            if (self.config.terminal.clipboard_write) self.copy(text);
+        }
         if (pane.bell) {
             pane.bell = false;
             if (!self.focused) glfw.glfwRequestWindowAttention(self.window);

@@ -86,6 +86,8 @@ pub const Event = union(enum) {
     bell,
     /// PTY へ返す
     reply: []const u8,
+    /// クリップボードに入れてほしい文字。Base64 のまま届き、正しいとは限らない
+    clipboard: []const u8,
     /// 大きさを変える。行を減らすときは、先に各画面を up 行だけ上へ送る。
     /// 通常画面は、代わりに中身を並べ直し、移った位置を cursor に書いてもよい
     resize: struct { size: Size, up_primary: u16, up_alternate: u16, cursor: *Reflowed },

@@ -63,6 +63,7 @@ pub fn label(setting: Setting) []const u8 {
         .@"terminal.shell" => "シェル",
         .@"terminal.scrollback" => "履歴の行数",
         .@"terminal.ambiguous_width" => "曖昧幅の文字の幅",
+        .@"terminal.clipboard_write" => "アプリにクリップボードへの書き込みを許す",
         .@"skk.dictionaries" => "辞書",
         .@"skk.egg_like_newline" => "変換中の Enter は確定だけ",
         .@"skk.delete_implies_kakutei" => "▼の Backspace で確定する",

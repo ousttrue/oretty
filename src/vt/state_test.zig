@@ -98,7 +98,7 @@ const Screen = struct {
                 },
                 else => {},
             },
-            .reply => |bytes| self.log.appendSlice(testing.allocator, bytes) catch @panic("メモリ不足"),
+            .reply, .clipboard => |bytes| self.log.appendSlice(testing.allocator, bytes) catch @panic("メモリ不足"),
             .resize => |r| {
                 const whole: core.Rect = .{ .top = 0, .left = 0, .bottom = self.size.rows, .right = self.size.cols };
                 check(r.up_primary < self.size.rows and r.up_alternate < self.size.rows);
@@ -386,7 +386,17 @@ test "問い合わせへの返事" {
     try s.expectReply("\x1b]11;rgb:1d1d/2020/2121\x1b\\");
     s.write("\x1bP$qr\x1b\\\x1b[5 q\x1bP$q q\x1b\\\x1bP$qm\x1b\\");
     try s.expectReply("\x1bP1$r1;5r\x1b\\\x1bP1$r5 q\x1b\\\x1bP0$r\x1b\\");
-    s.write("\x1b]52;c;?\x07"); // クリップボードの中身は渡さない
+    s.write("\x1b]52;c;?\x07\x1b]52;;?\x07"); // クリップボードの中身は渡さない
+    try s.expectReply("");
+}
+
+test "クリップボードへの書き込み" {
+    const s: *Screen = try .create(10, 5);
+    defer s.destroy();
+    s.write("\x1b]52;c;YQ==\x07\x1b]52;;Yg==\x1b\\\x1b]52;pc;Yw==\x07");
+    try s.expectReply("YQ==Yg==Yw==");
+    // 選択範囲だけ、中身がない、形が違う
+    s.write("\x1b]52;p;YQ==\x07\x1b]52;c;\x07\x1b]52;YQ==\x07");
     try s.expectReply("");
 }
 

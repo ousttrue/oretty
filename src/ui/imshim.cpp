@@ -137,7 +137,12 @@ void im_dock_begin(void) {
         move_central(central);
         if (!central->IsCentralNode()) ImGui::DockBuilderRemoveNode(central->ID);
     }
-    ImGui::DockSpaceOverViewport(dockspace, nullptr, ImGuiDockNodeFlags_AutoHideTabBar);
+    // タブ名の帯は、いつも出す。隠していた頃の配置には、隠す印が残っている
+    for (const ImGuiStoragePair &pair : GImGui->DockContext.Nodes.Data) {
+        ImGuiDockNode *node = static_cast<ImGuiDockNode *>(pair.val_p);
+        if (node && node->IsHiddenTabBar()) node->SetLocalFlags(node->LocalFlags & ~ImGuiDockNodeFlags_HiddenTabBar);
+    }
+    ImGui::DockSpaceOverViewport(dockspace, nullptr, ImGuiDockNodeFlags_None);
 }
 
 static ImGuiID any_dock(void) {

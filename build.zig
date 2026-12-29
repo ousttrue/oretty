@@ -128,17 +128,10 @@ fn installLicenses(b: *std.Build, os: std.Target.Os.Tag, conpty: bool) void {
     });
 
     // Zig が実行ファイルに組み込むもの。文は Zig に付いてくる
-    for ([_]Text{
-        .{ "libcxx/LICENSE.TXT", "libcxx.txt" },
-        .{ "libcxxabi/LICENSE.TXT", "libcxxabi.txt" },
-        .{ "libunwind/LICENSE.TXT", "libunwind.txt" },
-    }) |text| installZigText(b, text[0], text[1]);
-    if (os == .windows) installZigText(b, "libc/mingw/COPYING", "mingw-w64.txt");
-}
-
-fn installZigText(b: *std.Build, from: []const u8, to: []const u8) void {
-    const source: std.Build.LazyPath = .{ .relative = .{ .base = .zig_lib, .sub_path = from } };
-    b.getInstallStep().dependOn(&b.addInstallFile(source, b.fmt("licenses/{s}", .{to})).step);
+    if (os == .windows) {
+        const source: std.Build.LazyPath = .{ .relative = .{ .base = .zig_lib, .sub_path = "libc/mingw/COPYING" } };
+        b.getInstallStep().dependOn(&b.addInstallFile(source, "licenses/mingw-w64.txt").step);
+    }
 }
 
 fn addExe(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, wayland_headers: ?[]const u8, update_url: []const u8) *std.Build.Step.Compile {
@@ -151,7 +144,6 @@ fn addExe(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin
         .target = target,
         .optimize = optimize,
         .link_libc = true,
-        .link_libcpp = true,
     });
     mod.addOptions("build_options", options);
     // アイコン用のフォントを埋め込む
@@ -203,7 +195,8 @@ fn addExe(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin
     });
 
     // ImGui の条件コンパイルを、すべてのファイルでそろえる
-    const imgui_flags = [_][]const u8{ "-std=c++17", "-DIMGUI_USER_CONFIG=\"imconfig_oretty.h\"", "-DIMGUI_IMPL_GLFW_DISABLE_X11=", "-DGLFW_INCLUDE_NONE" };
+    // C++ の標準ライブラリは使わない。毎回作ると、配布用のビルドが30秒ほど延びる
+    const imgui_flags = [_][]const u8{ "-std=c++17", "-fno-exceptions", "-fno-rtti", "-fno-threadsafe-statics", "-DIMGUI_USER_CONFIG=\"imconfig_oretty.h\"", "-DIMGUI_IMPL_GLFW_DISABLE_X11=", "-DGLFW_INCLUDE_NONE" };
     mod.addIncludePath(b.path("src/ui"));
     mod.addIncludePath(b.path("third_party/imgui"));
     mod.addCSourceFiles(.{

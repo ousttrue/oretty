@@ -331,7 +331,7 @@ pub const State = struct {
         const command = std.fmt.parseInt(u16, data[0..end], 10) catch return;
         const body = data[end + 1 ..];
         switch (command) {
-            0, 2 => if (body.len <= max_title and std.unicode.utf8ValidateSlice(body)) {
+            0, 1, 2 => if (body.len <= max_title and std.unicode.utf8ValidateSlice(body)) {
                 self.emit(.{ .prop = .{ .title = body } });
             },
             8 => {

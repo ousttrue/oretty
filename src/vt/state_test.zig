@@ -407,6 +407,11 @@ test "タイトルとベル" {
     s.write("\x1b]0;日本語;x\x07\x07");
     try testing.expectEqualStrings("日本語;x", s.title.items);
     try testing.expectEqual(1, s.bells);
+    // 1 と 2 も同じ扱い
+    s.write("\x1b]1;一\x07");
+    try testing.expectEqualStrings("一", s.title.items);
+    s.write("\x1b]2;日本語;x\x07");
+    try testing.expectEqualStrings("日本語;x", s.title.items);
     s.write("\x1b]2;\xff\x07"); // 不正な UTF-8 は使わない
     try testing.expectEqualStrings("日本語;x", s.title.items);
 }

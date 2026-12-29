@@ -558,11 +558,11 @@ pub const App = struct {
     }
 
     fn loadSystemDictionaries(self: *App) void {
-        const home = self.env.get(if (builtin.os.tag == .windows) "USERPROFILE" else "HOME") orelse "";
+        const home = config_mod.homeDir(builtin.os.tag, self.env);
         for (self.config.skk.dictionaries) |written| {
             const path = config_mod.expandHome(self.arena.allocator(), written, home) catch return;
             self.skk.dictionaries.addSystemFile(self.io, path) catch |err| switch (err) {
-                error.FileNotFound => self.configNotice("SKK の辞書がありません: {s}", .{written}),
+                error.FileNotFound => self.configNotice("SKK の辞書がありません: {s}（置き方は oretty --init で表示します）", .{written}),
                 else => self.configNotice("SKK の辞書を読めません: {s}: {s}", .{ written, @errorName(err) }),
             };
         }

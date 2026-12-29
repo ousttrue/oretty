@@ -245,6 +245,11 @@ pub fn expandHome(arena: Allocator, path: []const u8, home: []const u8) Allocato
     return std.mem.concat(arena, u8, &.{ home, path[1..] });
 }
 
+/// `~` の指す場所。分からなければ空
+pub fn homeDir(os: std.Target.Os.Tag, env: *const std.process.Environ.Map) []const u8 {
+    return env.get(if (os == .windows) "USERPROFILE" else "HOME") orelse "";
+}
+
 fn nonEmpty(text: ?[]const u8) ?[]const u8 {
     const t = text orelse return null;
     return if (t.len == 0) null else t;

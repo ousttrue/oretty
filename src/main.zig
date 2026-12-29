@@ -8,6 +8,7 @@ const Config = config_mod.Config;
 const Problems = @import("app/problems.zig").Problems;
 const Watcher = @import("app/watcher.zig").Watcher;
 const console = @import("app/console.zig");
+const setup = @import("app/setup.zig");
 
 pub fn main(init: std.process.Init) !u8 {
     if (builtin.os.tag == .windows) {
@@ -49,16 +50,35 @@ pub fn main(init: std.process.Init) !u8 {
 const usage =
     \\使い方:
     \\  oretty                 ターミナルを開く
+    \\  oretty --init          設定ファイルと、SKK の辞書を置くフォルダを用意する
     \\  oretty --dump-config   今の設定を、既定値も含めてすべて書き出す
     \\
 ;
 
 /// 終了コードを返す
 fn command(init: std.process.Init, args: []const [:0]const u8) !u8 {
-    if (args.len != 1 or !std.mem.eql(u8, args[0], "--dump-config")) {
-        try console.write(init.gpa, init.io, .err, usage);
-        return 2;
+    if (args.len == 1) {
+        if (std.mem.eql(u8, args[0], "--init")) return setUp(init);
+        if (std.mem.eql(u8, args[0], "--dump-config")) return dumpConfig(init);
     }
+    try console.write(init.gpa, init.io, .err, usage);
+    return 2;
+}
+
+fn setUp(init: std.process.Init) !u8 {
+    const path = try config_mod.defaultPath(init.arena.allocator(), builtin.os.tag, init.environ_map) orelse {
+        try console.write(init.gpa, init.io, .err, "設定ファイルの場所が決まりません。環境変数 " ++
+            (if (builtin.os.tag == .windows) "APPDATA" else "HOME") ++ " がありません\n");
+        return 1;
+    };
+    var text: std.Io.Writer.Allocating = .init(init.gpa);
+    defer text.deinit();
+    const ok = try setup.run(init.gpa, init.io, path, config_mod.homeDir(builtin.os.tag, init.environ_map), &text.writer);
+    try console.write(init.gpa, init.io, if (ok) .out else .err, text.written());
+    return if (ok) 0 else 1;
+}
+
+fn dumpConfig(init: std.process.Init) !u8 {
     var problems: Problems = .init(init.gpa);
     defer problems.deinit();
     const path = try config_mod.defaultPath(init.arena.allocator(), builtin.os.tag, init.environ_map);

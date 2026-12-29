@@ -81,7 +81,7 @@ src/
   app/                app.zig（ウィンドウとループ）, pane.zig（シェル1つ分）, selection.zig,
                       tabs.zig（タブの一覧、移動先の選び方、配置の保存）, input_router, action, keymap, default_keys.toml,
                       config, toml, problems, watcher.zig（設定ファイルの変化を知る）,
-                      console.zig（コマンドとしての出力）, skk.zig（キーの受け渡し、辞書の読み込みと保存）,
+                      console.zig（コマンドとしての出力）, setup.zig（`--init`）, skk.zig（キーの受け渡し、辞書の読み込みと保存）,
                       clock.zig（今日の日付）, composer.zig（SKK と1行入力を重ねる。辞書登録もここ）, line_edit.zig（欄の中身）
   pty/                pty.zig（待ち行列とスレッド）, command.zig（シェルと環境変数）, posix.zig, conpty.zig
   vt/                 core.zig（境界）, parser.zig, state.zig, width.zig, width_table.zig（生成物）, splitter.zig, grid.zig,
@@ -127,7 +127,7 @@ third_party/          バージョン固定したソース。監査記録は AUD
 | Unicode の公開データ（文字幅） | 16.0.0 | **監査済み・採用** | Unicode License V3。`EastAsianWidth.txt` と `DerivedGeneralCategory.txt` だけ。実行されるコードはない。同梱の ConPTY と同じ版 |
 | libwayland、libxkbcommon、EGL、fontconfig | OS のもの | 同梱しない | Linux だけ。実行時に OS のものを読み込む。前の3つは GLFW が、fontconfig は `locate_linux.zig` が使う |
 | DDSKK | `e8bf68b2` | 組み込まない | 動作の確認にだけ使う資料。GPL なので、コードや表を写さず動作仕様から書く |
-| SKK 辞書 | — | 同梱しない | SKK-JISYO.L は GPL v2 以降。利用者が用意したファイルを読む |
+| SKK 辞書 | — | 同梱しない | SKK-JISYO.L は GPL v2 以降。利用者が用意したファイルを読む。`--init` は入手先（skk-dev/dict）を示すだけ |
 
 監査の範囲、見つかった問題、ハッシュは `third_party/AUDIT.md` にある。
 **通読していないファイル（X11、Cocoa、`imgui_demo.cpp`、examples など）は `third_party/` に入れない**。版を上げるときは差分を監査する。
@@ -508,6 +508,9 @@ jisx0201 = false
   - 1秒ごとに更新時刻、大きさ、ファイル番号を見て、変わっていれば 0.2 秒落ち着くのを待つ。OS の変更通知は使わない（置き換え保存やリンクで動きが違うため）。
   - SKK の変換中と確認中は読み直さず、終わってから反映する。
   - `[terminal]` の設定は、次に開くタブから効く。
+- `oretty --init` で、`config.toml` と、`skk.dictionaries` に書かれた辞書を置くフォルダを作る。辞書がなければ、置くためのコマンドを表示する。
+  - 何度実行してもよい。すでにあるファイルは書き換えない。辞書は GPL なので、自動では取ってこない。
+  - 全項目をコメントにして書く。値をそのまま書くと、後で既定値を変えても効かなくなるため。設定の行は `#size = 12.0`、説明の行は `# ` で始める。
 - `oretty --dump-config` で、既定値を含む全項目と全キーを TOML で出力する。Action の一覧もここから作り、文書と実装がずれないようにする。
   誤りがあれば標準エラーに出し、終了コード 1 で終わる。Windows でファイルに保存するときは `cmd /c "oretty --dump-config > 保存先"` とする（PowerShell は画面を持つアプリの終わりを待たないので、`>` では空のファイルになる）。
 

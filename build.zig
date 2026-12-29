@@ -57,7 +57,8 @@ pub fn build(b: *std.Build) void {
         return;
     }
     const wayland_headers = b.option([]const u8, "wayland-headers", "wayland-client.h などのあるフォルダ。Linux 以外から Linux 向けにビルドするときだけ要る");
-    const exe = addExe(b, target, optimize, wayland_headers);
+    const update_url = b.option([]const u8, "update-url", "更新を取ってくる場所（末尾の / はなし）。試すときだけ変える") orelse "https://ousttrue.github.io/oretty";
+    const exe = addExe(b, target, optimize, wayland_headers, update_url);
     b.installArtifact(exe);
     if (bundled) for ([_][]const u8{ "conpty.dll", "OpenConsole.exe" }) |name| {
         b.installBinFile(b.fmt("third_party/conpty/x64/{s}", .{name}), name);
@@ -112,9 +113,10 @@ fn installZigText(b: *std.Build, from: []const u8, to: []const u8) void {
     b.getInstallStep().dependOn(&b.addInstallFile(source, b.fmt("licenses/{s}", .{to})).step);
 }
 
-fn addExe(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, wayland_headers: ?[]const u8) *std.Build.Step.Compile {
+fn addExe(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, wayland_headers: ?[]const u8, update_url: []const u8) *std.Build.Step.Compile {
     const options = b.addOptions();
     options.addOption([]const u8, "version", @import("build.zig.zon").version);
+    options.addOption([]const u8, "update_url", update_url);
 
     const mod = b.createModule(.{
         .root_source_file = b.path("src/main.zig"),

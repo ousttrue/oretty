@@ -31,6 +31,7 @@ const skk_mod = @import("skk.zig");
 const skk_view = @import("../ui/skk_view.zig");
 const image_view = @import("../ui/image_view.zig");
 const settings_mod = @import("settings.zig");
+const update = @import("update.zig");
 const Settings = settings_mod.Settings;
 const settings_view = @import("../ui/settings_view.zig");
 const Composer = @import("composer.zig").Composer;
@@ -78,8 +79,17 @@ pub const App = struct {
     layout_path: ?[]const u8 = null,
     /// 一度でもシェルを起動できたか。できなければ、前の配置を残す
     started: bool = false,
-    /// 最後のタブが閉じた
+    /// 最後のタブが閉じたか、更新して開き直す
     quit: bool = false,
+    /// 終わった後に、もう一度起動する
+    relaunch: bool = false,
+    updater: update.Updater,
+    /// 自分のあるフォルダ
+    folder: []const u8,
+    /// 今の版。配布したものでなければ null で、更新できない
+    version: ?[]const u8 = null,
+    /// 更新して開き直してよいか尋ねている
+    asking_update: bool = false,
     /// ImGui に選ばせている途中のタブ
     want_focus: ?*Tab = null,
     /// SKK の候補を消してよいか尋ねている入力
@@ -116,7 +126,7 @@ pub const App = struct {
     };
 
     /// できあがった App は動かさないこと。ウィンドウがポインタを持つ
-    pub fn init(self: *App, gpa: Allocator, io: std.Io, env: *const std.process.Environ.Map, config: *Config, watcher: Watcher) !void {
+    pub fn init(self: *App, gpa: Allocator, io: std.Io, env: *const std.process.Environ.Map, config: *Config, watcher: Watcher, exe_path: []const u8) !void {
         glfw.glfwInitHint(glfw.platform, if (wayland) glfw.platform_wayland else glfw.platform_win32);
         if (glfw.glfwInit() == 0) return error.WindowUnavailable;
         errdefer glfw.glfwTerminate();
@@ -150,6 +160,8 @@ pub const App = struct {
             .textures = .{ .gpa = gpa },
             .tabs = .{ .gpa = gpa },
             .skk = undefined,
+            .updater = .{ .gpa = gpa, .io = io, .env = env, .url = @import("build_options").update_url, .wake = glfw.glfwPostEmptyEvent },
+            .folder = std.fs.path.dirname(exe_path) orelse "",
             .font_size = @floatCast(std.math.clamp(config.font.size, min_font_size, max_font_size)),
         };
         errdefer self.arena.deinit();
@@ -175,10 +187,12 @@ pub const App = struct {
         _ = glfw.glfwSetFramebufferSizeCallback(window, onSize);
         _ = glfw.glfwSetWindowContentScaleCallback(window, onScale);
         self.focused = glfw.glfwGetWindowAttrib(window, glfw.focused) != 0;
+        self.version = update.installedVersion(self.arena.allocator(), io, self.folder);
         self.openFirst();
     }
 
     pub fn deinit(self: *App) void {
+        self.updater.deinit();
         // 閉じるのを待たされても、覚えたことは先に残す
         self.skk.saveNow(self.io);
         if (self.started) self.saveLayout();
@@ -417,10 +431,11 @@ pub const App = struct {
         if (event == .none) return;
         self.unsettle();
         if (event == .close) return self.closeSettings();
+        if (event == .update) return self.requestUpdate();
         // 尋ねている間は、その欄を残しておく
         if (self.confirming != null) return;
         switch (event) {
-            .none, .close => unreachable,
+            .none, .close, .update => unreachable,
             .edit => |row| {
                 s.select(row);
                 self.change(s.edit(self.config) catch null);
@@ -475,6 +490,50 @@ pub const App = struct {
         if (self.settings == null) return false;
         const x, const y = self.mousePixel();
         return self.settings_area.contains(x, y);
+    }
+
+    // ---- 更新 ----
+
+    /// 1回目は取ってくるだけ。取ってあれば、入れ替えてよいか尋ねる
+    fn requestUpdate(self: *App) void {
+        const current = self.version orelse return self.notice("更新できるのは、配布しているビルドだけです", .{});
+        if (self.updater.package != null) {
+            self.asking_update = true;
+            self.dirty = true;
+            return;
+        }
+        if (self.updater.busy()) return self.notice("新しい版を調べています", .{});
+        self.updater.start(current) catch |err| return self.notice("更新を始められません: {s}", .{@errorName(err)});
+        self.notice("新しい版を調べています", .{});
+    }
+
+    fn pollUpdate(self: *App) void {
+        const outcome = self.updater.poll() orelse return;
+        self.notices.clearRetainingCapacity();
+        switch (outcome) {
+            .latest => self.notice("最新の版です: {s}", .{self.version.?}),
+            .failed => |err| self.notice("更新できません: {s}", .{update.errorText(err)}),
+            // 打っている途中のキーで答えてしまわないように、ここでは尋ねない
+            .ready => if (self.config.keymap.find(.global, .@"app.update")) |chord| {
+                self.notice("新しい版を取りました。もう一度 {f} で入れ替えて開き直します: {s}", .{ chord, self.updater.package.?.version });
+            } else self.notice("新しい版を取りました。設定画面のボタンで入れ替えて開き直します: {s}", .{self.updater.package.?.version}),
+            .found => unreachable,
+        }
+    }
+
+    fn answerUpdate(self: *App, chord: Chord) void {
+        const binding = self.config.keymap.get(.confirm, chord) orelse return;
+        if (binding != .action) return;
+        switch (binding.action) {
+            .@"confirm.yes" => if (self.updater.install(self.folder)) {
+                self.relaunch = true;
+                self.quit = true;
+            } else |err| self.notice("更新できません。今の版のまま動きます: {s}", .{update.errorText(err)}),
+            .@"confirm.no" => {},
+            else => return,
+        }
+        self.asking_update = false;
+        self.dirty = true;
     }
 
     // ---- タブ ----
@@ -644,6 +703,7 @@ pub const App = struct {
         // 辞書が大きいと少しかかるので、先に画面を出す
         self.frame();
         self.loadDictionaries();
+        if (self.version != null) update.cleanUp(self.io, self.folder);
         while (glfw.glfwWindowShouldClose(self.window) == 0) {
             if (more or (self.dirty and self.untilFrame() == 0)) glfw.glfwPollEvents() else glfw.glfwWaitEventsTimeout(self.waitTime());
             if (self.watcher.poll(self.io, glfw.glfwGetTime())) self.stale = true;
@@ -653,6 +713,7 @@ pub const App = struct {
                 self.reloadConfig();
             }
             if (self.selecting) self.dragSelection();
+            self.pollUpdate();
             for (self.router.queue.items) |chord| self.handle(chord);
             self.router.clear();
             self.skk.saveIfDue(self.io, glfw.glfwGetTime()) catch |err| {
@@ -761,13 +822,22 @@ pub const App = struct {
         }
         var panel: settings_view.Shown = .{};
         if (self.settings) |*s| {
-            panel = settings_view.draw(s, self.config, self.fonts.cell_width, self.fonts.cell_height);
+            panel = settings_view.draw(s, self.config, .{
+                .version = self.version orelse "oretty " ++ @import("build_options").version ++ "（自分でビルドしたもの）",
+                .button = if (self.version == null) null else if (self.updater.package != null) "更新して開き直す" else "新しい版を調べる",
+            }, self.fonts.cell_width, self.fonts.cell_height);
             const a = panel.area;
             self.settings_area = .{ .x = a.x, .y = a.y, .width = a.width, .height = a.height };
         }
         im.im_draw_front();
         if (self.settings) |*s| settings_view.drawEditor(s, self.config, &self.fonts, panel.field, window.height);
-        if (self.confirming) |input| if (input.top().view().candidate) |c| self.drawConfirm(c.word, window.width, window.height);
+        if (self.asking_update) {
+            var buf: [256]u8 = undefined;
+            const version = self.updater.package.?.version;
+            self.drawConfirm("更新して開き直しますか？ シェルはすべて終わります。", std.fmt.bufPrint(&buf, "{s}", .{version}) catch "", window.width, window.height);
+        } else if (self.confirming) |input| if (input.top().view().candidate) |c| {
+            self.drawConfirm("個人辞書から消しますか？", c.word, window.width, window.height);
+        };
         self.drawNotices(window.width, window.height);
         im.im_render();
         glfw.glfwSwapBuffers(self.window);
@@ -858,14 +928,15 @@ pub const App = struct {
         return buf[0 .. n + rest.len :0];
     }
 
-    fn drawConfirm(self: *App, word: []const u8, width: f32, height: f32) void {
+    fn drawConfirm(self: *App, question: []const u8, word: []const u8, width: f32, height: f32) void {
         var buf: [512]u8 = undefined;
         // キーは設定で変えられるので、今の割り当てを出す
-        const text = std.fmt.bufPrint(&buf, "個人辞書から消しますか？ はい: {f}  いいえ: {f}  「{s}」", .{
+        const text = std.fmt.bufPrint(&buf, "{s} はい: {f}  いいえ: {f}  「{s}」", .{
+            question,
             self.config.keymap.find(.confirm, .@"confirm.yes") orelse Chord.fromChar('-'),
             self.config.keymap.find(.confirm, .@"confirm.no") orelse Chord.fromChar('-'),
             word,
-        }) catch "個人辞書から消しますか？";
+        }) catch question;
         const y = height - self.fonts.cell_height - 2 * padding;
         im.im_rect(0, y, width, height, color(.{ 0x60, 0x48, 0x18 }));
         self.fonts.drawText(text, padding, y + padding, width, color(.{ 0xFF, 0xFF, 0xFF }));
@@ -894,6 +965,7 @@ pub const App = struct {
             self.notices.clearRetainingCapacity();
             self.dirty = true;
         }
+        if (self.asking_update) return self.answerUpdate(chord);
         if (self.confirming) |input| return self.confirm(input, chord);
         if (self.activeSettings()) |s| return self.handleSettings(s, chord);
         const pane = if (self.tabs.focused) |tab| tab.pane else null;
@@ -963,6 +1035,7 @@ pub const App = struct {
     fn perform(self: *App, action: Action) void {
         if (action == .@"tab.new") return self.openBeside(null); // タブがなくても使える
         if (action == .@"settings.open") return self.toggleSettings();
+        if (action == .@"app.update") return self.requestUpdate();
         const tab = self.tabs.focused orelse return;
         const pane = tab.pane;
         const page: i64 = @max(1, @as(i64, pane.grid.size.rows) - 1);

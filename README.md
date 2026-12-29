@@ -15,6 +15,7 @@ Linux は WSL でしか動作を確かめていない。
 ## 使い始める
 
 ビルド済みの最新版は <https://ousttrue.github.io/oretty/> にある。展開して、中のファイルを同じフォルダに置いたまま使う。
+次からは、`Ctrl+Shift+U` か設定画面のボタンで最新版に入れ替えられる。自分から通信することはない。
 
 自分でビルドするなら、[Zig 0.17.1](https://ziglang.org/download/) を使う。ほかの依存はリポジトリに入っている。
 Linux では Wayland のヘッダーも要る（Ubuntu なら `sudo apt install libwayland-dev`）。

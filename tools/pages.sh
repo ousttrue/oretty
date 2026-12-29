@@ -27,13 +27,15 @@ zig build -Doptimize=ReleaseSafe -Dtarget=x86_64-windows-gnu --prefix "$work/win
 zig build config-doc --prefix "$work/doc"
 cp "$work/doc/config.html" "$work/doc/config.schema.json" "$out/"
 
+# 動いている oretty が、新しい版があるかを知るのにも使う
+printf 'oretty %s (%s) %s\n' "$version" "$commit" "$date" > "$out/VERSION.txt"
+
 for os in linux windows; do
     dir=$work/$os/oretty
     mv "$dir/bin/"* "$dir/"
     rmdir "$dir/bin"
     rm -f "$dir/oretty.pdb"
-    cp README.md LICENSE "$dir/"
-    printf 'oretty %s (%s) %s\n' "$version" "$commit" "$date" > "$dir/VERSION.txt"
+    cp README.md LICENSE "$out/VERSION.txt" "$dir/"
 done
 tar -C "$work/linux" --owner=0 --group=0 -czf "$out/oretty-linux-x86_64.tar.gz" oretty
 (cd "$work/windows" && python3 -m zipfile -c "$out/oretty-windows-x86_64.zip" oretty)

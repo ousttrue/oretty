@@ -16,6 +16,7 @@ const narrow = @import("../vt/width.zig").narrow;
 pub const Event = union(enum) {
     none,
     close,
+    update,
     /// row を選んでから行う
     edit: Row,
     reset: Row,
@@ -40,8 +41,14 @@ const value_col = 32;
 const field_cols = 38;
 const reset_col = value_col + field_cols + 1;
 
+pub const About = struct {
+    version: []const u8,
+    /// 更新のボタン。null なら出さない
+    button: ?[*:0]const u8,
+};
+
 /// config は、今使っている設定
-pub fn draw(settings: *Settings, config: *const Config, cell_width: f32, cell_height: f32) Shown {
+pub fn draw(settings: *Settings, config: *const Config, about: About, cell_width: f32, cell_height: f32) Shown {
     var out: Shown = .{};
     settings.fit(config);
     if (!im.im_panel_begin("設定###settings", cell_width * (reset_col + 7), cell_height * 32, &out.area)) out.event = .close;
@@ -61,6 +68,14 @@ pub fn draw(settings: *Settings, config: *const Config, cell_width: f32, cell_he
         defer im.im_row_end();
         drawRow(settings, config, row, selected, cell_width, &out);
     }
+    im.im_heading("版");
+    im.im_row_begin(id, false, false);
+    im.im_text(about.version.ptr, about.version.len, text_color);
+    if (about.button) |name| {
+        im.im_column(cell_width * 50);
+        if (im.im_button(name)) out.event = .update;
+    }
+    im.im_row_end();
     settings.reveal = false;
     im.im_scroll_end();
     drawFooter(settings);

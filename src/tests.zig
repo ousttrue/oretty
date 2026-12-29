@@ -15,6 +15,7 @@ test {
     _ = @import("app/skk.zig");
     _ = @import("app/tabs.zig");
     _ = @import("app/toml.zig");
+    _ = @import("app/update.zig");
     _ = @import("app/watcher.zig");
     _ = @import("font/bitmap_glyphs.zig");
     _ = @import("font/color_glyphs.zig");

@@ -137,6 +137,7 @@
 "ctrl+shift+v" = "paste"
 "ctrl+shift+j" = { action = "send_text", text = "\n" }
 "ctrl+," = "settings.open"
+"ctrl+shift+u" = "app.update"
 "ctrl+shift+t" = "tab.new"
 "ctrl+tab" = "tab.next"
 "ctrl+shift+tab" = "tab.previous"

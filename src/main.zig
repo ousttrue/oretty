@@ -36,14 +36,29 @@ pub fn main(init: std.process.Init) !u8 {
     };
     defer config.deinit();
 
-    var app: App = undefined;
-    app.init(gpa, init.io, init.environ_map, &config, watcher) catch |err| {
-        showFatal(init, err);
+    // 更新すると今のファイルは名前が変わるので、先に調べておく
+    const exe_path = std.process.executablePathAlloc(init.io, init.arena.allocator()) catch "";
+    const relaunch = blk: {
+        var app: App = undefined;
+        app.init(gpa, init.io, init.environ_map, &config, watcher, exe_path) catch |err| {
+            showFatal(init, err);
+            return err;
+        };
+        defer app.deinit();
+        app.showProblems(&problems);
+        app.run();
+        break :blk app.relaunch;
+    };
+    // 配置と個人辞書を保存し終えてから起動する
+    if (relaunch) _ = std.process.spawn(init.io, .{
+        .argv = &.{exe_path},
+        .stdin = .ignore,
+        .stdout = .ignore,
+        .stderr = .ignore,
+    }) catch |err| {
+        showText(init, "更新しましたが、起動し直せません。もう一度開いてください");
         return err;
     };
-    defer app.deinit();
-    app.showProblems(&problems);
-    app.run();
     return 0;
 }
 
@@ -52,6 +67,7 @@ const usage =
     \\  oretty                 ターミナルを開く
     \\  oretty --init          設定ファイルと、SKK の辞書を置くフォルダを用意する
     \\  oretty --dump-config   今の設定を、既定値も含めてすべて書き出す
+    \\  oretty --version       版を書き出す
     \\
 ;
 
@@ -60,6 +76,11 @@ fn command(init: std.process.Init, args: []const [:0]const u8) !u8 {
     if (args.len == 1) {
         if (std.mem.eql(u8, args[0], "--init")) return setUp(init);
         if (std.mem.eql(u8, args[0], "--dump-config")) return dumpConfig(init);
+        // 更新のときに、新しい実行ファイルが動くかを確かめるのにも使う
+        if (std.mem.eql(u8, args[0], "--version")) {
+            try console.write(init.gpa, init.io, .out, "oretty " ++ @import("build_options").version ++ "\n");
+            return 0;
+        }
     }
     try console.write(init.gpa, init.io, .err, usage);
     return 2;

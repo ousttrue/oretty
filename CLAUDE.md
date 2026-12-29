@@ -82,7 +82,7 @@ src/
   app/                app.zig（ウィンドウとループ）, pane.zig（シェル1つ分）, selection.zig,
                       tabs.zig（タブの一覧、移動先の選び方、配置の保存）, input_router, action, keymap, default_keys.toml,
                       config, toml, problems, watcher.zig（設定ファイルの変化を知る）,
-                      settings.zig（設定画面の中身）,
+                      settings.zig（設定画面の中身）, update.zig（最新のビルドへの入れ替え）,
                       console.zig（コマンドとしての出力）, setup.zig（`--init`）, skk.zig（キーの受け渡し、辞書の読み込みと保存）,
                       clock.zig（今日の日付）, composer.zig（SKK と1行入力を重ねる。辞書登録もここ）, line_edit.zig（欄の中身）
   pty/                pty.zig（待ち行列とスレッド）, command.zig（シェルと環境変数）, posix.zig, conpty.zig
@@ -492,6 +492,20 @@ jisx0201 = false
 - 開いたままタブを使える。最後に押した側がキーを受け、タブを選ぶとタブに移る。
 - 位置と大きさは保存しない。
 
+### 更新
+
+`app.update`（`Ctrl+Shift+U`、設定画面の「新しい版を調べる」）で、公開している最新のビルドに入れ替える。**通信するのは、頼まれたときだけ**。
+
+- 1回目は、動いたまま別スレッドで取ってくる。もう一度押すと確認し、入れ替えて開き直す。シェルは終わるが、タブの配置は戻る。
+- 公開場所の `VERSION.txt` が手元と違えば、新しいとみなす。前後は比べない。
+- 取ったものは `SHA256SUMS.txt` と照合し、新しい実行ファイルが `--version` で動くことを確かめてから入れ替える。
+  ハッシュは同じ場所から取るので、壊れや取り違えは見つかるが、**公開場所そのものが乗っ取られると防げない**。守っているのは HTTPS と GitHub のアカウント。
+- 動いている実行ファイルは上書きできないので、古いものを `.oretty-old-*` によけ、次の起動で消す。途中で失敗したら元に戻す。
+  Zig 標準の `rename` は Windows では動いている実行ファイルに使えず、`MoveFileExW` を使う。
+- 入れ替えるのは配布物にあるファイルだけ。同じフォルダのほかのファイルには触らない。
+- 自分でビルドしたもの（隣に `VERSION.txt` がない）は更新できない。
+- 試すときは `zig build -Dupdate-url=http://127.0.0.1:<ポート>` で、取ってくる場所を変える。
+
 ### マウス
 
 - ドラッグで文字、ダブルクリックで単語、トリプルクリックで行（折り返しをつないだもの）を選ぶ。コピーは Action `copy` だけで、選んだだけではコピーしない。
@@ -642,6 +656,7 @@ zig build width-table                          # 文字幅の表を作り直す�
 `master` に push すると、GitHub Actions が両 OS でテストし、通れば最新のビルドを `gh-pages` ブランチに置く（<https://ousttrue.github.io/oretty/>）。
 
 - 外部のアクションは使わない。使うなら4章の監査が要る。Zig はハッシュを照合してから使う。
+- `VERSION.txt` と `SHA256SUMS.txt`、書庫の名前と中のフォルダ名は、配った oretty が更新に使う。変えると、古い版から更新できなくなる。
 - `gh-pages` は毎回1コミットに作り直す。前のビルドは残らない。古い版が要るときは、タグからビルドする。Release に実行ファイルは添付しない。
 - 両 OS 向けを Linux でビルドする。CPU と glibc（2.31）を固定する。指定しないと、ビルドした機械に合わせたものになる。
 - Zig の版を上げたら、`tools/ci_zig.sh` の版とハッシュも替える。

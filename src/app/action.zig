@@ -55,6 +55,8 @@ pub const Action = enum {
     @"scroll.top",
     @"scroll.bottom",
 
+    @"app.update",
+
     @"settings.open",
     @"settings.close",
     @"settings.up",
@@ -133,6 +135,7 @@ pub const Action = enum {
             .@"scroll.page_down" => "履歴を1画面進む",
             .@"scroll.top" => "履歴の先頭へ",
             .@"scroll.bottom" => "履歴を抜けて最新の行へ",
+            .@"app.update" => "最新のビルドを取ってくる。もう一度押すと、入れ替えて開き直す",
             .@"settings.open" => "設定画面を開く。開いていれば閉じる",
             .@"settings.close" => "設定画面を閉じる",
             .@"settings.up" => "上の項目へ",

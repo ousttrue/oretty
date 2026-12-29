@@ -5,7 +5,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 # oretty
 
 oretty（オレッティ）は、Linux（Wayland）と Windows で動く自作のターミナルエミュレータ。
-名前は「俺の tty」から。私用なので、自分の使い方に合うことを汎用性より優先する。
+名前は「俺の tty」から。私用なので、自分の使い方に合うことを汎用性より優先する。MIT ライセンスで公開するが、積極的には配らない。
 この文書が設計の正とする。実装と食い違ったら、先にここを直す。
 
 **現状（2026-12-29）**: Windows と Linux（Wayland）で、タブと画面分割を使って複数のシェルが動く（`zig build run`）。SKK は P4 の範囲まで、Kitty 画像は P3 の範囲を使える。Linux は WSL（Ubuntu 24.04）でビルドし、WSLg で動かしただけで、ふつうのデスクトップでの動作は未確認。
@@ -96,7 +96,7 @@ src/
                       color_font.cpp（色付きの絵文字）, box_drawing.zig（罫線とブロック要素）, image_view.zig（テクスチャ）, skk_view.zig,
                       wayland/（wayland-scanner が作ったヘッダーと、xkbcommon の必要な分だけの宣言）
 tools/                width_table.zig（文字幅の表を作る）, wayland_protocols.sh（src/ui/wayland を作る）
-third_party/          バージョン固定したソース。監査記録は third_party/AUDIT.md
+third_party/          バージョン固定したソース。監査記録は AUDIT.md、配布に添えるライセンスの一覧は LICENSES.md
 ```
 
 ### 守ること
@@ -609,6 +609,7 @@ zig build width-table                          # 文字幅の表を作り直す�
 - `src/ui/wayland/*-client-protocol*.h` は `tools/wayland_protocols.sh` が作ったもの。手で直さない。GLFW の版を上げたら作り直す。
 - ファズテストは `app/toml` `vt/parser` `vt/state_test` `gfx/kitty_test` `gfx/png_test` `skk/dict` `skk/user_dict` にある。`-Doptimize=ReleaseSafe` を付けないと `pcs_len was zero` で止まる（既定のコード生成が、経路の計測に対応していない）。
 - 未確認: ふつうの Linux デスクトップ（GNOME など）、画面の拡大率が1以外の Wayland。
+- `zig build` は、配布に添えるライセンス文を `zig-out/licenses/` に置く。依存を足したら、`build.zig` の `installLicenses` と `third_party/LICENSES.md` にも足す。
 - 依存はソースを `third_party/` に固定し、ビルド中にダウンロードしない。
 
 ## 14. 未決

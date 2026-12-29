@@ -52,11 +52,54 @@ pub fn build(b: *std.Build) void {
     if (bundled) for ([_][]const u8{ "conpty.dll", "OpenConsole.exe" }) |name| {
         b.installBinFile(b.fmt("third_party/conpty/x64/{s}", .{name}), name);
     };
+    installLicenses(b, target.result.os.tag, bundled);
     // 隣に置いた ConPTY を使わせるため、インストールしたものを動かす
     const run: *std.Build.Step.Run = .create(b, "run oretty");
     run.addFileArg(.{ .relative = .{ .base = .install_bin, .sub_path = exe.out_filename } });
     run.step.dependOn(b.getInstallStep());
     run_step.dependOn(&run.step);
+}
+
+/// 配るときに添えるライセンス文を置く。足したら third_party/LICENSES.md の表にも書く。
+fn installLicenses(b: *std.Build, os: std.Target.Os.Tag, conpty: bool) void {
+    const Text = struct { []const u8, []const u8 };
+    b.installFile("LICENSE", "licenses/oretty.txt");
+    for ([_]Text{
+        .{ "LICENSES.md", "README.md" },
+        .{ "glfw/LICENSE.md", "glfw.md" },
+        .{ "imgui/LICENSE.txt", "imgui.txt" },
+        .{ "unicode/LICENSE", "unicode.txt" },
+        .{ "zig/LICENSE", "zig.txt" },
+        .{ "nerd-fonts/SOURCES.md", "nerd-fonts/SOURCES.md" },
+        .{ "nerd-fonts/LICENSE", "nerd-fonts/LICENSE" },
+    }) |text| b.installFile(b.fmt("third_party/{s}", .{text[0]}), b.fmt("licenses/{s}", .{text[1]}));
+    b.installDirectory(.{
+        .source_dir = b.path("third_party/nerd-fonts/licenses"),
+        .install_dir = .prefix,
+        .install_subdir = "licenses/nerd-fonts/licenses",
+    });
+    if (conpty) {
+        b.installFile("third_party/conpty/LICENSE", "licenses/conpty.txt");
+        b.installFile("third_party/conpty/NOTICE.md", "licenses/conpty-NOTICE.md");
+    }
+    if (os == .linux) b.installDirectory(.{
+        .source_dir = b.path("third_party/glfw/deps/wayland"),
+        .install_dir = .prefix,
+        .install_subdir = "licenses/wayland",
+    });
+
+    // Zig が実行ファイルに組み込むもの。文は Zig に付いてくる
+    for ([_]Text{
+        .{ "libcxx/LICENSE.TXT", "libcxx.txt" },
+        .{ "libcxxabi/LICENSE.TXT", "libcxxabi.txt" },
+        .{ "libunwind/LICENSE.TXT", "libunwind.txt" },
+    }) |text| installZigText(b, text[0], text[1]);
+    if (os == .windows) installZigText(b, "libc/mingw/COPYING", "mingw-w64.txt");
+}
+
+fn installZigText(b: *std.Build, from: []const u8, to: []const u8) void {
+    const source: std.Build.LazyPath = .{ .relative = .{ .base = .zig_lib, .sub_path = from } };
+    b.getInstallStep().dependOn(&b.addInstallFile(source, b.fmt("licenses/{s}", .{to})).step);
 }
 
 fn addExe(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, wayland_headers: ?[]const u8) *std.Build.Step.Compile {

@@ -87,7 +87,7 @@ src/
                       tabs.zig（タブの一覧、移動先の選び方、配置の保存）, input_router, action, keymap, default_keys.toml,
                       config, schemes.zig（選べる配色）, toml, problems, watcher.zig（設定ファイルの変化を知る）,
                       palette.zig（コマンドパレットの中身）, settings.zig（設定画面の中身）, update.zig（最新のビルドへの入れ替え）,
-                      window_size.zig（ウィンドウの大きさの保存）, copy_mode.zig（コピーモード）, search.zig（文字を探す）, url.zig（URL を見つけて開く）, cwd.zig（シェルの作業フォルダを読む）, console.zig（コマンドとしての出力）, setup.zig（`--init`）, xdg_entry.zig（`--xdg-entry`）, skk.zig（キーの受け渡し、辞書の読み込みと保存）,
+                      window_size.zig（ウィンドウの大きさの保存）, copy_mode.zig（コピーモード）, search.zig（文字を探す）, url.zig（URL を見つけて開く）, cwd.zig（シェルの作業フォルダを読む）, prompts.zig（プロンプトと出力を探す）, console.zig（コマンドとしての出力）, setup.zig（`--init`）, xdg_entry.zig（`--xdg-entry`）, skk.zig（キーの受け渡し、辞書の読み込みと保存）,
                       clock.zig（今日の日付）, composer.zig（SKK と1行入力を重ねる。辞書登録もここ）, line_edit.zig（欄の中身）
   pty/                pty.zig（待ち行列とスレッド）, command.zig（シェルと環境変数）, posix.zig, conpty.zig
   vt/                 core.zig（境界）, parser.zig, state.zig, width.zig, width_table.zig（生成物）, splitter.zig, grid.zig,
@@ -201,6 +201,7 @@ pub const Event = union(enum) {
     reply: []const u8, // PTY へ返す
     clipboard: []const u8, // Base64 のまま
     cwd: Reported,         // シェルの作業フォルダ。OSC 7 と OSC 9;9
+    mark: struct { row: u16, part: PromptPart }, // プロンプト、入力、出力の始まり。OSC 133
     link: struct { url: []const u8, id: *u16 }, // 番号は Grid が書く
     resize: struct { size: Size, up_primary: u16, up_alternate: u16, cursor: *Reflowed }, // 縮める前に上へ送る行数と、並べ直した後のカーソル
 };
@@ -600,8 +601,20 @@ jisx0201 = false
 | コピーして出る（選択がなければ出るだけ） | `Enter` `y` |
 | 古いほうへ / 新しいほうへ検索 | `?` / `/` |
 | 同じ向きの次 / 逆向きの次 | `n` / `N` |
+| 前のプロンプト / 次のプロンプト | `[` / `]` |
+| 直前のコマンドの出力を選ぶ | `O` |
 | カーソルの所の URL を開く | `u` |
 | 選択を外す、出る / すぐ出る | `Esc` `Ctrl+[` `Ctrl+G` / `q` |
+
+### プロンプトの目印
+
+シェルが OSC 133 で知らせた行を覚え、コピーモードでプロンプトの間を飛ぶ、コマンドの出力を選ぶのに使う（`prompts.zig`）。シェルの設定は `README.md` にある。
+
+- `A` プロンプトの始まり、`B` 入力の始まり、`C` 出力の始まりを、行の印（`Line.marks`）として持つ。履歴に入っても、幅を変えて並べ直しても付いていく。行を全部消すと、印も消える。
+- 出力は、`C` の行から次の `A` の前の行まで。`C` を知らせないシェル（PowerShell）では、`B` の行の次から。前後の空の行は除く。
+- `D`（終わりと終了コード）は使わない。プロンプトの前で改行しない出力は、最後の行が選ばれない。
+- `copy_mode.select_output` は、カーソルのあるコマンドの出力を選ぶ。まだ何も出していなければ、その前のものを選ぶ。
+- `copy_mode.previous_prompt` と `copy_mode.select_output` は、コピーモードの外からも使える（コマンドパレットに出る）。
 
 ### 検索
 

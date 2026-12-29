@@ -75,6 +75,16 @@ pub const Reflowed = struct {
     done: bool = false,
 };
 
+/// シェルが知らせる、行の役割（OSC 133）
+pub const PromptPart = enum {
+    /// プロンプトの始まり
+    prompt,
+    /// ここからコマンドを打つ
+    input,
+    /// ここからコマンドの出力
+    output,
+};
+
 /// 届いたままの作業フォルダ。中身は調べていない
 pub const Reported = union(enum) {
     /// OSC 7。`file://ホスト名/パス`
@@ -104,6 +114,8 @@ pub const Event = union(enum) {
     clipboard: []const u8,
     /// シェルの作業フォルダ
     cwd: Reported,
+    /// この行からの役割
+    mark: struct { row: u16, part: PromptPart },
     /// この後の文字に付けるリンク。届くのは開いてよい URL だけ。画面を持つ側が、番号を id に書く
     link: struct { url: []const u8, id: *u16 },
     /// 大きさを変える。行を減らすときは、先に各画面を up 行だけ上へ送る。

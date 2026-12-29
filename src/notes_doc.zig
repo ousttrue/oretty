@@ -42,6 +42,7 @@ pub const sections = [_]Section{
         .{ "<code>OSC 9 ; 9 ; パス</code>", "同じ。Windows でだけ使う。通知や進み具合（ほかの <code>OSC 9</code>）には対応しない" },
         .{ "<code>OSC 8 ; ; URL</code>", "文字にリンクを付ける。重ねると行き先が出て、クリックで開く。<code>http</code> と <code>https</code> だけ。<code>id=</code> は見ず、同じ URL を1つのリンクとみなす" },
         .{ "<code>OSC 10</code> <code>11 ; ?</code>", "今の文字色と背景色を答える。色を変える指定は無視する" },
+        .{ "<code>OSC 133 ; A</code> <code>B</code> <code>C</code>", "プロンプト、入力、出力の始まり。コピーモードで<a href=\"commands.html#copy_mode.previous_prompt\">プロンプトの間を飛ぶ</a>、<a href=\"commands.html#copy_mode.select_output\">出力を選ぶ</a>のに使う。<code>D</code>（終わり）は使わない" },
         .{ "<code>OSC 52 ; c ; Base64</code>", "クリップボードに書く。<a href=\"config.html#terminal.clipboard_write\"><code>terminal.clipboard_write</code></a> で切れる。<strong>読み出し（<code>?</code>）には答えない</strong>。<code>p</code>（選択範囲）だけへの書き込みは無視する" },
     } },
     .{ .id = "graphics", .title = "画像（Kitty Graphics Protocol）", .text = "<p><code>APC G 項目=値,… ; データ ST</code> の形で届く。仕様は <a href=\"https://sw.kovidgoyal.net/kitty/graphics-protocol/\">kitty の文書</a>にある。Windows では、同梱の <code>conpty.dll</code> と <code>OpenConsole.exe</code> が要る（OS 標準のものは画像を捨てる）。</p>\n", .head = .{ "項目", "対応" }, .rows = &.{
@@ -151,7 +152,7 @@ pub const behavior =
     \\</ul>
     \\<h3>対応しないもの</h3>
     \\<ul>
-    \\<li>Sixel、iTerm2 の画像（<code>OSC 1337</code>）、色の番号の変更（<code>OSC 4</code>）、カーソルの色（<code>OSC 12</code>）、プロンプトの目印（<code>OSC 133</code>）</li>
+    \\<li>Sixel、iTerm2 の画像（<code>OSC 1337</code>）、色の番号の変更（<code>OSC 4</code>）、カーソルの色（<code>OSC 12</code>）</li>
     \\</ul>
     \\
 ;

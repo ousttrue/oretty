@@ -1424,9 +1424,9 @@ pub const App = struct {
             .@"scroll.bottom" => pane.scrollTo(null),
             else => {
                 // 残りは、コピーモードの操作だけ
-                if (tab.copy == null and action == .@"copy_mode.search_backward") {
+                if (tab.copy == null and action.entersCopyMode()) {
                     const c = tab.beginCopy(self.gpa) orelse return;
-                    c.openField(pane, true, true);
+                    if (action == .@"copy_mode.search_backward") c.openField(pane, true, true) else _ = c.perform(pane, action);
                     if (self.settings) |*s| s.active = false;
                 } else if (tab.copy) |*c| switch (c.perform(pane, action)) {
                     .stay => {},

@@ -10,6 +10,7 @@ const Query = @import("search.zig").Query;
 const Action = @import("action.zig").Action;
 const Composer = @import("composer.zig").Composer;
 const Pane = @import("pane.zig").Pane;
+const prompts = @import("prompts.zig");
 
 pub const Select = enum { none, char, line, block };
 
@@ -32,7 +33,7 @@ pub const CopyMode = struct {
     /// 検索の結果。次に動くまで見せる
     notice: Notice = .none,
 
-    pub const Notice = enum { none, missing, oldest, newest, no_url };
+    pub const Notice = enum { none, missing, oldest, newest, no_url, no_prompt, no_output };
 
     /// 検索の欄
     pub const Field = struct {
@@ -133,6 +134,16 @@ pub const CopyMode = struct {
             .@"copy_mode.search_forward" => self.openField(pane, false, false),
             .@"copy_mode.search_next" => self.find(pane, self.older),
             .@"copy_mode.search_previous" => self.find(pane, !self.older),
+            .@"copy_mode.previous_prompt" => self.toPrompt(pane, prompts.previous(grid, at.line)),
+            .@"copy_mode.next_prompt" => self.toPrompt(pane, prompts.next(grid, at.line)),
+            .@"copy_mode.select_output" => if (prompts.outputAt(grid, at.line)) |found| {
+                self.kind = .line;
+                self.selectLine(pane, .{ .line = found.last, .col = 0 });
+                // 長い出力でも、始まりが見えるようにする
+                self.moveTo(pane, .{ .line = found.first, .col = 0 });
+            } else {
+                self.notice = .no_output;
+            },
             .@"copy_mode.open_url" => return .open_url,
             else => {},
         }
@@ -145,6 +156,17 @@ pub const CopyMode = struct {
     pub fn moveTo(self: *CopyMode, pane: *Pane, place: Place) void {
         self.put(pane, place);
         self.want = (self.cursor(pane) orelse return).col;
+    }
+
+    /// 画面の外なら、一番上に見せる
+    fn toPrompt(self: *CopyMode, pane: *Pane, line: ?u64) void {
+        const number = line orelse {
+            self.notice = .no_prompt;
+            return;
+        };
+        const top = pane.visibleTop();
+        if (number < top or number >= top + pane.grid.size.rows) pane.scrollTo(number);
+        self.moveTo(pane, .{ .line = number, .col = 0 });
     }
 
     fn put(self: *CopyMode, pane: *Pane, place: Place) void {
@@ -513,6 +535,9 @@ const Fixture = struct {
             'o' => .@"copy_mode.other_end",
             'n' => .@"copy_mode.search_next",
             'N' => .@"copy_mode.search_previous",
+            '[' => .@"copy_mode.previous_prompt",
+            ']' => .@"copy_mode.next_prompt",
+            'O' => .@"copy_mode.select_output",
             'q' => .@"copy_mode.close",
             'x' => .@"copy_mode.cancel",
             'y' => .@"copy_mode.copy",
@@ -690,6 +715,28 @@ test "出力が届いても、見ている所は動かない" {
     try testing.expectEqual(null, f.copy.cursor(&f.pane));
     try testing.expectEqual(.close, try f.press("j"));
     f.pane.vt.write("\x1b[?1049l");
+}
+
+test "プロンプトの間を動き、出力を選ぶ" {
+    var f: Fixture = undefined;
+    try f.init(10, 3, "\x1b]133;A\x07$ a\r\n\x1b]133;C\x071\r\n2\r\n3\r\n4\r\n\x1b]133;A\x07$ ");
+    defer f.deinit();
+    try f.at(5, 2);
+    _ = try f.press("O");
+    try f.at(1, 0);
+    try testing.expectEqual(1, f.pane.visibleTop());
+    try f.selected("1\n2\n3\n4");
+    try testing.expectEqual(.stay, try f.press("x["));
+    try f.at(0, 0);
+    _ = try f.press("[");
+    try testing.expectEqual(.no_prompt, f.copy.notice);
+    _ = try f.press("]");
+    try f.at(5, 0);
+    try testing.expectEqual(.none, f.copy.notice);
+    // 目印を付けないシェル
+    f.pane.vt.write("\x1b[H\x1b[2J\x1b[3J");
+    _ = try f.press("O");
+    try testing.expectEqual(.no_output, f.copy.notice);
 }
 
 test "検索" {

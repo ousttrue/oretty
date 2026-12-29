@@ -498,6 +498,8 @@ fn detail(action: Action) ?[]const u8 {
         .@"copy_mode.open" => "キーボードで画面と履歴を動き、選んでコピーする。動きは tmux の vi 風の設定に合わせてある。入っている間は、出力が届いても見ている所は動かない。マウスでドラッグしても入り、右上の札で行、矩形、文字を切り替えられる。",
         .@"copy_mode.select_line" => "折り返してつながった行は、まとめて選ぶ。",
         .@"copy_mode.search_backward" => "コピーモードの外で使うと、入ってから検索を始める。打つたびに探し、<kbd>Enter</kbd> でそこに残り、<kbd>Esc</kbd> で元の所に戻る。英字の大文字を含めたときだけ、大文字と小文字を区別する。",
+        .@"copy_mode.previous_prompt", .@"copy_mode.next_prompt" => "シェルがプロンプトの位置を知らせている（OSC 133）ときに使える。設定は <a href=\"https://github.com/ousttrue/oretty#シェルの設定\">README</a> にある。",
+        .@"copy_mode.select_output" => "カーソルのあるコマンドの出力を、行で選ぶ。まだ何も出していなければ、その前のもの。続けて <kbd>Enter</kbd> でコピーする。シェルの設定が要るのは <a href=\"#copy_mode.previous_prompt\"><code>copy_mode.previous_prompt</code></a> と同じ。",
         .@"colors.choose" => "右端に一覧を出す。選ぶとその場で反映し、決定すると設定ファイルに保存する。やめると元に戻る。",
         .@"app.update" => "1回目は裏でダウンロードし、2回目で確認してから開き直す。シェルはすべて終わるが、タブの配置と作業フォルダは戻る。配布しているビルドだけで使える。",
         .@"palette.open" => "文字を打つと、説明と名前の両方から探す。空白で区切ると、すべてを含むものに絞る。最近使ったものが上に出る。",

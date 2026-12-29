@@ -32,6 +32,17 @@ pub const Extra = struct {
     text: [max_cluster - 1]u21,
 };
 
+/// シェルが付けた目印（OSC 133）。1行にいくつも付くことがある
+pub const Marks = packed struct {
+    prompt: bool = false,
+    input: bool = false,
+    output: bool = false,
+
+    pub fn with(a: Marks, b: Marks) Marks {
+        return .{ .prompt = a.prompt or b.prompt, .input = a.input or b.input, .output = a.output or b.output };
+    }
+};
+
 /// 表示とコピーのための読み取り専用の行。Grid を変えるまで有効
 pub const Line = struct {
     cells: []const Cell,
@@ -39,6 +50,7 @@ pub const Line = struct {
     extras: []const Extra,
     /// 次の行へ続いている
     wrapped: bool,
+    marks: Marks = .{},
 
     pub const View = struct {
         /// 0 は空白
@@ -83,7 +95,7 @@ pub const Line = struct {
         const styles = try gpa.dupe(Pen, self.styles);
         errdefer gpa.free(styles);
         const extras = try gpa.dupe(Extra, self.extras);
-        return .{ .cells = cells, .styles = styles, .extras = extras, .wrapped = self.wrapped };
+        return .{ .cells = cells, .styles = styles, .extras = extras, .wrapped = self.wrapped, .marks = self.marks };
     }
 
     /// dupe で作ったものだけを渡す
@@ -103,6 +115,7 @@ pub const Row = struct {
     styles: std.ArrayList(Pen) = .empty,
     extras: std.ArrayList(Extra) = .empty,
     wrapped: bool = false,
+    marks: Marks = .{},
 
     pub fn deinit(self: *Row, gpa: Allocator) void {
         gpa.free(self.cells);
@@ -125,6 +138,7 @@ pub const Row = struct {
             .styles = self.styles.items,
             .extras = self.extras.items,
             .wrapped = self.wrapped,
+            .marks = self.marks,
         };
     }
 
@@ -133,6 +147,7 @@ pub const Row = struct {
         self.styles.clearRetainingCapacity();
         self.extras.clearRetainingCapacity();
         self.wrapped = false;
+        self.marks = .{};
         @memset(self.cells, self.blank(gpa, pen));
     }
 

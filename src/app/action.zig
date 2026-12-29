@@ -94,6 +94,9 @@ pub const Action = enum {
     @"copy_mode.search_forward",
     @"copy_mode.search_next",
     @"copy_mode.search_previous",
+    @"copy_mode.previous_prompt",
+    @"copy_mode.next_prompt",
+    @"copy_mode.select_output",
     @"copy_mode.open_url",
 
     @"app.update",
@@ -219,6 +222,9 @@ pub const Action = enum {
             .@"copy_mode.search_forward" => "新しいほうへ検索する",
             .@"copy_mode.search_next" => "同じ向きの次へ",
             .@"copy_mode.search_previous" => "逆向きの次へ",
+            .@"copy_mode.previous_prompt" => "前のプロンプトへ",
+            .@"copy_mode.next_prompt" => "次のプロンプトへ",
+            .@"copy_mode.select_output" => "直前のコマンドの出力を選ぶ",
             .@"copy_mode.open_url" => "カーソルの所の URL を開く",
             .@"app.update" => "最新のビルドに更新する（2回目で開き直す）",
             .@"colors.choose" => "配色を選ぶ。端末に反映しながら試せる",
@@ -280,6 +286,14 @@ pub const Action = enum {
         };
     }
 
+    /// コピーモードの外でも使え、入ってから行う
+    pub fn entersCopyMode(self: Action) bool {
+        return switch (self) {
+            .@"copy_mode.search_backward", .@"copy_mode.previous_prompt", .@"copy_mode.select_output" => true,
+            else => false,
+        };
+    }
+
     /// その文脈で意味を持つか。持たない割り当ては設定の誤りとして扱う。
     pub fn allowedIn(self: Action, context: Context) bool {
         if (self == .@"skk.toggle" or self == .@"settings.open" or self == .@"palette.open" or self == .@"copy_mode.open") return true;
@@ -290,7 +304,7 @@ pub const Action = enum {
         if (std.mem.startsWith(u8, name, "line_edit.")) return context == .line_edit;
         if (std.mem.startsWith(u8, name, "settings.")) return context == .settings;
         if (std.mem.startsWith(u8, name, "palette.")) return context == .palette;
-        if (std.mem.startsWith(u8, name, "copy_mode.")) return context == .copy_mode or (context == .global and self == .@"copy_mode.search_backward");
+        if (std.mem.startsWith(u8, name, "copy_mode.")) return context == .copy_mode or (context == .global and self.entersCopyMode());
         if (std.mem.startsWith(u8, name, "key_capture.")) return context == .key_capture;
         return true;
     }

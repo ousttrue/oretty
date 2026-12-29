@@ -363,6 +363,18 @@ pub const State = struct {
                 // 問い合わせには答えない。中身が漏れるため
                 if (data64.len > 0 and data64[0] != '?') self.emit(.{ .clipboard = data64 });
             },
+            133 => {
+                // 後ろに、終了コードなどの項目が付くことがある
+                if (body.len == 0 or (body.len > 1 and body[1] != ';')) return;
+                const part: core.PromptPart = switch (body[0]) {
+                    // 続きの行のプロンプト（`> ` など）は、入力の途中
+                    'A' => if (std.mem.indexOf(u8, body, ";k=s") != null) return else .prompt,
+                    'B' => .input,
+                    'C' => .output,
+                    else => return,
+                };
+                self.emit(.{ .mark = .{ .row = self.cursor.row, .part = part } });
+            },
             else => {},
         }
     }

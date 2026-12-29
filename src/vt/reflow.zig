@@ -68,6 +68,7 @@ pub const Flow = struct {
                 n = 1; // 1桁の画面には置けないので、空白になる
             }
             try self.begin();
+            if (from == 0) self.row.marks = self.row.marks.with(line.marks);
             try self.pieces.append(self.gpa, .{
                 .old_line = number,
                 .old_col = @intCast(from),

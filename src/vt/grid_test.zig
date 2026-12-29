@@ -303,6 +303,8 @@ fn hammer(gpa: std.mem.Allocator, random: std.Random, steps: usize) !void {
         "\x1b[?1049l",
         "\x1b[3J",
         "\x1b[?2J",
+        "\x1b]133;A\x07",
+        "\x1b]133;C\x07",
         "abcdefghijk",
     };
     const t = Term.create(gpa, 1 + random.uintLessThan(u16, 12), 1 + random.uintLessThan(u16, 8), random.uintLessThan(usize, 6)) catch return;

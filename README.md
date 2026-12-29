@@ -74,20 +74,37 @@ SKK の辞書がなければ、取ってくるためのコマンドが表示さ�
 ドラッグ（行）、ダブルクリック（単語）、トリプルクリック（行）で選ぶと、コピーモードに入る。右上の札を押すと、行、矩形、文字の順に選び方が変わる。隣のボタンで、コピーして終わるか、やめる。
 マウスを使うアプリの中でも、Shift を押しながらドラッグすれば選べる。
 
-新しいタブと分割は、シェルが作業フォルダを知らせていれば（OSC 7 か OSC 9;9）、今のタブと同じフォルダで開く。次に起動したときも、タブごとに元のフォルダで開く。fish は何もしなくても知らせる。ほかのシェルでは、次のように設定する。
+### シェルの設定
+
+シェルが知らせると使える機能が2つある。
+
+- **作業フォルダ**（OSC 7 か OSC 9;9）: 新しいタブと分割が、今のタブと同じフォルダで開く。次に起動したときも、タブごとに元のフォルダで開く。
+- **プロンプトの目印**（OSC 133）: コピーモードの `[` と `]` で前後のプロンプトへ飛び、`O` で直前のコマンドの出力を選ぶ。コマンドパレットからも使える。
+
+fish は何もしなくても知らせる（目印は 4.0 から）。ほかのシェルでは、設定ファイルの最後に次のように書く。
 
 ```sh
 # ~/.bashrc
 PROMPT_COMMAND='printf "\033]7;file://%s%s\033\\" "$HOSTNAME" "${PWD//%/%25}"'"${PROMPT_COMMAND:+;$PROMPT_COMMAND}"
+PS1='\[\e]133;A\e\\\]'"$PS1"'\[\e]133;B\e\\\]'
+PS0='\e]133;C\e\\'"$PS0"
 # ~/.zshrc
 autoload -Uz add-zsh-hook
 oretty_cwd() { printf '\033]7;file://%s%s\033\\' "$HOST" "${PWD//\%/%25}" }
+oretty_output() { printf '\033]133;C\033\\' }
 add-zsh-hook precmd oretty_cwd
+add-zsh-hook preexec oretty_output
+PS1=$'%{\e]133;A\e\\%}'"$PS1"$'%{\e]133;B\e\\%}'
 ```
 
 ```powershell
 # $PROFILE
-function prompt { "$([char]27)]9;9;$($PWD.ProviderPath)$([char]27)\PS $PWD> " }
+$oretty_prompt = $function:prompt
+function prompt {
+    $text = -join (& $oretty_prompt)
+    $e = [char]27
+    "$e]133;A$e\$text$e]9;9;$($PWD.ProviderPath)$e\$e]133;B$e\"
+}
 ```
 
 ## 設定

@@ -45,6 +45,8 @@ pub fn draw(fonts: *Fonts, pane: *const Pane, copy: *const CopyMode, area: Area,
             .oldest => "  これより前にはありません",
             .newest => "  これより後にはありません",
             .no_url => "  URL がありません",
+            .no_prompt => "  プロンプトがありません",
+            .no_output => "  出力がありません",
         },
     }) catch kind;
     const copy_label = " コピー ";

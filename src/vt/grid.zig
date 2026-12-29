@@ -108,6 +108,14 @@ pub const Grid = struct {
             .wrap => |w| if (w.row < self.size.rows) {
                 self.active().rows[w.row].wrapped = w.on;
             },
+            .mark => |m| if (m.row < self.size.rows) {
+                const marks = &self.active().rows[m.row].marks;
+                switch (m.part) {
+                    .prompt => marks.prompt = true,
+                    .input => marks.input = true,
+                    .output => marks.output = true,
+                }
+            },
             .scroll => |s| self.scroll(s.rect, s.up, s.left),
             .erase => |e| self.erase(e.rect, e.selective),
             .clear_scrollback => self.clearHistory(),

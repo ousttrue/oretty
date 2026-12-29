@@ -101,6 +101,10 @@ const Screen = struct {
                 .title_pop => self.log.append(testing.allocator, '-') catch @panic("メモリ不足"),
                 else => {},
             },
+            .mark => |m| {
+                check(m.row < self.size.rows);
+                self.log.print(testing.allocator, "{t}{d} ", .{ m.part, m.row }) catch @panic("メモリ不足");
+            },
             .cwd => |cwd| switch (cwd) {
                 inline else => |text| self.log.appendSlice(testing.allocator, text) catch @panic("メモリ不足"),
             },
@@ -412,6 +416,15 @@ test "題名を積む、戻す" {
     s.write("\x1b[22;0t\x1b[23;0t\x1b[22t\x1b[22;2t\x1b[23;1t");
     try s.expectReply("+-++-");
     s.write("\x1b[22;9t\x1b[21t\x1b[>22t");
+    try s.expectReply("");
+}
+
+test "プロンプトの目印" {
+    const s = try Screen.create(10, 5);
+    defer s.destroy();
+    s.write("\x1b]133;A;aid=1\x07$ \x1b]133;B\x07ls\r\n\x1b]133;C\x07x\r\n\x1b]133;D;0\x07");
+    try s.expectReply("prompt0 input0 output1 ");
+    s.write("\x1b]133;A;k=s\x07\x1b]133;\x07\x1b]133;AB\x07\x1b]133;Z\x07");
     try s.expectReply("");
 }
 

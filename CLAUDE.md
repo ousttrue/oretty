@@ -642,7 +642,7 @@ zig build width-table                          # 文字幅の表を作り直す�
 `master` に push すると、GitHub Actions が両 OS でテストし、通れば最新のビルドを `gh-pages` ブランチに置く（<https://ousttrue.github.io/oretty/>）。
 
 - 外部のアクションは使わない。使うなら4章の監査が要る。Zig はハッシュを照合してから使う。
-- `gh-pages` は毎回1コミットに作り直す。前のビルドは残らない。残したい版は、タグと Release で持つ。
+- `gh-pages` は毎回1コミットに作り直す。前のビルドは残らない。古い版が要るときは、タグからビルドする。Release に実行ファイルは添付しない。
 - 両 OS 向けを Linux でビルドする。CPU と glibc（2.31）を固定する。指定しないと、ビルドした機械に合わせたものになる。
 - Zig の版を上げたら、`tools/ci_zig.sh` の版とハッシュも替える。
 - まとめる所だけなら、Linux で `sh tools/pages.sh <出力フォルダ>` で試せる。

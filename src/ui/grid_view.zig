@@ -84,6 +84,8 @@ pub const Fonts = struct {
     /// 色付きの字形があるか
     colored: std.AutoHashMapUnmanaged(u21, bool) = .empty,
     cell_width: f32 = 8,
+    /// 1つ目のフォントの、描く大きさでの字幅。cell_width を1画素近く超えることがある
+    advance: f32 = 8,
     cell_height: f32 = 16,
     ascent: f32 = 12,
     /// 行の高さの倍率。`setLineHeight` で変える
@@ -148,7 +150,9 @@ pub const Fonts = struct {
         self.text_ascent = @round(im.im_font_ascent(first.id, first.size));
         self.text_height = @max(1, self.text_ascent + @ceil(-im.im_font_descent(first.id, first.size)));
         self.setLineHeight(self.line_height);
-        self.cell_width = @max(1, @round(im.im_font_advance(first.id, first.size, 'M')));
+        self.advance = im.im_font_advance(first.id, first.size, 'M');
+        // ImGui は行の高さを整数にするので、字は em より少し大きいか小さい。幅は em どおりの大きさから決める
+        self.cell_width = @max(1, @round(self.advance * em * first.height_per_em / first.size));
         self.em = em;
     }
 
@@ -226,7 +230,8 @@ pub const Fonts = struct {
         var size = font.size;
         var advance = im.im_font_advance(font.id, size, c);
         if (style.widen and advance > available + 0.5) available += self.cell_width;
-        if (advance > available + 0.5) {
+        // 1つ目のフォントの普通の字は、わずかに超えても縮めない
+        if (advance > @max(available, if (i == 0) self.advance * cells else 0) + 0.5) {
             size = @max(1, @floor(size * available / advance));
             advance = im.im_font_advance(font.id, size, c);
         }

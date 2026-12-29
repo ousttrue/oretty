@@ -41,7 +41,8 @@ pub const sections = [_]Section{
         .{ "<code>OSC 7 ; file://ホスト名/パス</code>", "シェルの作業フォルダ。新しいタブと分割を、同じフォルダで開く。ホスト名が違うもの（SSH の先）は使わない。Windows では <code>C:/…</code> の形だけ" },
         .{ "<code>OSC 9 ; 9 ; パス</code>", "同じ。Windows でだけ使う。通知や進み具合（ほかの <code>OSC 9</code>）には対応しない" },
         .{ "<code>OSC 8 ; ; URL</code>", "文字にリンクを付ける。重ねると行き先が出て、クリックで開く。<code>http</code> と <code>https</code> だけ。<code>id=</code> は見ず、同じ URL を1つのリンクとみなす" },
-        .{ "<code>OSC 10</code> <code>11 ; ?</code>", "今の文字色と背景色を答える。色を変える指定は無視する" },
+        .{ "<code>OSC 4 ; 番号 ; 色</code>", "0 から 255 番の色を変える。並べて書ける。<code>OSC 104</code> で戻す" },
+        .{ "<code>OSC 10</code> <code>11</code> <code>12 ; 色</code>", "文字、背景、カーソルの色を変える。<code>OSC 110</code> <code>111</code> <code>112</code> で戻す。どれも、そのタブだけに効く。色は <code>rgb:rr/gg/bb</code> か <code>#rrggbb</code> で書き、<code>?</code> なら今の色を答える" },
         .{ "<code>OSC 133 ; A</code> <code>B</code> <code>C</code>", "プロンプト、入力、出力の始まり。コピーモードで<a href=\"commands.html#copy_mode.previous_prompt\">プロンプトの間を飛ぶ</a>、<a href=\"commands.html#copy_mode.select_output\">出力を選ぶ</a>のに使う。<code>D</code>（終わり）は使わない" },
         .{ "<code>OSC 52 ; c ; Base64</code>", "クリップボードに書く。<a href=\"config.html#terminal.clipboard_write\"><code>terminal.clipboard_write</code></a> で切れる。<strong>読み出し（<code>?</code>）には答えない</strong>。<code>p</code>（選択範囲）だけへの書き込みは無視する" },
     } },
@@ -153,7 +154,7 @@ pub const behavior =
     \\</ul>
     \\<h3>対応しないもの</h3>
     \\<ul>
-    \\<li>Sixel、iTerm2 の画像（<code>OSC 1337</code>）、色の番号の変更（<code>OSC 4</code>）、カーソルの色（<code>OSC 12</code>）</li>
+    \\<li>Sixel、iTerm2 の画像（<code>OSC 1337</code>）</li>
     \\</ul>
     \\
 ;

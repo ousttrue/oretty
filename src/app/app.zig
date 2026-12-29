@@ -430,7 +430,7 @@ pub const App = struct {
         const colors = wanted.resolve();
         if (std.meta.eql(colors, self.colors)) return;
         self.colors = colors;
-        for (self.tabs.list.items) |tab| tab.pane.vt.setDefaultColors(colors.foreground, colors.background);
+        for (self.tabs.list.items) |tab| tab.pane.vt.setDefaultColors(colors.foreground, colors.background, colors.ansi);
     }
 
     fn eql(a: anytype, b: @TypeOf(a)) bool {
@@ -868,8 +868,7 @@ pub const App = struct {
             .cwd = cwd,
             .host = self.host,
             .wake = .{ .func = wake },
-            .fg = self.colors.foreground,
-            .bg = self.colors.background,
+            .colors = self.colors,
             .skk = &self.skk.env,
         });
         errdefer pane.destroy();
@@ -1173,7 +1172,8 @@ pub const App = struct {
         if (tab.copy) |*c| if (c.cursor(pane) == null) tab.endCopy();
         const copying: ?*CopyMode = if (tab.copy) |*c| c else null;
         const reverse = pane.vt.modes().reverse;
-        im.im_rect(tab.area.x, tab.area.y, tab.area.x + tab.area.width, tab.area.y + tab.area.height, color(if (reverse) self.colors.foreground else self.colors.background));
+        const colors: grid_view.Colors = .init(pane.vt.palette(), &self.colors);
+        im.im_rect(tab.area.x, tab.area.y, tab.area.x + tab.area.width, tab.area.y + tab.area.height, color(if (reverse) colors.foreground else colors.background));
         const pos = pane.vt.cursor();
         const input = tab.input();
         const base = pane.skk.root.view();
@@ -1192,7 +1192,7 @@ pub const App = struct {
             .col = @min(pos.col, pane.grid.size.cols - 1),
             .shape = pane.cursor_shape orelse .block,
             .focused = active,
-            .color = if (pane.skk.root.enabled) skk_view.cursorColor(&base) else null,
+            .color = (if (pane.skk.root.enabled) skk_view.cursorColor(&base) else null) orelse pane.vt.palette().changed[@import("../vt/palette.zig").Palette.cursor],
         } else null;
         const pointed = self.pointedUrl(tab);
         defer if (pointed) |p| self.gpa.free(p.url);
@@ -1203,7 +1203,7 @@ pub const App = struct {
         }
         self.found.clearRetainingCapacity();
         if (copying) |c| c.query.visible(&pane.grid, pane.visibleTop(), pane.grid.size.rows, self.gpa, &self.found) catch {};
-        grid_view.draw(&self.fonts, &self.colors, &pane.grid, pane.visibleTop(), x, y, reverse, cursor, pane.selectedRange(), self.found.items, if (pointed) |p| .{ .range = p.range, .link = p.link } else null, .{
+        grid_view.draw(&self.fonts, &colors, &pane.grid, pane.visibleTop(), x, y, reverse, cursor, pane.selectedRange(), self.found.items, if (pointed) |p| .{ .range = p.range, .link = p.link } else null, .{
             .cache = &self.textures,
             .layer = pane.images.active(&pane.grid),
             .size = pane.grid.size,

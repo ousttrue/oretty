@@ -1,6 +1,7 @@
 //! シェル1つ分。擬似端末、VT コア、画面の中身をつなぐ。
 
 const std = @import("std");
+const schemes = @import("schemes.zig");
 const builtin = @import("builtin");
 const Allocator = std.mem.Allocator;
 const pty = @import("../pty/pty.zig");
@@ -30,8 +31,7 @@ pub const Options = struct {
     /// この機械の名前。Pane より長く残すこと
     host: []const u8,
     wake: pty.Wake,
-    fg: [3]u8,
-    bg: [3]u8,
+    colors: schemes.Scheme,
     /// Pane より長く、同じ場所に置いておくこと
     skk: *const skk_engine.Env,
 };
@@ -88,7 +88,7 @@ pub const Pane = struct {
         };
         errdefer self.vt.deinit();
         self.vt.setCellPixels(options.size.cell_width, options.size.cell_height);
-        self.vt.setDefaultColors(options.fg, options.bg);
+        self.vt.setDefaultColors(options.colors.foreground, options.colors.background, options.colors.ansi);
         self.grid = try .init(gpa, size, options.scrollback);
         errdefer self.grid.deinit();
         // シェルが知らせてくるまでは、始めた所にいるとみなす

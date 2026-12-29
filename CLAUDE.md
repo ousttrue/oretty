@@ -90,7 +90,7 @@ src/
                       window_size.zig（ウィンドウの大きさの保存）, copy_mode.zig（コピーモード）, search.zig（文字を探す）, url.zig（URL を見つけて開く）, cwd.zig（シェルの作業フォルダを読む）, prompts.zig（プロンプトと出力を探す）, console.zig（コマンドとしての出力）, setup.zig（`--init`）, xdg_entry.zig（`--xdg-entry`）, skk.zig（キーの受け渡し、辞書の読み込みと保存）,
                       clock.zig（今日の日付）, composer.zig（SKK と1行入力を重ねる。辞書登録もここ）, line_edit.zig（欄の中身）
   pty/                pty.zig（待ち行列とスレッド）, command.zig（シェルと環境変数）, posix.zig, conpty.zig
-  vt/                 core.zig（境界）, parser.zig, state.zig, width.zig, width_table.zig（生成物）, splitter.zig, grid.zig,
+  vt/                 core.zig（境界）, parser.zig, state.zig, width.zig, width_table.zig（生成物）, splitter.zig, palette.zig（色）, grid.zig,
                       line.zig（1行分のセル）, links.zig（リンクの行き先）, reflow.zig（幅に合わせた並べ直し）, key_encoder.zig, mouse_encoder.zig
   font/               font_file.zig（寸法の読み取り）, color_glyphs.zig（絵文字の色と重ね順）, bitmap_glyphs.zig（絵文字の絵）, locate_linux.zig, locate_windows.zig,
                       installed.zig（選べるフォントの一覧）
@@ -507,8 +507,9 @@ jisx0201 = false
 - `colors.choose`（コマンドパレットから）は、同じ一覧を直接出す。選び終えると設定画面には寄らず、端末に戻る。
 - 配色を足すときは、ライセンスを作者の公開元で確かめ、`SOURCES.md` と `AUDIT.md` にも書く。
 - 変えられるのは、文字、背景、選択、検索、ANSI の16色。16 から 255 番は xterm の計算式で決め、アプリが RGB で指定した色はそのまま使う。
-- 開いているタブにもすぐ効く。セルは色を番号で持つので、表示済みの文字も変わる。背景色の問い合わせ（OSC 11）にも、変えた色を答える。
-- カーソルは文字の色。SKK、設定画面、パレット、コピーモードの枠や札の色は変えられない。
+- 開いているタブにもすぐ効く。セルは色を番号で持つので、表示済みの文字も変わる。色の問い合わせにも、変えた色を答える。
+- アプリは、そのタブの色を変えられる（`palette.zig`。OSC 4、10、11、12 と、戻す 104、110、111、112）。設定の配色より優先し、`reset` で消える。選択と検索の色は変わらない。色の名前（`red` など）は読まない。
+- カーソルは文字の色か、アプリが決めた色。SKK がかななどのときは、モードの色を優先する。SKK、設定画面、パレット、コピーモードの枠や札の色は変えられない。
 
 ### タブと画面分割
 

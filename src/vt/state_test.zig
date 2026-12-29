@@ -391,7 +391,7 @@ test "問い合わせへの返事" {
     s.vt.setCellPixels(8, 16);
     s.write("\x1b[14t\x1b[16t");
     try s.expectReply("\x1b[4;80;80t\x1b[6;16;8t");
-    s.vt.setDefaultColors(.{ 1, 2, 3 }, .{ 0x1d, 0x20, 0x21 });
+    s.vt.setDefaultColors(.{ 1, 2, 3 }, .{ 0x1d, 0x20, 0x21 }, @splat(.{ 4, 5, 6 }));
     s.write("\x1b]11;?\x07");
     try s.expectReply("\x1b]11;rgb:1d1d/2020/2121\x1b\\");
     s.write("\x1bP$qr\x1b\\\x1b[5 q\x1bP$q q\x1b\\\x1bP$qm\x1b\\");
@@ -417,6 +417,41 @@ test "題名を積む、戻す" {
     try s.expectReply("+-++-");
     s.write("\x1b[22;9t\x1b[21t\x1b[>22t");
     try s.expectReply("");
+}
+
+test "色を変える" {
+    const s = try Screen.create(10, 5);
+    defer s.destroy();
+    const Rgb = @import("palette.zig").Rgb;
+    s.vt.setDefaultColors(.{ 1, 1, 1 }, .{ 2, 2, 2 }, @splat(.{ 3, 3, 3 }));
+    const p = s.vt.palette();
+    s.write("\x1b]4;1;?;200;rgb:ff/80/00;200;?\x07");
+    try s.expectReply("\x1b]4;1;rgb:0303/0303/0303\x1b\\\x1b]4;200;rgb:ffff/8080/0000\x1b\\");
+    s.write("\x1b]12;?\x07"); // 変えていなければ、文字の色
+    try s.expectReply("\x1b]12;rgb:0101/0101/0101\x1b\\");
+    s.write("\x1b]10;#102030;#405060;rgb:7/8/9\x07\x1b]11;?;?\x07");
+    try s.expectReply("\x1b]11;rgb:4040/5050/6060\x1b\\\x1b]12;rgb:7777/8888/9999\x1b\\");
+    // 配色を変えても、アプリが変えた色は残る
+    s.vt.setDefaultColors(.{ 9, 9, 9 }, .{ 9, 9, 9 }, @splat(.{ 9, 9, 9 }));
+    try testing.expectEqual(Rgb{ 0x10, 0x20, 0x30 }, p.get(256));
+    try testing.expectEqual(Rgb{ 9, 9, 9 }, p.get(1));
+    s.write("\x1b]110\x07\x1b]111;\x07\x1b]112\x1b\\\x1b]4;1;#ffffff;2;#ffffff\x07\x1b]104;1;x;300\x07");
+    for ([_]u16{ 256, 257, 258, 1 }) |slot| try testing.expectEqual(Rgb{ 9, 9, 9 }, p.get(slot));
+    try testing.expectEqual(Rgb{ 255, 255, 255 }, p.get(2));
+    s.write("\x1b]104\x07");
+    try testing.expectEqual(Rgb{ 9, 9, 9 }, p.get(2));
+    // 読めないもの
+    s.write("\x1b]4\x07\x1b]4;\x07\x1b]4;1\x07\x1b]4;256;#ffffff\x07\x1b]4;1;red\x07\x1b]10\x07\x1b]10;\x07\x1b]13;?\x07");
+    try s.expectReply("");
+    for (p.changed) |c| try testing.expectEqual(null, c);
+    // 並べた問い合わせに、いくらでも答えはしない
+    s.write("\x1b]4;");
+    for (0..300) |_| s.write("0;?;");
+    s.write("\x07");
+    try testing.expectEqual(256, std.mem.count(u8, s.log.items, "\x1b]4;0;"));
+    s.log.clearRetainingCapacity();
+    s.write("\x1b]11;#ffffff\x07\x1bc");
+    for (p.changed) |c| try testing.expectEqual(null, c);
 }
 
 test "描き直しの途中" {

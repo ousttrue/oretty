@@ -4,6 +4,8 @@
 //! ECMA-48 と xterm の制御列の文書に従う。左右の余白（DECLRMM）と倍幅の行には対応しない。
 
 const std = @import("std");
+const palette = @import("palette.zig");
+const Palette = palette.Palette;
 const core = @import("core.zig");
 const parser = @import("parser.zig");
 const links = @import("links.zig");
@@ -62,8 +64,7 @@ pub const State = struct {
     /// 画面ごとに持つので、代替画面のまま落ちたアプリの設定は、通常画面に残らない
     kitty_primary: KittyStack = .{},
     kitty_alternate: KittyStack = .{},
-    default_fg: [3]u8 = @splat(0xFF),
-    default_bg: [3]u8 = @splat(0),
+    palette: Palette = .{},
 
     /// アプリが重ねた設定。対応するフラグは1つだけなので、ビットの並びで持つ。一番下のビットが今の設定
     const KittyStack = struct {
@@ -332,9 +333,11 @@ pub const State = struct {
     }
 
     pub fn osc(self: *State, data: []const u8) void {
-        const end = std.mem.indexOfScalar(u8, data, ';') orelse return;
+        const end = std.mem.indexOfScalar(u8, data, ';') orelse data.len;
         const command = std.fmt.parseInt(u16, data[0..end], 10) catch return;
-        const body = data[end + 1 ..];
+        // 引数がなくてもよいのは、色を元に戻すものだけ
+        if (end == data.len and (command < 104 or command > 112)) return;
+        const body = data[@min(end + 1, data.len)..];
         switch (command) {
             0, 1, 2 => if (body.len <= max_title and std.unicode.utf8ValidateSlice(body)) {
                 self.emit(.{ .prop = .{ .title = body } });
@@ -351,10 +354,25 @@ pub const State = struct {
                 if (links.openable(url)) self.emit(.{ .link = .{ .url = url, .id = &pen.link } });
                 self.setPen(pen);
             },
-            10, 11 => if (std.mem.eql(u8, body, "?")) {
-                const c = if (command == 10) self.default_fg else self.default_bg;
-                self.reply("\x1b]{d};rgb:{x:0>2}{x:0>2}/{x:0>2}{x:0>2}/{x:0>2}{x:0>2}\x1b\\", .{ command, c[0], c[0], c[1], c[1], c[2], c[2] });
+            4 => {
+                var it = std.mem.splitScalar(u8, body, ';');
+                // 短い問い合わせを並べて、長い返事を作らせない
+                for (0..256) |_| {
+                    const n = std.fmt.parseInt(u8, it.next() orelse return, 10) catch return;
+                    self.changeColor(n, it.next() orelse return, "4;", n);
+                }
             },
+            // 続けて書くと、次の番号になる
+            10...12 => {
+                var it = std.mem.splitScalar(u8, body, ';');
+                for (command..13) |n| self.changeColor(@intCast(n - 10 + Palette.foreground), it.next() orelse return, "", @intCast(n));
+            },
+            104 => {
+                if (body.len == 0) return self.palette.resetIndexed();
+                var it = std.mem.splitScalar(u8, body, ';');
+                while (it.next()) |n| self.palette.changed[std.fmt.parseInt(u8, n, 10) catch continue] = null;
+            },
+            110...112 => self.palette.changed[command - 110 + Palette.foreground] = null,
             52 => {
                 const sep = std.mem.indexOfScalar(u8, body, ';') orelse return;
                 // 空は既定の場所。c はクリップボード、s は設定しだいで選ぶ場所。p（選択範囲）だけなら何もしない
@@ -377,6 +395,14 @@ pub const State = struct {
             },
             else => {},
         }
+    }
+
+    /// `?` なら今の色を答える。読めない色は無視する
+    fn changeColor(self: *State, slot: Palette.Slot, text: []const u8, prefix: []const u8, n: u16) void {
+        if (std.mem.eql(u8, text, "?")) {
+            const c = self.palette.get(slot);
+            self.reply("\x1b]{s}{d};rgb:{x:0>2}{x:0>2}/{x:0>2}{x:0>2}/{x:0>2}{x:0>2}\x1b\\", .{ prefix, n, c[0], c[0], c[1], c[1], c[2], c[2] });
+        } else if (palette.parse(text)) |c| self.palette.changed[slot] = c;
     }
 
     pub fn dcs(self: *State, s: Csi, data: []const u8) void {
@@ -818,6 +844,7 @@ pub const State = struct {
         self.modes = .{};
         self.cursor_shape = null;
         self.tabs = default_tabs;
+        self.palette.changed = @splat(null);
         self.emit(.{ .prop = .{ .reverse = false } });
         self.emit(.{ .prop = .{ .cursor_blink = true } });
         self.emit(.{ .prop = .{ .cursor_shape = null } });

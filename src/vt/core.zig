@@ -3,6 +3,8 @@
 //! 通知する位置と範囲は、必ず画面内に収まっている。
 
 const std = @import("std");
+const Palette = @import("palette.zig").Palette;
+const Rgb = @import("palette.zig").Rgb;
 const Allocator = std.mem.Allocator;
 const Parser = @import("parser.zig").Parser;
 const State = @import("state.zig").State;
@@ -198,9 +200,16 @@ pub const VtCore = struct {
         self.state.cell_pixels = .{ width, height };
     }
 
-    /// 既定の文字色と背景色。アプリが明暗を調べるときに答える
-    pub fn setDefaultColors(self: *VtCore, fg: [3]u8, bg: [3]u8) void {
-        self.state.default_fg = fg;
-        self.state.default_bg = bg;
+    /// 設定の配色。アプリが変えた色は、そのまま残る
+    pub fn setDefaultColors(self: *VtCore, fg: Rgb, bg: Rgb, ansi: [16]Rgb) void {
+        const p = &self.state.palette;
+        p.default_fg = fg;
+        p.default_bg = bg;
+        p.ansi = ansi;
+    }
+
+    /// 今の色。アプリが変えることがある。変化は通知しない
+    pub fn palette(self: *const VtCore) *const Palette {
+        return &self.state.palette;
     }
 };

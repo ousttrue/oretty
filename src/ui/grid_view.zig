@@ -23,14 +23,33 @@ const image_view = @import("image_view.zig");
 const ImageView = image_view.ImageView;
 
 const schemes = @import("../app/schemes.zig");
-const Colors = schemes.Scheme;
+const Palette = @import("../vt/palette.zig").Palette;
+
+/// 描くときに使う色。文字などはペインごとに変わり、選択と検索は設定で決まる
+pub const Colors = struct {
+    palette: *const Palette,
+    foreground: Rgb,
+    background: Rgb,
+    selection: Rgb,
+    search: Rgb,
+
+    pub fn init(palette: *const Palette, scheme: *const schemes.Scheme) Colors {
+        return .{
+            .palette = palette,
+            .foreground = palette.get(Palette.foreground),
+            .background = palette.get(Palette.background),
+            .selection = scheme.selection,
+            .search = scheme.search,
+        };
+    }
+};
 
 pub const Rgb = schemes.Rgb;
 
 fn resolve(colors: *const Colors, color: core.Color, default: Rgb) Rgb {
     return switch (color) {
         .default => default,
-        .indexed => |n| colors.indexed(n),
+        .indexed => |n| colors.palette.get(n),
         .rgb => |rgb| rgb,
     };
 }

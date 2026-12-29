@@ -57,6 +57,7 @@ test {
     _ = @import("vt/grid_test.zig");
     _ = @import("vt/key_encoder.zig");
     _ = @import("vt/mouse_encoder.zig");
+    _ = @import("vt/palette.zig");
     _ = @import("vt/parser.zig");
     _ = @import("vt/reflow_test.zig");
     _ = @import("vt/splitter.zig");

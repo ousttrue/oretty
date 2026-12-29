@@ -2,7 +2,7 @@
 
 const std = @import("std");
 
-pub const Rgb = [3]u8;
+pub const Rgb = @import("../vt/palette.zig").Rgb;
 
 /// 暗いものの後に、明るいものを並べる
 pub const Name = enum {
@@ -31,16 +31,6 @@ pub const Scheme = struct {
     selection: Rgb,
     search: Rgb,
     ansi: [16]Rgb,
-
-    /// xterm の256色
-    pub fn indexed(self: *const Scheme, n: u8) Rgb {
-        if (n < 16) return self.ansi[n];
-        if (n >= 232) return @splat(8 + (n - 232) * 10);
-        const i = n - 16;
-        var out: Rgb = undefined;
-        for (&out, [_]u8{ i / 36, i / 6 % 6, i % 6 }) |*c, level| c.* = if (level == 0) 0 else 55 + level * 40;
-        return out;
-    }
 };
 
 pub fn get(name: Name) Scheme {
@@ -123,12 +113,3 @@ fn rgb(c: u24) Rgb {
 }
 
 const testing = std.testing;
-
-test "256色の番号" {
-    const s = get(.dracula);
-    try testing.expectEqual(Rgb{ 0xFF, 0x55, 0x55 }, s.indexed(1));
-    try testing.expectEqual(Rgb{ 0x62, 0x72, 0xA4 }, s.indexed(8));
-    try testing.expectEqual(Rgb{ 0, 0, 0 }, s.indexed(16));
-    try testing.expectEqual(Rgb{ 255, 135, 0 }, s.indexed(208));
-    try testing.expectEqual(Rgb{ 238, 238, 238 }, s.indexed(255));
-}

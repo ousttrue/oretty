@@ -5,6 +5,7 @@ const im = @import("imshim.zig");
 const grid_view = @import("grid_view.zig");
 const Fonts = grid_view.Fonts;
 const Area = @import("../app/tabs.zig").Area;
+const CopyButtons = @import("../app/tabs.zig").CopyButtons;
 const Pane = @import("../app/pane.zig").Pane;
 const CopyMode = @import("../app/copy_mode.zig").CopyMode;
 const narrow = @import("../vt/width.zig").narrow;
@@ -12,10 +13,12 @@ const narrow = @import("../vt/width.zig").narrow;
 pub const accent: grid_view.Rgb = .{ 0xFF, 0x9F, 0x30 };
 const accent_color = 0xFF309FFF;
 const badge_text = 0xFF101418;
+const button_color = 0xFF403020;
+const button_text = 0xFFF0F0F0;
 const border = 3;
 
-/// row はカーソルのある行
-pub fn draw(fonts: *Fonts, pane: *const Pane, copy: *const CopyMode, area: Area, row: u16) void {
+/// 札とボタンの範囲を返す。row はカーソルのある行
+pub fn draw(fonts: *Fonts, pane: *const Pane, copy: *const CopyMode, area: Area, row: u16) CopyButtons {
     const x0: f32, const y0: f32 = .{ @floatCast(area.x), @floatCast(area.y) };
     const x1 = x0 + @as(f32, @floatCast(area.width));
     const y1 = y0 + @as(f32, @floatCast(area.height));
@@ -24,15 +27,16 @@ pub fn draw(fonts: *Fonts, pane: *const Pane, copy: *const CopyMode, area: Area,
     im.im_rect(x0, y0, x0 + border, y1, accent_color);
     im.im_rect(x1 - border, y0, x1, y1, accent_color);
 
-    const at = copy.cursor(pane) orelse return;
+    const at = copy.cursor(pane) orelse return .{};
     var buf: [128]u8 = undefined;
-    const text = std.fmt.bufPrint(&buf, " {s}  {d}/{d}{s} ", .{
-        switch (copy.select) {
-            .none => "コピーモード",
-            .char => "文字選択",
-            .line => "行選択",
-            .block => "矩形選択",
-        },
+    const kind = switch (copy.select) {
+        .none => " コピーモード ",
+        .char => " 文字選択 ",
+        .line => " 行選択 ",
+        .block => " 矩形選択 ",
+    };
+    var text: []const u8 = std.fmt.bufPrint(&buf, "{s} {d}/{d}{s} ", .{
+        kind,
         at.line - pane.grid.oldest() + 1,
         pane.grid.end() - pane.grid.oldest(),
         switch (copy.notice) {
@@ -41,17 +45,47 @@ pub fn draw(fonts: *Fonts, pane: *const Pane, copy: *const CopyMode, area: Area,
             .oldest => "  これより前にはありません",
             .newest => "  これより後にはありません",
         },
-    }) catch return;
+    }) catch kind;
+    const copy_label = " コピー ";
+    const cancel_label = " やめる ";
+    const gap = 2;
+    const buttons = widthOf(fonts, copy_label) + widthOf(fonts, cancel_label) + 2 * gap;
+    const right = x1 - barWidth();
+    // 狭ければ、種類だけにする
+    if (widthOf(fonts, text) + buttons > right - x0) text = kind;
+    const width = widthOf(fonts, text) + buttons;
+    const height = fonts.cell_height + 2 * border;
+    const left = @max(x0, right - width);
+    // 検索の欄は、普段は一番下に、カーソルが一番下にあれば一番上に出る。札は、カーソルと欄のどちらにも重ねない
+    const top = if (row < 2)
+        y1 - height - (if (copy.field != null) fonts.cell_height else 0)
+    else if (copy.field != null and row + 1 == pane.grid.size.rows)
+        y0 + fonts.cell_height + border
+    else
+        y0;
+    im.im_rect(left, top, @min(left + width, x1), top + height, accent_color);
+    var x = left;
+    fonts.drawText(text, x, top + border, x1, badge_text);
+    var out: CopyButtons = .{ .kind = .{ .x = x, .y = top, .width = widthOf(fonts, text), .height = height } };
+    x += widthOf(fonts, text);
+    out.copy = drawButton(fonts, copy_label, x, top, x1);
+    x += widthOf(fonts, copy_label) + gap;
+    out.cancel = drawButton(fonts, cancel_label, x, top, x1);
+    return out;
+}
+
+fn drawButton(fonts: *Fonts, label: []const u8, x: f32, top: f32, limit: f32) Area {
+    const width = widthOf(fonts, label);
+    im.im_rect(x, top + 2, @min(x + width, limit), top + fonts.cell_height + 2 * border - 2, button_color);
+    fonts.drawText(label, x, top + border, limit, button_text);
+    return .{ .x = x, .y = top, .width = width, .height = fonts.cell_height + 2 * border };
+}
+
+fn widthOf(fonts: *const Fonts, text: []const u8) f32 {
     var cells: f32 = 0;
     var it = std.unicode.Utf8View.initUnchecked(text).iterator();
     while (it.nextCodepoint()) |c| cells += @floatFromInt(narrow(c));
-    const width = cells * fonts.cell_width;
-    const height = fonts.cell_height + 2 * border;
-    const left = @max(x0, x1 - barWidth() - width);
-    // 欄は、カーソルが一番上にあれば下に、一番下にあれば上に出る。札は、カーソルと欄のどちらにも重ねない
-    const top = if (row < 2) y1 - height - (if (copy.field != null) fonts.cell_height else 0) else if (copy.field != null and row + 1 == pane.grid.size.rows) y0 + fonts.cell_height + border else y0;
-    im.im_rect(left, top, left + width, top + height, accent_color);
-    fonts.drawText(text, left, top + border, x1, badge_text);
+    return cells * fonts.cell_width;
 }
 
 fn barWidth() f32 {

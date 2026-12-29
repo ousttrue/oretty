@@ -23,6 +23,12 @@ pub const Area = struct {
     }
 };
 
+pub const CopyButtons = struct {
+    kind: Area = .{},
+    copy: Area = .{},
+    cancel: Area = .{},
+};
+
 pub const Tab = struct {
     /// 配置の保存に使うので、次に起動しても同じ番号になる
     id: c_int,
@@ -32,6 +38,8 @@ pub const Tab = struct {
     /// 名前を打っている間の入力欄
     rename: ?Composer = null,
     copy: ?CopyMode = null,
+    /// 最後に描いた、コピーモードの札とボタンの範囲
+    copy_buttons: CopyButtons = .{},
     /// 開く場所。画面に出したら null に戻す
     place: ?Place = null,
     // ---- 最後に描いたときの様子 ----

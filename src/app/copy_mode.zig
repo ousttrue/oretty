@@ -21,6 +21,8 @@ pub const CopyMode = struct {
     /// 上下に動くときに保つ桁
     want: u16,
     select: Select = .none,
+    /// マウスで選ぶときの種類。最後に使ったものを引き継ぐ
+    kind: Select = .line,
     /// 選択を始めた所。`select` が none なら null
     anchor: ?grid_mod.MarkId = null,
     field: ?Field = null,
@@ -191,7 +193,32 @@ pub const CopyMode = struct {
     // ---- 選択 ----
 
     fn toggle(self: *CopyMode, pane: *Pane, select: Select) void {
+        self.kind = select;
         self.setSelect(pane, if (self.select == select) .none else select);
+    }
+
+    /// 札を押したとき。行、矩形、文字の順に替える
+    pub fn cycle(self: *CopyMode, pane: *Pane) void {
+        self.kind = switch (self.select) {
+            .none => self.kind,
+            .line => .block,
+            .block => .char,
+            .char => .line,
+        };
+        self.setSelect(pane, self.kind);
+        // 矩形なら、文字のない所で離した位置まで伸ばす
+        const at = self.cursor(pane) orelse return;
+        self.put(pane, .{ .line = at.line, .col = self.want });
+    }
+
+    /// マウスで from から to まで引いている
+    pub fn drag(self: *CopyMode, pane: *Pane, from: Place, to: Place) void {
+        if (self.select == .none) {
+            self.anchor = pane.grid.addMark(headOf(&pane.grid, from)) catch return;
+            self.select = self.kind;
+        }
+        self.put(pane, to);
+        self.want = to.col;
     }
 
     pub fn setSelect(self: *CopyMode, pane: *Pane, select: Select) void {
@@ -205,13 +232,26 @@ pub const CopyMode = struct {
         self.sync(pane);
     }
 
-    /// マウスのダブルクリックで、単語を選ぶ
-    pub fn selectWord(self: *CopyMode, pane: *Pane, place: Place) void {
-        const r = selection.wordAt(&pane.grid, place);
+    /// ダブルクリックした単語から、to の単語までを選ぶ。逆に引いても、最初の単語を含む
+    pub fn dragWord(self: *CopyMode, pane: *Pane, from: Place, to: Place) void {
+        const a = selection.wordAt(&pane.grid, from);
+        const b = selection.wordAt(&pane.grid, to);
+        const back = b.from.before(a.from);
         self.setSelect(pane, .none);
-        self.moveTo(pane, r.from);
-        self.setSelect(pane, .char);
-        self.moveTo(pane, .{ .line = r.to.line, .col = r.to.col - 1 });
+        self.anchor = pane.grid.addMark(headOf(&pane.grid, if (back) lastOf(a) else a.from)) catch return;
+        self.select = .char;
+        self.moveTo(pane, if (back) b.from else lastOf(b));
+    }
+
+    fn lastOf(r: selection.Range) Place {
+        return .{ .line = r.to.line, .col = r.to.col - 1 };
+    }
+
+    /// トリプルクリックした行を選ぶ
+    pub fn selectLine(self: *CopyMode, pane: *Pane, place: Place) void {
+        self.setSelect(pane, .none);
+        self.moveTo(pane, place);
+        self.setSelect(pane, .line);
     }
 
     /// 選択範囲を、始めた所からカーソルまでにする
@@ -578,6 +618,46 @@ test "文字、行、矩形で選ぶ" {
     try testing.expectEqual(.copy, try f.press("sy"));
     // 同じ操作で、選択をやめる
     try testing.expectEqual(.close, try f.press("sy"));
+}
+
+test "マウスで引き、種類を替える" {
+    var f: Fixture = undefined;
+    try f.init(8, 4, "abcd\r\nef\r\nghijk");
+    defer f.deinit();
+    const p = &f.pane;
+    f.copy.drag(p, .{ .line = 0, .col = 1 }, .{ .line = 1, .col = 5 });
+    try f.selected("abcd\nef");
+    f.copy.cycle(p);
+    try testing.expectEqual(.block, f.copy.select);
+    try f.at(1, 5);
+    try f.selected("bcd\nf");
+    f.copy.drag(p, .{ .line = 0, .col = 1 }, .{ .line = 2, .col = 2 });
+    try f.selected("bc\nf\nhi");
+    f.copy.cycle(p);
+    try f.selected("bcd\nef\nghi");
+    // 選び直しても、種類は引き継ぐ
+    f.copy.setSelect(p, .none);
+    f.copy.drag(p, .{ .line = 2, .col = 3 }, .{ .line = 2, .col = 1 });
+    try f.selected("hij");
+    f.copy.cycle(p);
+    try testing.expectEqual(.line, f.copy.select);
+}
+
+test "単語と行をクリックで選ぶ" {
+    var f: Fixture = undefined;
+    try f.init(20, 4, "ab /usr/x (漢字かな)\r\nef");
+    defer f.deinit();
+    const p = &f.pane;
+    f.copy.dragWord(p, .{ .line = 0, .col = 5 }, .{ .line = 0, .col = 5 });
+    try f.selected("/usr/x");
+    f.copy.dragWord(p, .{ .line = 0, .col = 5 }, .{ .line = 0, .col = 13 });
+    try f.selected("/usr/x (漢字");
+    f.copy.dragWord(p, .{ .line = 0, .col = 13 }, .{ .line = 0, .col = 0 });
+    try f.selected("ab /usr/x (漢字");
+    f.copy.selectLine(p, .{ .line = 0, .col = 5 });
+    try f.selected("ab /usr/x (漢字かな)");
+    f.copy.drag(p, .{ .line = 0, .col = 5 }, .{ .line = 1, .col = 0 });
+    try f.selected("ab /usr/x (漢字かな)\nef");
 }
 
 test "出力が届いても、見ている所は動かない" {

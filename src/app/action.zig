@@ -159,7 +159,7 @@ pub const Action = enum {
 
     pub fn description(self: Action) []const u8 {
         return switch (self) {
-            .copy => "選択範囲をコピー",
+            .copy => "選択範囲をコピーし、コピーモードを出る",
             .paste => "貼り付け",
             .send_text => "text の文字列をシェルへ送る",
             .@"tab.new" => "新しいタブ",

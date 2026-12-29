@@ -7,8 +7,6 @@ const Grid = grid_mod.Grid;
 const Place = grid_mod.Place;
 
 pub const Unit = enum {
-    /// 文字の境目から境目まで
-    char,
     /// 端の文字を含む
     cell,
     word,
@@ -118,7 +116,6 @@ pub fn columns(grid: *const Grid, r: Range, number: u64) ?struct { from: usize, 
 
 fn expand(grid: *const Grid, place: Place, unit: Unit) Range {
     switch (unit) {
-        .char => return .{ .from = place, .to = place },
         .cell, .block => {
             const line = grid.line(place.line) orelse return .{ .from = place, .to = place };
             const col = if (place.col > 0 and line.get(place.col).width == 0) place.col - 1 else place.col;
@@ -248,14 +245,14 @@ test "文字の選択は、両方向に伸ばせる" {
     try f.init(10, 3, 10);
     defer f.deinit();
     f.vt.write("abcdef\r\nxyz");
-    var s: Selection = try .init(&f.grid, .{ .line = 0, .col = 2 }, .char);
+    var s: Selection = try .init(&f.grid, .{ .line = 0, .col = 2 }, .cell);
     defer s.deinit(&f.grid);
-    try f.expect(s, null);
+    try f.expect(s, "c");
     try s.extend(&f.grid, .{ .line = 0, .col = 4 });
-    try f.expect(s, "cd");
+    try f.expect(s, "cde");
     try s.extend(&f.grid, .{ .line = 0, .col = 0 });
-    try f.expect(s, "ab");
-    try s.extend(&f.grid, .{ .line = 1, .col = 10 });
+    try f.expect(s, "abc");
+    try s.extend(&f.grid, .{ .line = 1, .col = 9 });
     try f.expect(s, "cdef\nxyz");
 }
 

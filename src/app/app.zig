@@ -23,7 +23,6 @@ const font_file = @import("../font/font_file.zig");
 const bitmap_glyphs = @import("../font/bitmap_glyphs.zig");
 const mouse_encoder = @import("../vt/mouse_encoder.zig");
 const Place = @import("../vt/grid.zig").Place;
-const Unit = @import("selection.zig").Unit;
 const config_mod = @import("config.zig");
 const Problems = @import("problems.zig").Problems;
 const Watcher = @import("watcher.zig").Watcher;
@@ -1097,7 +1096,7 @@ pub const App = struct {
             .line_row = if (copying == null) null else if (row == last) 0 else last,
             .width = pane.width,
         });
-        if (copying) |c| copy_view.draw(&self.fonts, pane, c, tab.area, row);
+        if (copying) |c| tab.copy_buttons = copy_view.draw(&self.fonts, pane, c, tab.area, row);
         if (copying != null or pane.top != null) copy_view.drawScrollbar(pane, tab.area, copying != null);
         return state;
     }
@@ -1243,9 +1242,7 @@ pub const App = struct {
         const page: i64 = @max(1, @as(i64, pane.grid.size.rows) - 1);
         switch (action) {
             .copy => {
-                const text = pane.selectedText() orelse return;
-                defer self.gpa.free(text);
-                self.copy(text);
+                if (pane.selection != null) self.finishCopy(tab);
             },
             .paste => {
                 const text = glfw.glfwGetClipboardString(self.window) orelse return;
@@ -1292,18 +1289,22 @@ pub const App = struct {
                     if (self.settings) |*s| s.active = false;
                 } else if (tab.copy) |*c| switch (c.perform(pane, action)) {
                     .stay => {},
-                    .copy => {
-                        if (pane.selectedText()) |text| {
-                            defer self.gpa.free(text);
-                            self.copy(text);
-                        }
-                        tab.endCopy();
-                    },
+                    .copy => self.finishCopy(tab),
                     .close => tab.endCopy(),
                 };
                 self.dirty = true;
             },
         }
+    }
+
+    /// 選んだものをクリップボードに入れて、コピーモードを出る
+    fn finishCopy(self: *App, tab: *Tab) void {
+        if (tab.pane.selectedText()) |text| {
+            defer self.gpa.free(text);
+            self.copy(text);
+        }
+        tab.endCopy();
+        self.dirty = true;
     }
 
     fn focusToward(self: *App, tab: *const Tab, direction: tabs_mod.Direction) void {
@@ -1325,7 +1326,7 @@ pub const App = struct {
     const Pointer = struct {
         /// 画面内に収めたセル
         cell: @import("../vt/core.zig").Pos,
-        /// 一番近い文字の境目
+        /// 履歴の中での、そのセルの位置
         place: Place,
         /// 上に外れていれば負、下に外れていれば正
         outside: i2,
@@ -1374,9 +1375,10 @@ pub const App = struct {
         const col = (x - tab.area.x - padding) / self.fonts.cell_width;
         const row = (y - tab.area.y - padding) / self.fonts.cell_height;
         const r: u16 = @intFromFloat(std.math.clamp(@floor(row), 0, rows - 1));
+        const c: u16 = @intFromFloat(std.math.clamp(@floor(col), 0, cols - 1));
         return .{
-            .cell = .{ .row = r, .col = @intFromFloat(std.math.clamp(@floor(col), 0, cols - 1)) },
-            .place = .{ .line = pane.visibleTop() + r, .col = @intFromFloat(std.math.clamp(@round(col), 0, cols)) },
+            .cell = .{ .row = r, .col = c },
+            .place = .{ .line = pane.visibleTop() + r, .col = c },
             .outside = if (row < 0) -1 else if (row >= rows) 1 else 0,
         };
     }
@@ -1403,6 +1405,13 @@ pub const App = struct {
             return;
         }
         if (tab != self.tabs.focused) self.focusTab(tab);
+        if (which == .left) if (tab.copy) |*c| {
+            const x, const y = self.mousePixel();
+            const buttons = tab.copy_buttons;
+            if (buttons.kind.contains(x, y)) return c.cycle(pane);
+            if (buttons.copy.contains(x, y)) return self.finishCopy(tab);
+            if (buttons.cancel.contains(x, y)) return tab.endCopy();
+        };
         // Shift を押していれば、アプリがマウスを使っていても文字を選べる
         if (!mods.shift and !self.selecting and tab.copy == null and pane.reportMouse(event)) {
             pane.reported = which;
@@ -1411,7 +1420,7 @@ pub const App = struct {
         }
         if (which != .left) return;
         const now = glfw.glfwGetTime();
-        const here: Place = .{ .line = pane.visibleTop() + at.cell.row, .col = at.cell.col };
+        const here = at.place;
         const again = now - self.click_time < multi_click and std.meta.eql(here, self.click_place);
         self.clicks = if (again) self.clicks % 3 + 1 else 1;
         self.click_time = now;
@@ -1419,48 +1428,34 @@ pub const App = struct {
         self.selecting = true;
         self.mouse_tab = tab;
         self.drag_place = null;
-        const unit: Unit = switch (self.clicks) {
-            1 => .char,
-            2 => .word,
-            else => .line,
-        };
-        if (tab.copy) |*c| {
-            if (unit == .word) return c.selectWord(pane, here);
+        if (self.clicks == 1) {
+            // 普段なら、引き始めるまで選ばない
+            const c = if (tab.copy) |*c| c else return;
             c.setSelect(pane, .none);
-            c.moveTo(pane, here);
-            if (unit == .line) c.setSelect(pane, .line);
-            return;
+            return c.moveTo(pane, here);
         }
-        pane.select(if (unit == .char) at.place else here, unit);
+        const c = tab.beginCopy(self.gpa) orelse return;
+        if (self.clicks == 2) c.dragWord(pane, here, here) else c.selectLine(pane, here);
     }
 
     /// 押したまま動かしている間、選択を伸ばす。端の外なら画面を送る
     fn dragSelection(self: *App) void {
         const tab = self.mouse_tab orelse return;
         const pane = tab.pane;
-        if (tab.copy == null and pane.selection == null) return;
-        const at = self.pointer(tab);
+        // 引いている途中でコピーモードを出たら、選び直さない
+        if (tab.copy == null and self.drag_place != null) return;
         const now = glfw.glfwGetTime();
-        if (at.outside != 0 and now - self.scroll_time >= autoscroll) {
+        const outside = self.pointer(tab).outside;
+        if (outside != 0 and now - self.scroll_time >= autoscroll) {
             self.scroll_time = now;
-            pane.scroll(at.outside);
+            pane.scroll(outside);
         }
-        const target = self.pointer(tab);
-        if (tab.copy) |*c| {
-            const here: Place = .{ .line = target.place.line, .col = target.cell.col };
-            // 押しただけで動かしていなければ、選ばない
-            if (std.meta.eql(here, self.drag_place orelse self.click_place)) return;
-            self.drag_place = here;
-            if (c.select == .none) c.setSelect(pane, .char);
-            return c.moveTo(pane, here);
-        }
-        const place: Place = if (pane.selection.?.unit == .char)
-            target.place
-        else
-            .{ .line = target.place.line, .col = target.cell.col };
-        if (self.drag_place) |last| if (std.meta.eql(place, last)) return;
-        self.drag_place = place;
-        pane.extendSelection(place);
+        const here = self.pointer(tab).place;
+        // 押しただけで動かしていなければ、選ばない
+        if (std.meta.eql(here, self.drag_place orelse self.click_place)) return;
+        self.drag_place = here;
+        const c = tab.beginCopy(self.gpa) orelse return;
+        if (self.clicks == 2) c.dragWord(pane, self.click_place, here) else c.drag(pane, self.click_place, here);
     }
 
     // ---- GLFW からの通知 ----

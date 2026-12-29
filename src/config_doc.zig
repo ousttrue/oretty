@@ -404,7 +404,7 @@ fn groupOf(action: Action) []const u8 {
 /// 一言の説明に足すこと。HTML で書く
 fn detail(action: Action) ?[]const u8 {
     return switch (action) {
-        .copy => "ドラッグ、ダブルクリック（単語）、トリプルクリック（行）で選ぶ。アプリがマウスを使っているときは、<kbd>Shift</kbd> を押しながら選ぶ。",
+        .copy => "<a href=\"#copy_mode.open\">コピーモード</a>で選んでいるときに使う。マウスのドラッグ（行）、ダブルクリック（単語）、トリプルクリック（行）でも、コピーモードに入って選べる。アプリがマウスを使っているときは、<kbd>Shift</kbd> を押しながら選ぶ。",
         .paste => "制御文字を除いて送る。1行入力の欄が開いていれば、そこに入る。",
         .send_text => "設定で <code>{ action = \"send_text\", text = \"make\\n\" }</code> のように書く。",
         .@"tab.new" => "今の枠に重ねて開く。",
@@ -413,7 +413,7 @@ fn detail(action: Action) ?[]const u8 {
         .@"pane.close" => "確認はしない。",
         .@"font.increase", .@"font.decrease" => "一時的なもので、設定には保存しない。",
         .@"font.reset" => "設定の <a href=\"config.html#font.size\"><code>font.size</code></a> に戻す。",
-        .@"copy_mode.open" => "キーボードで画面と履歴を動き、選んでコピーする。動きは tmux の vi 風の設定に合わせてある。入っている間は、出力が届いても見ている所は動かない。",
+        .@"copy_mode.open" => "キーボードで画面と履歴を動き、選んでコピーする。動きは tmux の vi 風の設定に合わせてある。入っている間は、出力が届いても見ている所は動かない。マウスでドラッグしても入り、右上の札で行、矩形、文字を切り替えられる。",
         .@"copy_mode.select_line" => "折り返してつながった行は、まとめて選ぶ。",
         .@"copy_mode.search_backward" => "コピーモードの外で使うと、入ってから検索を始める。打つたびに探し、<kbd>Enter</kbd> でそこに残り、<kbd>Esc</kbd> で元の所に戻る。英字の大文字を含めたときだけ、大文字と小文字を区別する。",
         .@"app.update" => "1回目は裏でダウンロードし、2回目で確認してから開き直す。シェルはすべて終わるが、タブの配置は戻る。配布しているビルドだけで使える。",

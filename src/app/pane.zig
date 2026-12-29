@@ -167,10 +167,9 @@ pub const Pane = struct {
         if (bytes.len > 0) self.send(bytes);
     }
 
-    /// 打ったものが見えるように、履歴から戻り、選択を外す
+    /// 打ったものが見えるように、履歴から戻る
     pub fn send(self: *Pane, bytes: []const u8) void {
         if (self.top != null) self.scrollTo(null);
-        self.clearSelection();
         self.shell.write(bytes) catch {};
     }
 
@@ -210,7 +209,7 @@ pub const Pane = struct {
         self.scrollTo(self.top);
     }
 
-    // ---- 選択 ----
+    // ---- 選択。コピーモードだけが使う ----
 
     pub fn clearSelection(self: *Pane) void {
         const s = self.selection orelse return;

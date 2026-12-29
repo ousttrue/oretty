@@ -516,6 +516,11 @@ pub fn userDictPath(arena: Allocator, os: std.Target.Os.Tag, env: *const std.pro
     return pathIn(arena, os, env, "XDG_DATA_HOME", ".local/share", "skk-user.dict");
 }
 
+/// ウィンドウの大きさ
+pub fn windowPath(arena: Allocator, os: std.Target.Os.Tag, env: *const std.process.Environ.Map) Allocator.Error!?[]const u8 {
+    return pathIn(arena, os, env, "XDG_DATA_HOME", ".local/share", "window.ini");
+}
+
 /// タブと分割の配置
 pub fn layoutPath(arena: Allocator, os: std.Target.Os.Tag, env: *const std.process.Environ.Map) Allocator.Error!?[]const u8 {
     return pathIn(arena, os, env, "XDG_DATA_HOME", ".local/share", "layout.ini");

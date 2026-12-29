@@ -37,6 +37,8 @@ const update = @import("update.zig");
 const Settings = settings_mod.Settings;
 const palette_mod = @import("palette.zig");
 const schemes = @import("schemes.zig");
+const window_size = @import("window_size.zig");
+const WindowSize = window_size.WindowSize;
 const Palette = palette_mod.Palette;
 const palette_view = @import("../ui/palette_view.zig");
 const settings_view = @import("../ui/settings_view.zig");
@@ -87,6 +89,9 @@ pub const App = struct {
     tabs: tabs_mod.Tabs,
     /// null なら配置を保存しない
     layout_path: ?[]const u8 = null,
+    window_path: ?[]const u8 = null,
+    /// 次の起動で使う大きさ
+    window_size: WindowSize,
     /// 一度でもシェルを起動できたか。できなければ、前の配置を残す
     started: bool = false,
     /// 最後のタブが閉じたか、更新して開き直す
@@ -158,8 +163,15 @@ pub const App = struct {
         glfw.glfwWindowHint(glfw.opengl_profile, glfw.opengl_core_profile);
         glfw.glfwWindowHint(glfw.scale_to_monitor, 1);
         if (wayland) glfw.glfwWindowHintString(glfw.wayland_app_id, "oretty");
-        const window = glfw.glfwCreateWindow(960, 600, "oretty", null, null) orelse return error.WindowUnavailable;
+        const size: WindowSize = size: {
+            var arena: std.heap.ArenaAllocator = .init(gpa);
+            defer arena.deinit();
+            break :size .load(io, try config_mod.windowPath(arena.allocator(), builtin.os.tag, env) orelse break :size .{});
+        };
+        glfw.glfwWindowHint(glfw.maximized, @intFromBool(size.maximized));
+        const window = glfw.glfwCreateWindow(size.width, size.height, "oretty", null, null) orelse return error.WindowUnavailable;
         errdefer glfw.glfwDestroyWindow(window);
+        if (builtin.os.tag == .windows and !size.maximized) fitToScreen(window);
         glfw.glfwMakeContextCurrent(window);
         // Wayland では、隠れている間は画面の更新を待てず、GLFW がその回の絵を捨てる。待たずに、間隔を自分で決める
         glfw.glfwSwapInterval(if (wayland) 0 else 1);
@@ -178,6 +190,7 @@ pub const App = struct {
             .config = config,
             .colors = config.colors.resolve(),
             .watcher = watcher,
+            .window_size = size,
             .arena = .init(gpa),
             .font_arena = undefined,
             .fonts = undefined,
@@ -197,6 +210,7 @@ pub const App = struct {
 
         const dict_path = try config_mod.userDictPath(self.arena.allocator(), builtin.os.tag, env);
         self.layout_path = try config_mod.layoutPath(self.arena.allocator(), builtin.os.tag, env);
+        self.window_path = try config_mod.windowPath(self.arena.allocator(), builtin.os.tag, env);
         try self.skk.init(gpa, &config.skk, dict_path);
 
         glfw.glfwSetWindowUserPointer(window, self);
@@ -220,7 +234,10 @@ pub const App = struct {
         self.updater.deinit();
         // 閉じるのを待たされても、覚えたことは先に残す
         self.skk.saveNow(self.io);
-        if (self.started) self.saveLayout();
+        if (self.started) {
+            self.saveLayout();
+            self.saveWindowSize();
+        }
         if (self.palette) |*p| p.deinit();
         if (self.settings) |*s| s.deinit();
         self.installed_fonts.deinit();
@@ -778,6 +795,25 @@ pub const App = struct {
         const docks = im.im_layout_save(&size);
         // 終わるところなので、失敗しても知らせる場所がない
         Layout.save(self.gpa, self.io, path, &self.tabs, docks[0..size]) catch {};
+    }
+
+    /// 最大化しているときは、元に戻したときの大きさを残す
+    fn rememberSize(self: *App) void {
+        if (glfw.glfwGetWindowAttrib(self.window, glfw.iconified) != 0) return;
+        self.window_size.maximized = glfw.glfwGetWindowAttrib(self.window, glfw.maximized) != 0;
+        if (self.window_size.maximized) return;
+        var w: c_int = 0;
+        var h: c_int = 0;
+        glfw.glfwGetWindowSize(self.window, &w, &h);
+        // Wayland では、大きさの単位に拡大率が含まれない
+        var scale: f32 = 1;
+        if (!wayland) glfw.glfwGetWindowContentScale(self.window, &scale, null);
+        self.window_size.set(w, h, scale);
+    }
+
+    fn saveWindowSize(self: *App) void {
+        // 終わるところなので、失敗しても知らせる場所がない
+        if (self.window_path) |path| self.window_size.save(self.io, path) catch {};
     }
 
     /// シェルを起動して、選ぶ
@@ -1624,6 +1660,7 @@ pub const App = struct {
     }
 
     fn onSize(window: *glfw.Window, _: c_int, _: c_int) callconv(.c) void {
+        from(window).rememberSize();
         from(window).unsettle();
     }
 
@@ -1640,5 +1677,24 @@ pub const App = struct {
     }
 };
 
+/// 前より小さい画面で開いたときに、はみ出さないようにする
+fn fitToScreen(window: *glfw.Window) void {
+    const handle = glfwGetWin32Window(window);
+    const nearest = 2;
+    var info: MonitorInfo = undefined;
+    info.size = @sizeOf(MonitorInfo);
+    var now: window_size.Rect = undefined;
+    if (GetMonitorInfoW(MonitorFromWindow(handle, nearest), &info) == 0 or GetWindowRect(handle, &now) == 0) return;
+    const to = window_size.fit(now, info.work);
+    if (std.meta.eql(now, to)) return;
+    const no_order_or_focus = 0x0004 | 0x0010;
+    _ = SetWindowPos(handle, null, to.left, to.top, to.right - to.left, to.bottom - to.top, no_order_or_focus);
+}
+
+const MonitorInfo = extern struct { size: u32, monitor: window_size.Rect, work: window_size.Rect, flags: u32 };
+extern "user32" fn MonitorFromWindow(window: ?*anyopaque, flags: u32) callconv(.winapi) ?*anyopaque;
+extern "user32" fn GetMonitorInfoW(monitor: ?*anyopaque, info: *MonitorInfo) callconv(.winapi) c_int;
+extern "user32" fn GetWindowRect(window: ?*anyopaque, rect: *window_size.Rect) callconv(.winapi) c_int;
+extern "user32" fn SetWindowPos(window: ?*anyopaque, after: ?*anyopaque, x: c_int, y: c_int, w: c_int, h: c_int, flags: u32) callconv(.winapi) c_int;
 extern fn glfwGetWin32Window(window: *glfw.Window) ?*anyopaque;
 extern "imm32" fn ImmAssociateContext(window: ?*anyopaque, context: ?*anyopaque) callconv(.winapi) ?*anyopaque;

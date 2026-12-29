@@ -8,6 +8,7 @@ pub const Window = opaque {};
 
 pub const focused = 0x00020001;
 pub const iconified = 0x00020002;
+pub const maximized = 0x00020008;
 pub const scale_to_monitor = 0x0002200C;
 pub const context_version_major = 0x00022002;
 pub const context_version_minor = 0x00022003;
@@ -34,7 +35,7 @@ pub extern fn glfwSetWindowTitle(window: *Window, title: [*:0]const u8) void;
 pub extern fn glfwSetWindowSize(window: *Window, width: c_int, height: c_int) void;
 pub extern fn glfwGetWindowSize(window: *Window, width: *c_int, height: *c_int) void;
 pub extern fn glfwGetFramebufferSize(window: *Window, width: *c_int, height: *c_int) void;
-pub extern fn glfwGetWindowContentScale(window: *Window, x: *f32, y: *f32) void;
+pub extern fn glfwGetWindowContentScale(window: *Window, x: ?*f32, y: ?*f32) void;
 pub extern fn glfwGetWindowAttrib(window: *Window, attrib: c_int) c_int;
 pub extern fn glfwRequestWindowAttention(window: *Window) void;
 pub extern fn glfwSetWindowUserPointer(window: *Window, pointer: ?*anyopaque) void;

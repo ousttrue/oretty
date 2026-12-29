@@ -47,6 +47,7 @@ oretty（オレッティ）は、Linux（Wayland）と Windows で動く自作�
 | 環境変数 | `TERM_PROGRAM=oretty`、`TERM_PROGRAM_VERSION` |
 | 設定 | `$XDG_CONFIG_HOME/oretty/` / `%APPDATA%\oretty\` |
 | タブと分割の配置 | `$XDG_DATA_HOME/oretty/layout.ini` / `%APPDATA%\oretty\layout.ini` |
+| ウィンドウの大きさ | `$XDG_DATA_HOME/oretty/window.ini` / `%APPDATA%\oretty\window.ini` |
 | SKK 個人辞書 | `$XDG_DATA_HOME/oretty/skk-user.dict` / `%APPDATA%\oretty\skk-user.dict` |
 
 XDG の変数が未設定なら `~/.config`、`~/.local/share` を使う。
@@ -85,7 +86,7 @@ src/
                       tabs.zig（タブの一覧、移動先の選び方、配置の保存）, input_router, action, keymap, default_keys.toml,
                       config, schemes.zig（選べる配色）, toml, problems, watcher.zig（設定ファイルの変化を知る）,
                       palette.zig（コマンドパレットの中身）, settings.zig（設定画面の中身）, update.zig（最新のビルドへの入れ替え）,
-                      copy_mode.zig（コピーモード）, search.zig（文字を探す）, console.zig（コマンドとしての出力）, setup.zig（`--init`）, skk.zig（キーの受け渡し、辞書の読み込みと保存）,
+                      window_size.zig（ウィンドウの大きさの保存）, copy_mode.zig（コピーモード）, search.zig（文字を探す）, console.zig（コマンドとしての出力）, setup.zig（`--init`）, skk.zig（キーの受け渡し、辞書の読み込みと保存）,
                       clock.zig（今日の日付）, composer.zig（SKK と1行入力を重ねる。辞書登録もここ）, line_edit.zig（欄の中身）
   pty/                pty.zig（待ち行列とスレッド）, command.zig（シェルと環境変数）, posix.zig, conpty.zig
   vt/                 core.zig（境界）, parser.zig, state.zig, width.zig, width_table.zig（生成物）, splitter.zig, grid.zig,
@@ -508,6 +509,8 @@ jisx0201 = false
 - 引き出して枠の外で離したタブは、浮かせずに戻す。
 - 終了時に配置を保存し、次の起動で同じ枠とタブを、付けた名前で開く。シェルの中身と作業フォルダは戻さない。
   ImGui は誤った配置で止まることがあるので、チェックサムが合わないファイルは使わない。複数の oretty を使うと、最後に終わったものが残る。
+- ウィンドウの大きさと、最大化していたかも保存して戻す（`window_size.zig`）。拡大率 100% での大きさで持ち、最大化中は元に戻したときの大きさを残す。位置は戻さない。
+  Windows では、開いた画面からはみ出すなら寄せて縮める。
 - ImGui は変化を何回かに分けて反映するので、操作の後に数回だけ余分に描く。1つのタブの上でマウスが動くだけなら描かない。
 
 ### コマンドパレット

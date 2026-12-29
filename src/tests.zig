@@ -7,6 +7,7 @@ test {
     _ = @import("app/composer.zig");
     _ = @import("app/config.zig");
     _ = @import("app/schemes.zig");
+    _ = @import("app/window_size.zig");
     _ = @import("app/copy_mode.zig");
     _ = @import("app/input_router.zig");
     _ = @import("app/keymap.zig");

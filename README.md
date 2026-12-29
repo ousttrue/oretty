@@ -1,0 +1,83 @@
+# oretty
+
+日本語入力（SKK）を内蔵したターミナルエミュレータ。Windows と Linux（Wayland）で動く。
+OS の IME を使わず、ターミナルだけで日本語を打てる。
+
+- **SKK を内蔵**: 辞書を1つ置けば使える。キーと動作は DDSKK の既定に合わせてある
+- **画像の表示**: Kitty Graphics Protocol に対応（アニメーションを除く）。Windows のローカルシェルでも出る
+- **タブと画面分割**: 配置は次に起動したときに戻る
+- **キーの割り当て**: 設定ファイルですべて変えられる
+- Nerd Font のアイコンを内蔵。色付きの絵文字、Kitty キーボードにも対応
+
+自分用に作っているもので、自分の使い方に合うことを優先している。
+Linux は WSL でしか動作を確かめていない。
+
+## 使い始める
+
+[Zig 0.17.1](https://ziglang.org/download/) でビルドする。ほかの依存はリポジトリに入っている。
+Linux では Wayland のヘッダーも要る（Ubuntu なら `sudo apt install libwayland-dev`）。
+
+```
+zig build -Doptimize=ReleaseSafe
+```
+
+`zig-out/bin/` にできる。Windows では `conpty.dll` と `OpenConsole.exe` を `oretty.exe` と同じ場所に置いておくこと（ないと画像が出ない）。
+
+次に、設定ファイルと辞書のフォルダを用意する。
+
+```
+zig-out/bin/oretty --init
+```
+
+SKK の辞書がなければ、取ってくるためのコマンドが表示される。それを実行してから、引数なしで起動する。
+
+## SKK の打ち方
+
+起動したときは英字がそのまま入る。**`Ctrl+J` でひらがな**、`l` で英字に戻る。
+
+| 打ちたいもの | キー |
+|---|---|
+| ひらがな | そのままローマ字で打つ |
+| 漢字 | 読みの最初を大文字にし、`Space` で変換。`Kanji` `Space` → 漢字 |
+| 送り仮名のある語 | 送り仮名の最初も大文字にする。`KaKu` → 書く |
+| 次の候補 / 前の候補 | `Space` / `x` |
+| 確定 | `Ctrl+J`、または次の文字をそのまま打つ |
+| 取り消し | `Ctrl+G` |
+| カタカナ | `q` でひらがなと切り替え。読みを打っている途中なら、その語だけをカタカナにして確定 |
+| 見出しの補完 | 読みの途中で `Tab` |
+
+候補がなければ、その場で辞書に登録できる。打った語は覚え、次から先に出る。
+
+`Ctrl+J` は SKK が使うので、シェルへ送るときは `Ctrl+Shift+J` を押す。
+
+## よく使うキー
+
+| 操作 | キー |
+|---|---|
+| コピー / 貼り付け | `Ctrl+Shift+C` / `Ctrl+Shift+V` |
+| 新しいタブ / 閉じる | `Ctrl+Shift+T` / `Ctrl+Shift+W` |
+| 次のタブ / 前のタブ | `Ctrl+Tab` / `Ctrl+Shift+Tab` |
+| タブ名を変える | `Ctrl+Shift+R` |
+| 右に分割 / 下に分割 | `Ctrl+Shift+E` / `Ctrl+Shift+O` |
+| 分割した枠の間を移る | `Ctrl+Shift+矢印` |
+| 文字を大きく / 小さく / 戻す | `Ctrl+=` / `Ctrl+-` / `Ctrl+0` |
+| 履歴をさかのぼる / 進む | `Shift+PageUp` / `Shift+PageDown` |
+
+マウスを使うアプリの中でも、Shift を押しながらドラッグすれば文字を選べる。
+
+## 設定
+
+| | 設定ファイル |
+|---|---|
+| Windows | `%APPDATA%\oretty\config.toml` |
+| Linux | `~/.config/oretty/config.toml` |
+
+`--init` で作ったファイルには、全項目と全キーが既定値のまま、コメントで入っている。行頭の `#` を外して値を変え、保存するとすぐに反映される。
+`oretty --dump-config` で、今の設定をすべて書き出せる。
+
+## ライセンス
+
+[MIT](LICENSE)。同梱しているソフトウェアのライセンスは [third_party/LICENSES.md](third_party/LICENSES.md) にある。
+実行ファイルを人に渡すときは、`zig-out/licenses/` も一緒に渡すこと。
+
+設計は [CLAUDE.md](CLAUDE.md) にまとめてある。

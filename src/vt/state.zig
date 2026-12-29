@@ -665,6 +665,7 @@ pub const State = struct {
                 if (!on) self.restoreCursor();
             },
             2004 => m.bracketed_paste = on,
+            2026 => m.synchronized = on,
             else => {},
         }
     }
@@ -720,6 +721,7 @@ pub const State = struct {
             1007 => m.alternate_scroll,
             47, 1047, 1049 => m.alt_screen,
             2004 => m.bracketed_paste,
+            2026 => m.synchronized,
             else => null,
         };
     }
@@ -800,6 +802,7 @@ pub const State = struct {
         self.modes.app_cursor = false;
         self.modes.app_keypad = false;
         self.modes.cursor_visible = true;
+        self.modes.synchronized = false;
         self.kitty_primary = .{};
         self.kitty_alternate = .{};
         self.modes.kitty_keys = false;

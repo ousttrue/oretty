@@ -419,6 +419,19 @@ test "題名を積む、戻す" {
     try s.expectReply("");
 }
 
+test "描き直しの途中" {
+    const s = try Screen.create(10, 5);
+    defer s.destroy();
+    s.write("\x1b[?2026h\x1b[?2026$p");
+    try s.expectReply("\x1b[?2026;1$y");
+    try testing.expect(s.vt.modes().synchronized);
+    s.write("\x1b[?2026l");
+    try testing.expect(!s.vt.modes().synchronized);
+    // 途中で終わったアプリの後始末
+    s.write("\x1b[?2026h\x1b[!p");
+    try testing.expect(!s.vt.modes().synchronized);
+}
+
 test "プロンプトの目印" {
     const s = try Screen.create(10, 5);
     defer s.destroy();

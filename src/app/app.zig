@@ -53,6 +53,8 @@ const pump_least = 32 * 1024;
 /// マウスの操作や配置の変更の後、ImGui の表示が落ち着くまでに描く回数
 /// Wayland で、続けて描くときの最短の間隔（秒）
 const min_frame_gap = 1.0 / 120.0;
+/// アプリが描き直しの終わりを知らせてこなくても、これより長くは待たない（秒）
+const max_hold = 0.1;
 const settle_frames = 3;
 /// 枠の端からこの幅までは、境目をつかむ場所かもしれない
 const edge = 8;
@@ -139,6 +141,8 @@ pub const App = struct {
     settle: u8 = 0,
     /// 最後に描いた時刻
     drawn_at: f64 = -1,
+    /// アプリが描き直しを始めた時刻。描き直していなければ null
+    held_from: ?f64 = null,
     wheel_rest: f64 = 0,
     /// 最後に届いた位置
     mouse: [2]f64 = .{ 0, 0 },
@@ -1004,6 +1008,9 @@ pub const App = struct {
             self.afterOutput(tab);
             if (tab.pane.shell.finished() != null) self.closeTab(tab) else i += 1;
         }
+        self.held_from = for (self.tabs.list.items) |tab| {
+            if (tab.visible and tab.pane.vt.modes().synchronized) break self.held_from orelse glfw.glfwGetTime();
+        } else null;
         return more;
     }
 
@@ -1019,8 +1026,10 @@ pub const App = struct {
 
     /// 次に描いてよくなるまでの長さ（秒）
     fn untilFrame(self: *const App) f64 {
-        if (!wayland) return 0; // 画面の更新を待つので、描きすぎない
-        return @max(0, self.drawn_at + min_frame_gap - glfw.glfwGetTime());
+        var at: f64 = if (self.held_from) |from_time| from_time + max_hold else 0;
+        // Windows では画面の更新を待つので、描きすぎない
+        if (wayland) at = @max(at, self.drawn_at + min_frame_gap);
+        return @max(0, at - glfw.glfwGetTime());
     }
 
     fn loadDictionaries(self: *App) void {

@@ -153,6 +153,8 @@ pub const Modes = struct {
     reverse: bool = false,
     cursor_visible: bool = true,
     cursor_blink: bool = true,
+    /// 描き直しの途中。終わるまで見せないでほしい
+    synchronized: bool = false,
 };
 
 pub const Options = struct {

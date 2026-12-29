@@ -116,6 +116,7 @@ pub const modes = [_]Mode{
     .{ 1047, "代替画面" },
     .{ 1049, "カーソルを保存して代替画面へ。戻るとカーソルも戻る" },
     .{ 2004, "貼り付けを印で囲む（括弧付き貼り付け）" },
+    .{ 2026, "描き直しの途中は、画面に出さない。終わりが来なくても、0.1 秒で出す" },
 };
 
 pub const modes_text =
@@ -123,7 +124,7 @@ pub const modes_text =
     \\
 ;
 pub const modes_after =
-    \\<p>ほかに、<code>CSI ? 1048 h</code> と <code>l</code>（カーソルの保存と復元）、<code>CSI 4 h</code>（挿入）、<code>CSI 20 h</code>（改行で行頭にも戻る）が使える。描画をまとめる <code>2026</code> には対応しない。</p>
+    \\<p>ほかに、<code>CSI ? 1048 h</code> と <code>l</code>（カーソルの保存と復元）、<code>CSI 4 h</code>（挿入）、<code>CSI 20 h</code>（改行で行頭にも戻る）が使える。</p>
     \\
 ;
 

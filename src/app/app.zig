@@ -628,8 +628,8 @@ pub const App = struct {
         return tab.input().insert(text);
     }
 
+    /// 設定画面かコマンドパレットの上か。閉じていれば、範囲は空
     fn overPanel(self: *App) bool {
-        if (self.settings == null) return false;
         const x, const y = self.mousePixel();
         return self.settings_area.contains(x, y) or self.palette_area.contains(x, y);
     }

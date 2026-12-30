@@ -85,7 +85,7 @@ fn help(setting: Setting) []const u8 {
         .@"skk.candidate_keys" => "一覧で候補を選ぶキー。並べた文字数が1ページの候補の数になる。空白を除く半角の文字を、重ならないように並べる。大文字と小文字は区別しない。",
         .@"skk.henkan_point_keys" => "▽や送り仮名を始める大文字。A から Z を、重ならないように並べる。",
         .@"skk.kutouten" => "<code>.</code> と <code>,</code> で入る句読点。",
-        .@"skk.jisx0201" => "半角カナへの切り替え。まだ使えない。",
+        .@"skk.jisx0201" => "<code>true</code> なら、<a href=\"commands.html#skk.toggle_halfwidth_kana\"><code>skk.toggle_halfwidth_kana</code></a> で半角カナを使える。<code>false</code> なら、そのキーはシェルへ届く。",
     };
 }
 
@@ -567,6 +567,7 @@ fn detail(action: Action) ?[]const u8 {
         .@"skk.enter" => "<a href=\"config.html#skk.egg_like_newline\"><code>skk.egg_like_newline</code></a> が <code>true</code> なら、確定だけする。",
         .@"skk.backspace" => "▼では、末尾の1字を消して確定する。",
         .@"skk.toggle_kana" => "▽では、見出しのかなを入れ替えて確定する。",
+        .@"skk.toggle_halfwidth_kana" => "▽では、見出しを半角カナにして確定する。ほかでは、ひらがなと半角カナを切り替える。半角カナの間は <a href=\"#skk.toggle_kana\"><code>skk.toggle_kana</code></a> も同じ働きになる。設定の <a href=\"config.html#skk.jisx0201\"><code>skk.jisx0201</code></a> が <code>true</code> のときだけ使え、そうでなければキーはシェルへ届く。",
         .@"skk.affix" => "▽では接頭辞として変換し、▼では確定して接尾辞の▽を始める。",
         .@"skk.complete" => "個人辞書の見出しから、新しい順に出す。",
         .@"skk.previous_candidate" => "最初の候補で使うと、▽に戻る。",

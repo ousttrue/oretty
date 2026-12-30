@@ -619,7 +619,7 @@ test "どんなキー列でも落ちず、UTF-8 が壊れない" {
         "q",         "/",         "@",      "\\",        "3",     ">",
     };
     var f: Fixture = undefined;
-    try f.init(.{});
+    try f.init(.{ .jisx0201 = true });
     defer f.deinit();
     var prng: std.Random.DefaultPrng = .init(0);
     const random = prng.random();
@@ -653,6 +653,49 @@ fn feedAndDiscard(gpa: Allocator, env: *const engine.Env) !void {
     _ = try e.feed(.{ .action = .@"skk.insert_date" });
     _ = try e.feed(.{ .action = .@"skk.input_by_code" });
     _ = try e.answer("U+3042");
+    _ = try e.feed(.{ .action = .@"skk.cancel" });
+    _ = try e.feed(.{ .action = .@"skk.toggle_halfwidth_kana" });
+    for ("gaKaKu") |c| _ = try e.feed(.{ .char = c });
+    _ = try e.feed(.{ .action = .@"skk.cancel" });
+    _ = try e.feed(.{ .action = .@"skk.toggle_halfwidth_kana" });
+}
+
+test "半角カナ" {
+    try runCases(.{ .jisx0201 = true }, &.{
+        .{ "ctrl+q gakkou,pa-thi-.", "ｶﾞｯｺｳ､ﾊﾟｰﾃｨｰ｡", "" },
+        .{ "ctrl+q [n] z/ vu ?", "｢ﾝ｣･ｳﾞ?", "" },
+        // もう一度押すか、q でひらがなに戻る
+        .{ "ctrl+q ka ctrl+q ka", "ｶか", "" },
+        .{ "ctrl+q ka q ka", "ｶか", "" },
+        .{ "q ka ctrl+q ka q ka", "カｶか", "" },
+        // 打ちかけの n は、切り替える前に確定する
+        .{ "ctrl+q kan ctrl+q a", "ｶﾝあ", "" },
+        // ▽では、見出しを半角カナにして確定する。モードは変わらない
+        .{ "Gakkou ctrl+q a", "ｶﾞｯｺｳあ", "" },
+        .{ "q Kan ctrl+q a", "ｶﾝア", "" },
+        .{ "ctrl+q Kan q a", "ｶﾝｱ", "" },
+        // 変換はひらがなの見出しで探す
+        .{ "ctrl+q Kanji", "", "▽ｶﾝｼﾞ" },
+        .{ "ctrl+q Kanji space", "", "▼漢字" },
+        .{ "ctrl+q Kanji space ctrl+g", "", "▽ｶﾝｼﾞ" },
+        .{ "ctrl+q Kanji space ctrl+j a", "漢字ｱ", "" },
+        .{ "ctrl+q Kanji space ctrl+q a", "漢字あ", "" },
+        .{ "Kanji space ctrl+q a", "漢字ｱ", "" },
+        .{ "ctrl+q KaKu", "", "▼描ｸ" },
+        .{ "ctrl+q Kanji,", "", "▼漢字､" },
+        .{ "ctrl+q Kan tab", "", "▽ｶﾝｼﾞ" },
+        // 濁点は1文字として消える
+        .{ "ctrl+q Kanji backspace", "", "▽ｶﾝｼ" },
+        // 英字と全角英数へ移ると、次はひらがな
+        .{ "ctrl+q l a ctrl+j a", "aあ", "" },
+        .{ "ctrl+q /file space ctrl+j a", "ファイルあ", "" },
+    });
+    // 使わない設定なら、キーはシェルへ届く
+    try runCases(.{}, &.{
+        .{ "ctrl+q ka", "<ctrl+q>か", "" },
+        .{ "Ka ctrl+q", "<ctrl+q>", "▽か" },
+        .{ "Kanji space ctrl+q", "<ctrl+q>", "▼漢字" },
+    });
 }
 
 test "メモリ確保に失敗しても漏れない" {
@@ -670,7 +713,7 @@ test "メモリ確保に失敗しても漏れない" {
         .learn = ignore,
         .purge = ignore,
     } };
-    var env: engine.Env = .{ .table = try .init(testing.allocator, .jp, &.{}), .options = .{}, .dictionary = nothing, .today = fixedDate };
+    var env: engine.Env = .{ .table = try .init(testing.allocator, .jp, &.{}), .options = .{ .jisx0201 = true }, .dictionary = nothing, .today = fixedDate };
     defer env.table.deinit();
     try testing.checkAllAllocationFailures(testing.allocator, feedAndDiscard, .{&env});
 }

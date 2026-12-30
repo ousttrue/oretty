@@ -89,6 +89,7 @@ pub fn label(view: *const engine.View) []const u8 {
         .ascii => "",
         .hiragana => "[かな]",
         .katakana => "[カナ]",
+        .halfwidth => "[ｶﾅ]",
         .zenkaku => "[全英]",
     };
 }
@@ -100,6 +101,7 @@ pub fn cursorColor(view: *const engine.View) ?Rgb {
         .ascii => null,
         .hiragana => .{ 0xF0, 0x90, 0xA0 },
         .katakana => .{ 0x80, 0xD0, 0x80 },
+        .halfwidth => .{ 0xB8, 0x98, 0xF0 },
         .zenkaku => .{ 0xF0, 0xC0, 0x60 },
     };
 }

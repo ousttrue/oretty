@@ -71,6 +71,7 @@
 "ctrl+p" = "skk.previous_candidate"
 "X" = "skk.delete_candidate"
 "q" = "skk.toggle_kana"
+"ctrl+q" = "skk.toggle_halfwidth_kana"
 "l" = "skk.ascii_mode"
 "L" = "skk.zenkaku_mode"
 "/" = "skk.abbrev_mode"

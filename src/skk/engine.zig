@@ -14,7 +14,8 @@ const kana = @import("kana.zig");
 const number = @import("number.zig");
 const romaji = @import("romaji.zig");
 
-pub const Mode = enum { ascii, hiragana, katakana, zenkaku };
+/// `halfwidth` は半角カナ
+pub const Mode = enum { ascii, hiragana, katakana, halfwidth, zenkaku };
 
 pub const Options = struct {
     egg_like_newline: bool = false,
@@ -25,6 +26,8 @@ pub const Options = struct {
     candidate_keys: []const u8 = "asdfjkl",
     /// A から Z だけを含む
     henkan_point_keys: []const u8 = "ABCDEFGHIJKMNOPRSTUVWYZ",
+    /// 半角カナを使うか
+    jisx0201: bool = false,
 };
 
 /// 個人辞書の候補を、すべて先に出す
@@ -154,7 +157,7 @@ pub const Engine = struct {
     show_annotation: bool = false,
     converter: romaji.Converter,
 
-    /// 打ったままの見出し。カタカナモードならカタカナ
+    /// 打ったままの見出し。カタカナモードならカタカナ、半角カナモードなら半角カナ
     midashi: std.ArrayList(u8) = .empty,
     okuri_started: bool = false,
     /// 送り仮名を始めたときに打った字
@@ -233,7 +236,7 @@ pub const Engine = struct {
             .direct => switch (self.mode) {
                 .ascii => .@"skk.ascii",
                 .zenkaku => .@"skk.zenkaku",
-                .hiragana, .katakana => .@"skk.kana",
+                .hiragana, .katakana, .halfwidth => .@"skk.kana",
             },
         };
     }
@@ -297,7 +300,7 @@ pub const Engine = struct {
         if (input.char) |c| return self.result(try self.typeChar(c));
 
         // SKK が知らないキー。未確定の文字列は残したまま、キーだけを次へ回す
-        if (self.state == .direct) try self.converter.flush(self.gpa, self.kanaMode(), &self.out);
+        if (self.state == .direct) try self.flushKana(&self.out);
         return self.result(.pass);
     }
 
@@ -381,7 +384,7 @@ pub const Engine = struct {
             },
             .@"skk.kakutei" => switch (self.mode) {
                 .ascii, .zenkaku => self.mode = .hiragana,
-                .hiragana, .katakana => try self.commit(),
+                .hiragana, .katakana, .halfwidth => try self.commit(),
             },
             .@"skk.enter" => {
                 const was_direct = self.state == .direct;
@@ -413,7 +416,10 @@ pub const Engine = struct {
                 self.abbrev = true;
             },
             .@"skk.toggle_kana" => {
-                if (self.state == .preedit) {
+                // 半角カナでは `q` も、ひらがなへ戻る
+                if (self.mode == .halfwidth) {
+                    try self.toggleHalfwidth();
+                } else if (self.state == .preedit) {
                     try self.commitSwapped();
                 } else {
                     try self.commit();
@@ -451,8 +457,10 @@ pub const Engine = struct {
                 .select, .list => self.asking = .word,
             },
             .@"skk.toggle_annotation" => self.show_annotation = !self.show_annotation,
-            // jisx0201 はまだ作っていない。無効なときと同じく、シェルへ回す
-            .@"skk.toggle_halfwidth_kana" => return .pass,
+            .@"skk.toggle_halfwidth_kana" => {
+                if (!self.env.options.jisx0201) return .pass;
+                try self.toggleHalfwidth();
+            },
             .@"skk.delete_candidate" => return .as_char, // ▼では `feed` が処理した
             .@"skk.affix" => switch (self.state) {
                 .direct => return .as_char,
@@ -542,7 +550,7 @@ pub const Engine = struct {
         switch (self.mode) {
             .ascii => return .pass,
             .zenkaku => try kana.appendCodepoint(self.gpa, &self.out, toZenkaku(c)),
-            .hiragana, .katakana => {
+            .hiragana, .katakana, .halfwidth => {
                 const is_point = self.isHenkanPoint(c);
                 const lower: u21 = if (is_point) c + ('a' - 'A') else c;
                 if (self.state == .preedit) {
@@ -551,7 +559,7 @@ pub const Engine = struct {
                 } else if (is_point) {
                     try self.beginPreedit();
                     try self.typePreedit(lower);
-                } else try self.converter.feed(self.gpa, c, self.kanaMode(), &self.out);
+                } else try self.feedKana(c, &self.out);
             },
         }
         return .consumed;
@@ -563,7 +571,7 @@ pub const Engine = struct {
         const text = self.scratch.items;
 
         if (self.okuri_started) {
-            try self.okuri.appendSlice(self.gpa, text);
+            try self.appendTyped(&self.okuri, text);
             // `っ` の後に子音が残っていれば、続きを待つ
             if (self.okuri.items.len > 0 and self.converter.len == 0) try self.startHenkan();
             return;
@@ -571,12 +579,12 @@ pub const Engine = struct {
         if (self.env.options.auto_start_henkan) {
             const last_start = lastCodepointStart(text);
             if (startsHenkan(text[last_start..]) and self.midashi.items.len + last_start > 0) {
-                try self.midashi.appendSlice(self.gpa, text[0..last_start]);
-                try self.suffix.appendSlice(self.gpa, text[last_start..]);
+                try self.appendTyped(&self.midashi, text[0..last_start]);
+                try self.appendTyped(&self.suffix, text[last_start..]);
                 return self.startHenkan();
             }
         }
-        try self.midashi.appendSlice(self.gpa, text);
+        try self.appendTyped(&self.midashi, text);
     }
 
     /// ▽で変換位置のキーが打たれた。`c` は小文字にしたもの。
@@ -599,7 +607,7 @@ pub const Engine = struct {
         } else if (pending.len > 0 and !table.rules.contains(pending) and self.converter.continues(c)) {
             // ArukU は AruKu と同じ。打ちかけの子音ごと送り仮名にする
         } else {
-            try self.converter.flush(self.gpa, self.kanaMode(), &self.midashi);
+            try self.flushKana(&self.midashi);
         }
         self.okuri_started = true;
         self.okuri_key = c;
@@ -802,7 +810,7 @@ pub const Engine = struct {
     /// 今の内容を `out` に出して■へ戻る。▼なら学習する。
     fn commit(self: *Engine) Allocator.Error!void {
         switch (self.state) {
-            .direct => return self.converter.flush(self.gpa, self.kanaMode(), &self.out),
+            .direct => return self.flushKana(&self.out),
             .preedit => {
                 try self.flushToPreedit();
                 try self.out.appendSlice(self.gpa, self.midashi.items);
@@ -834,6 +842,17 @@ pub const Engine = struct {
         self.reset();
     }
 
+    /// ▽なら、見出しを半角カナにして確定する。ほかでは、確定してから、ひらがなと半角カナを切り替える
+    fn toggleHalfwidth(self: *Engine) Allocator.Error!void {
+        if (self.state == .preedit) {
+            try self.flushToPreedit();
+            for ([_][]const u8{ self.midashi.items, self.okuri.items }) |text| try kana.appendHalfwidth(self.gpa, &self.out, text);
+            return self.reset();
+        }
+        try self.commit();
+        self.mode = if (self.mode == .halfwidth) .hiragana else .halfwidth;
+    }
+
     fn reset(self: *Engine) void {
         _ = self.converter.clear();
         self.midashi.clearRetainingCapacity();
@@ -861,7 +880,33 @@ pub const Engine = struct {
     }
 
     fn kanaMode(self: *const Engine) kana.Kana {
-        return if (self.mode == .katakana) .katakana else .hiragana;
+        return switch (self.mode) {
+            .katakana, .halfwidth => .katakana,
+            .ascii, .hiragana, .zenkaku => .hiragana,
+        };
+    }
+
+    /// ローマ字を1字渡し、できたかなを out に足す
+    fn feedKana(self: *Engine, c: u21, out: *std.ArrayList(u8)) Allocator.Error!void {
+        if (self.mode != .halfwidth) return self.converter.feed(self.gpa, c, self.kanaMode(), out);
+        var full: std.ArrayList(u8) = .empty;
+        defer full.deinit(self.gpa);
+        try self.converter.feed(self.gpa, c, .katakana, &full);
+        try kana.appendHalfwidth(self.gpa, out, full.items);
+    }
+
+    /// 打ちかけのローマ字を終わらせ、かなになれば out に足す
+    fn flushKana(self: *Engine, out: *std.ArrayList(u8)) Allocator.Error!void {
+        if (self.mode != .halfwidth) return self.converter.flush(self.gpa, self.kanaMode(), out);
+        var full: std.ArrayList(u8) = .empty;
+        defer full.deinit(self.gpa);
+        try self.converter.flush(self.gpa, .katakana, &full);
+        try kana.appendHalfwidth(self.gpa, out, full.items);
+    }
+
+    /// `kanaMode` で変換した文字を、今のモードの形で足す
+    fn appendTyped(self: *Engine, out: *std.ArrayList(u8), text: []const u8) Allocator.Error!void {
+        if (self.mode == .halfwidth) try kana.appendHalfwidth(self.gpa, out, text) else try out.appendSlice(self.gpa, text);
     }
 
     fn kanaModeAsMode(self: *const Engine) Mode {
@@ -894,10 +939,11 @@ pub const Engine = struct {
     /// 打ちかけのローマ字を、送り仮名か見出しに入れる。
     fn flushToPreedit(self: *Engine) Allocator.Error!void {
         const target = if (self.okuri_started) &self.okuri else &self.midashi;
-        try self.converter.flush(self.gpa, self.kanaMode(), target);
+        try self.flushKana(target);
     }
 
     fn appendKana(self: *Engine, out: *std.ArrayList(u8), hiragana: []const u8) Allocator.Error!void {
+        if (self.mode == .halfwidth) return kana.appendHalfwidth(self.gpa, out, hiragana);
         switch (self.kanaMode()) {
             .hiragana => try out.appendSlice(self.gpa, hiragana),
             .katakana => try kana.appendKatakana(self.gpa, out, hiragana),
@@ -906,9 +952,12 @@ pub const Engine = struct {
 
     /// 辞書の見出しはひらがななので、カタカナモードでは直してから探す。
     fn appendSearchForm(self: *Engine, out: *std.ArrayList(u8), text: []const u8) Allocator.Error!void {
-        if (self.mode == .katakana and !self.abbrev) {
-            try kana.appendHiragana(self.gpa, out, text);
-        } else try out.appendSlice(self.gpa, text);
+        if (self.abbrev) return out.appendSlice(self.gpa, text);
+        switch (self.mode) {
+            .katakana => try kana.appendHiragana(self.gpa, out, text),
+            .halfwidth => try kana.appendHiraganaFromHalfwidth(self.gpa, out, text),
+            .ascii, .hiragana, .zenkaku => try out.appendSlice(self.gpa, text),
+        }
     }
 };
 

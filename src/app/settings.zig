@@ -72,7 +72,7 @@ pub fn label(setting: Setting) []const u8 {
         .@"skk.candidate_keys" => "一覧で候補を選ぶキー",
         .@"skk.henkan_point_keys" => "▽を始める大文字",
         .@"skk.kutouten" => "句読点",
-        .@"skk.jisx0201" => "半角カナを使う（未対応）",
+        .@"skk.jisx0201" => "半角カナを使う（Ctrl+Q）",
     };
 }
 

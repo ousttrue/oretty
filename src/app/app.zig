@@ -480,7 +480,6 @@ pub const App = struct {
 
     /// まだ作っていないので、書いても効かないもの
     fn noticeUnsupported(self: *App) void {
-        if (self.config.skk.jisx0201) self.configNotice("skk.jisx0201 はまだ使えません", .{});
         if (self.config.terminal.ambiguous_width != 1 and !pty.supportsAmbiguousWide()) {
             self.configNotice("terminal.ambiguous_width = 2 は、同梱の ConPTY がないと使えません", .{});
         }

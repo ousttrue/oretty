@@ -100,6 +100,7 @@ pub const Skk = struct {
             .show_candidates_nth = config.show_candidates_nth,
             .candidate_keys = config.candidate_keys,
             .henkan_point_keys = config.henkan_point_keys,
+            .jisx0201 = config.jisx0201,
         };
     }
 

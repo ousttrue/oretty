@@ -19,7 +19,7 @@ pub const Mods = struct {
     shift: bool = false,
     super: bool = false,
 
-    fn onlyShiftOrNone(self: Mods) bool {
+    pub fn onlyShiftOrNone(self: Mods) bool {
         return !self.ctrl and !self.alt and !self.super;
     }
 };

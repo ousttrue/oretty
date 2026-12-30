@@ -1253,7 +1253,11 @@ pub const App = struct {
             .line_row = if (copying == null) null else if (row == last) 0 else last,
             .width = pane.width,
         });
-        if (copying) |c| tab.copy_buttons = copy_view.draw(&self.fonts, pane, c, tab.area, row);
+        if (copying) |c| {
+            tab.copy_buttons = copy_view.draw(&self.fonts, pane, c, tab.area, row);
+            // 検索の欄に打っている間は、このキーは効かない
+            if (c.field == null) copy_view.drawHints(&self.fonts, pane, &self.config.keymap, tab.area, tab.copy_buttons, row);
+        }
         if (copying != null or pane.top != null) copy_view.drawScrollbar(pane, tab.area, copying != null);
         if (pointed) |p| {
             // 見た目と違う所へ飛ばすリンクがあるので、行き先を見せる

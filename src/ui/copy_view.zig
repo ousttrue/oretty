@@ -9,12 +9,15 @@ const CopyButtons = @import("../app/tabs.zig").CopyButtons;
 const Pane = @import("../app/pane.zig").Pane;
 const CopyMode = @import("../app/copy_mode.zig").CopyMode;
 const narrow = @import("../vt/width.zig").narrow;
+const copy_hints = @import("../app/copy_hints.zig");
+const Keymap = @import("../app/keymap.zig").Keymap;
 
 pub const accent: grid_view.Rgb = .{ 0xFF, 0x9F, 0x30 };
 const accent_color = 0xFF309FFF;
 const badge_text = 0xFF101418;
 const button_color = 0xFF403020;
 const button_text = 0xFFF0F0F0;
+const hint_color = 0xF0302820;
 const border = 3;
 
 /// 札とボタンの範囲を返す。row はカーソルのある行
@@ -75,6 +78,42 @@ pub fn draw(fonts: *Fonts, pane: *const Pane, copy: *const CopyMode, area: Area,
     x += widthOf(fonts, copy_label) + gap;
     out.cancel = drawButton(fonts, cancel_label, x, top, x1);
     return out;
+}
+
+/// 使えるキーを、画面の端に並べる。buttons は、先に描いた札の範囲
+pub fn drawHints(fonts: *Fonts, pane: *const Pane, keymap: *const Keymap, area: Area, buttons: CopyButtons, row: u16) void {
+    const rows = pane.grid.size.rows;
+    const max: usize = @min(copy_hints.max_rows, rows / 6);
+    const left = @as(f32, @floatCast(area.x)) + border + fonts.cell_width / 2;
+    const right = @as(f32, @floatCast(area.x + area.width)) - barWidth();
+    for (1..max + 1) |n| {
+        // 普段は下。カーソルが隠れるなら上
+        const below = row + n + 1 < rows;
+        // 札と同じ側なら、札のある行は、その左だけを使う
+        const badge_below = row < 2;
+        const shared: ?usize = if (below != badge_below) null else if (below) n - 1 else 0;
+        var limits: [copy_hints.max_rows]f32 = @splat(right);
+        if (shared) |i| limits[i] = @as(f32, @floatCast(buttons.kind.x)) - fonts.cell_width;
+        var widths: [copy_hints.max_rows]usize = undefined;
+        for (&widths, limits) |*width, limit| width.* = @intFromFloat(@max(0, @floor((limit - left) / fonts.cell_width)));
+        const layout: copy_hints.Layout = .init(keymap, widths[0..n]);
+        if (!layout.complete and n < max) continue;
+
+        const height = @as(f32, @floatFromInt(n)) * fonts.cell_height + 2 * border;
+        const top: f32 = @floatCast(if (below) area.y + area.height - height else area.y);
+        // 端の枠は隠さない
+        for (0..n) |i| {
+            const y0 = top + (if (i == 0 and below) 0 else border + @as(f32, @floatFromInt(i)) * fonts.cell_height);
+            const y1 = top + (if (i + 1 == n and !below) height else border + @as(f32, @floatFromInt(i + 1)) * fonts.cell_height);
+            im.im_rect(@floatCast(area.x + border), y0, if (shared == i) @floatCast(buttons.kind.x) else right, y1, hint_color);
+        }
+        for (layout.slice()) |*item| {
+            const y = top + border + @as(f32, @floatFromInt(item.row)) * fonts.cell_height;
+            fonts.drawText(item.keys(), left + @as(f32, @floatFromInt(item.col)) * fonts.cell_width, y, right, accent_color);
+            fonts.drawText(item.label, left + @as(f32, @floatFromInt(item.label_col)) * fonts.cell_width, y, right, button_text);
+        }
+        return;
+    }
 }
 
 fn drawButton(fonts: *Fonts, label: []const u8, x: f32, top: f32, limit: f32) Area {

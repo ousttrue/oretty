@@ -87,7 +87,7 @@ src/
                       tabs.zig（タブの一覧、移動先の選び方、配置の保存）, input_router, action, keymap, default_keys.toml,
                       config, schemes.zig（選べる配色）, toml, problems, watcher.zig（設定ファイルの変化を知る）,
                       palette.zig（コマンドパレットの中身）, settings.zig（設定画面の中身）, update.zig（最新のビルドへの入れ替え）,
-                      window_size.zig（ウィンドウの大きさの保存）, copy_mode.zig（コピーモード）, copy_notice.zig（コピーの結果の知らせ）, search.zig（文字を探す）, url.zig（URL を見つけて開く）, cwd.zig（シェルの作業フォルダを読む）, prompts.zig（プロンプトと出力を探す）, console.zig（コマンドとしての出力）, setup.zig（`--init`）, xdg_entry.zig（`--xdg-entry`）, skk.zig（キーの受け渡し、辞書の読み込みと保存）,
+                      window_size.zig（ウィンドウの大きさの保存）, copy_mode.zig（コピーモード）, copy_notice.zig（コピーの結果の知らせ）, copy_hints.zig（コピーモードのキーの一覧）, search.zig（文字を探す）, url.zig（URL を見つけて開く）, cwd.zig（シェルの作業フォルダを読む）, prompts.zig（プロンプトと出力を探す）, console.zig（コマンドとしての出力）, setup.zig（`--init`）, xdg_entry.zig（`--xdg-entry`）, skk.zig（キーの受け渡し、辞書の読み込みと保存）,
                       clock.zig（今日の日付）, composer.zig（SKK と1行入力を重ねる。辞書登録もここ）, line_edit.zig（欄の中身）
   pty/                pty.zig（待ち行列とスレッド）, command.zig（シェルと環境変数）, posix.zig, conpty.zig
   vt/                 core.zig（境界）, parser.zig, state.zig, width.zig, width_table.zig（生成物）, splitter.zig, palette.zig（色）, grid.zig,
@@ -102,7 +102,7 @@ src/
   ui/                 imshim.cpp / .h / .zig, imconfig_oretty.h, glfw.zig（使う API の宣言）, grid_view.zig,
                       color_font.cpp（色付きの絵文字）, box_drawing.zig（罫線とブロック要素）, image_view.zig（テクスチャ）, skk_view.zig,
                       settings_view.zig（設定画面を描く）, palette_view.zig（コマンドパレットを描く）,
-                      copy_view.zig（コピーモードの枠と札、スクロールバー）,
+                      copy_view.zig（コピーモードの枠と札、キーの一覧、スクロールバー）,
                       wayland/（wayland-scanner が作ったヘッダーと、xkbcommon の必要な分だけの宣言）
 tools/                width_table.zig（文字幅の表を作る）, icon.zig（アイコンを作る）, wayland_protocols.sh（src/ui/wayland を作る）,
                       pages.sh（配布用にまとめる）, ci_zig.sh（GitHub Actions で Zig を入れる）,
@@ -587,6 +587,7 @@ jisx0201 = false
 - **選択**: 選択範囲があるのは、コピーモードの間だけ。マウスで選んでもコピーモードに入る。文字、行（折り返しをつないだもの）、矩形の3種類。端の文字を含む。途中で種類を替えても、始めた所は変わらない。`Pane.selection` に写し、描画とコピーはそれを使う。
 - **出る**: コピーすると出る。`Esc` は、選択があれば外し、なければ出る。出たら最新の行へ戻る。通常画面と代替画面が切り替わったときと、カーソルの行が消えたときも出る。
 - **見た目**（`copy_view.zig`）: ペインをオレンジの枠で囲み、右上に、種類（コピーモード、文字選択、行選択、矩形選択）と行の位置を塗りつぶした札で出す。カーソルも同じ色にする。カーソルが隠れるときは、札を右下に移す。
+- **キーの一覧**（`copy_hints.zig`）: 下の端に、使えるキーを今の割り当てから並べる。カーソルが隠れるときは上に移す。3行まで（ペインの高さの6分の1まで）で、入りきらなければ `hints` の後ろのものから省く。検索の欄を開いている間は出さない。操作を足したら `hints` にも足す（足さないとテストが落ちる）。
 - **スクロールバー**: 右端に、履歴全体のうち見えている範囲を示す。コピーモードの外でも、履歴を見ている間は出す。押して動かすことはできない。
 - **マウス**: 普段でも、左ドラッグを始めると行選択、ダブルクリックで単語（文字選択）、トリプルクリックで行選択のコピーモードに入る。右上の札を押すと、行 → 矩形 → 文字の順に種類が変わり、選んでいる範囲はそのまま選び直す。次のドラッグも同じ種類になる。隣の「コピー」はコピーして出る、「やめる」は出るだけ。コピーモードの中では、押した所へカーソルが移り、ドラッグで選び直す。ホイールでは画面を送り、カーソルは見えている範囲に収める。アプリへは送らない。
 - 回数の指定（`3j`）、`f` `t` による移動、`gg` のような複数キーは作らない。

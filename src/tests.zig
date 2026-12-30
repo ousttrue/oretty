@@ -9,6 +9,7 @@ test {
     _ = @import("app/config.zig");
     _ = @import("app/schemes.zig");
     _ = @import("app/window_size.zig");
+    _ = @import("app/copy_hints.zig");
     _ = @import("app/copy_mode.zig");
     _ = @import("app/copy_notice.zig");
     _ = @import("app/input_router.zig");

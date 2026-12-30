@@ -495,7 +495,7 @@ fn detail(action: Action) ?[]const u8 {
         .@"pane.close" => "確認はしない。",
         .@"font.increase", .@"font.decrease" => "一時的なもので、設定には保存しない。",
         .@"font.reset" => "設定の <a href=\"config.html#font.size\"><code>font.size</code></a> に戻す。",
-        .@"copy_mode.open" => "キーボードで画面と履歴を動き、選んでコピーする。動きは tmux の vi 風の設定に合わせてある。入っている間は、出力が届いても見ている所は動かない。マウスでドラッグしても入り、右上の札で行、矩形、文字を切り替えられる。",
+        .@"copy_mode.open" => "キーボードで画面と履歴を動き、選んでコピーする。動きは tmux の vi 風の設定に合わせてある。入っている間は、出力が届いても見ている所は動かない。マウスでドラッグしても入り、右上の札で行、矩形、文字を切り替えられる。使えるキーは、画面の端に出る。",
         .@"copy_mode.select_line" => "折り返してつながった行は、まとめて選ぶ。",
         .@"copy_mode.search_backward" => "コピーモードの外で使うと、入ってから検索を始める。打つたびに探し、<kbd>Enter</kbd> でそこに残り、<kbd>Esc</kbd> で元の所に戻る。英字の大文字を含めたときだけ、大文字と小文字を区別する。",
         .@"copy_mode.previous_prompt", .@"copy_mode.next_prompt" => "シェルがプロンプトの位置を知らせている（OSC 133）ときに使える。設定は <a href=\"https://github.com/ousttrue/oretty#シェルの設定\">README</a> にある。",

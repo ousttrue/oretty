@@ -16,6 +16,7 @@ test {
     _ = @import("app/input_router.zig");
     _ = @import("app/keymap.zig");
     _ = @import("app/line_edit.zig");
+    _ = @import("app/glyphs.zig");
     _ = @import("app/palette.zig");
     _ = @import("app/pane.zig");
     _ = @import("app/cwd.zig");
@@ -35,6 +36,7 @@ test {
     _ = @import("font/bitmap_glyphs.zig");
     _ = @import("font/color_glyphs.zig");
     _ = @import("font/font_file.zig");
+    _ = @import("font/glyph_names.zig");
     _ = @import("font/installed.zig");
     if (@import("builtin").os.tag == .windows) _ = @import("font/locate_windows.zig");
     if (@import("builtin").os.tag == .linux) _ = @import("font/locate_linux.zig");

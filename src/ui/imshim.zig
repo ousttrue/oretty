@@ -34,6 +34,8 @@ pub extern fn im_tab_begin(tab: c_int, name: [*:0]const u8, look: ?*const TabLoo
 pub extern fn im_tab_end() void;
 pub extern fn im_label_begin(tab: c_int, out: *Area) bool;
 pub extern fn im_label_end() void;
+pub extern fn im_canvas_begin() void;
+pub extern fn im_canvas_end() void;
 pub extern fn im_tab_remove(tab: c_int) void;
 pub extern fn im_layout_save(size: *usize) [*]const u8;
 pub extern fn im_layout_load(text: [*]const u8, size: usize) void;

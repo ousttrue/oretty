@@ -36,6 +36,18 @@ pub fn tableOf(data: []const u8, index: u32, tag: *const [4]u8) ?[]const u8 {
     return table(data, base, int(u16, data, base + 4) orelse return null, tag);
 }
 
+/// 文字と字形の対応（`cmap` の形式12）の、見出しの後ろ。最初の文字、最後の文字、字形が4バイトずつ並ぶ
+pub fn charGroups(cmap: []const u8) ?[]const u8 {
+    for (0..int(u16, cmap, 2) orelse return null) |i| {
+        const at: usize = int(u32, cmap, 4 + 8 * i + 4) orelse return null;
+        if ((int(u16, cmap, at) orelse continue) != 12) continue;
+        const count: usize = int(u32, cmap, at + 12) orelse return null;
+        if (count > (cmap.len - at - 16) / 12) return null;
+        return cmap[at + 16 ..][0 .. count * 12];
+    }
+    return null;
+}
+
 pub fn int(comptime T: type, data: []const u8, offset: usize) ?T {
     if (offset > data.len or data.len - offset < @sizeOf(T)) return null;
     return std.mem.readInt(T, data[offset..][0..@sizeOf(T)], .big);

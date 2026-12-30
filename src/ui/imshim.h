@@ -70,6 +70,9 @@ void im_tab_end(void);
 // im_label_end までの間、下の描画はタブ名の所に出る。out は文字を置ける範囲。見えていなければ false で、im_label_end は呼ばない
 bool im_label_begin(int tab, im_area *out);
 void im_label_end(void);
+// im_canvas_end までの間、下の描画は、いま並べている部品の上に出る
+void im_canvas_begin(void);
+void im_canvas_end(void);
 // タブを閉じるときに呼ぶ。空いた枠は隣が埋める。im_new_frame から im_render の間に呼ばないこと
 void im_tab_remove(int tab);
 // 配置。結果は次に呼ぶまで有効

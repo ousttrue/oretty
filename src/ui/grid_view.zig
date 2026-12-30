@@ -313,6 +313,12 @@ pub const Fonts = struct {
         }
     }
 
+    /// 一覧に見本を1つ出す。半角のものも、端末で右隣が空白のときと同じ大きさにする
+    pub fn drawSample(self: *Fonts, c: u21, x: f32, y: f32, color: u32) void {
+        const cells = @max(1, width_of(c));
+        self.draw(c, x, y, @floatFromInt(cells), color, .{ .widen = cells == 1 });
+    }
+
     /// 幅 width に収まる所までのバイト数。少なくとも1文字
     pub fn fit(self: *const Fonts, text: []const u8, width: f32) usize {
         const view = std.unicode.Utf8View.init(text) catch return text.len;

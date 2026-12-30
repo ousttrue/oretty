@@ -86,13 +86,13 @@ src/
   app/                app.zig（ウィンドウとループ）, pane.zig（シェル1つ分）, selection.zig,
                       tabs.zig（タブの一覧、移動先の選び方、配置の保存）, input_router, action, keymap, default_keys.toml,
                       config, schemes.zig（選べる配色）, rules.zig（場所でタブの見た目を変える規則）, toml, problems, watcher.zig（設定ファイルの変化を知る）,
-                      palette.zig（コマンドパレットの中身）, settings.zig（設定画面の中身）, update.zig（最新のビルドへの入れ替え）,
+                      palette.zig（コマンドパレットの中身）, glyphs.zig（絵文字とアイコンの一覧）, settings.zig（設定画面の中身）, update.zig（最新のビルドへの入れ替え）,
                       window_size.zig（ウィンドウの大きさの保存）, copy_mode.zig（コピーモード）, copy_notice.zig（コピーの結果の知らせ）, copy_hints.zig（コピーモードのキーの一覧）, search.zig（文字を探す）, url.zig（URL を見つけて開く）, cwd.zig（シェルの作業フォルダを読む）, prompts.zig（プロンプトと出力を探す）, console.zig（コマンドとしての出力）, setup.zig（`--init`）, xdg_entry.zig（アプリの登録。`--init` の一部）, skk.zig（キーの受け渡し、辞書の読み込みと保存）,
                       clock.zig（今日の日付）, composer.zig（SKK と1行入力を重ねる。辞書登録もここ）, line_edit.zig（欄の中身）
   pty/                pty.zig（待ち行列とスレッド）, command.zig（シェルと環境変数）, posix.zig, conpty.zig
   vt/                 core.zig（境界）, parser.zig, state.zig, width.zig, width_table.zig（生成物）, splitter.zig, palette.zig（色）, grid.zig,
                       line.zig（1行分のセル）, links.zig（リンクの行き先）, reflow.zig（幅に合わせた並べ直し）, key_encoder.zig, mouse_encoder.zig
-  font/               font_file.zig（寸法の読み取り）, color_glyphs.zig（絵文字の色と重ね順）, bitmap_glyphs.zig（絵文字の絵）, locate_linux.zig, locate_windows.zig,
+  font/               font_file.zig（寸法の読み取り）, color_glyphs.zig（絵文字の色と重ね順）, bitmap_glyphs.zig（絵文字の絵）, glyph_names.zig（字形の名前）, locate_linux.zig, locate_windows.zig,
                       installed.zig（選べるフォントの一覧）
   gfx/                images.zig（ペイン1つ分の画像。文字との順序をそろえる）, kitty.zig（命令の解釈）, png.zig,
                       image_layer.zig（置き場所と追従）, placeholder.zig（文字を目印にした画像）
@@ -101,7 +101,7 @@ src/
                       dictionaries.zig（個人とシステムをまとめる）, encoding.zig
   ui/                 imshim.cpp / .h / .zig, imconfig_oretty.h, glfw.zig（使う API の宣言）, grid_view.zig,
                       color_font.cpp（色付きの絵文字）, box_drawing.zig（罫線とブロック要素）, image_view.zig（テクスチャ）, skk_view.zig,
-                      settings_view.zig（設定画面を描く）, palette_view.zig（コマンドパレットを描く）,
+                      settings_view.zig（設定画面を描く）, palette_view.zig（コマンドパレットを描く）, glyph_view.zig（絵文字とアイコンの一覧を描く）,
                       copy_view.zig（コピーモードの枠と札、キーの一覧、スクロールバー）,
                       wayland/（wayland-scanner が作ったヘッダーと、xkbcommon の必要な分だけの宣言）
 tools/                width_table.zig（文字幅の表を作る）, icon.zig（アイコンを作る）, wayland_protocols.sh（src/ui/wayland を作る）,
@@ -139,6 +139,8 @@ third_party/          バージョン固定したソース。監査記録は AUD
 | ConPTY パッケージ | 1.25.261221001 | **監査済み・採用** | Microsoft 配布、MIT。署名とハッシュを確認。実行ファイルなので全部は読めていない |
 | Nerd Fonts（Symbols Only、Mono） | 3.5.1 | **監査済み・採用可** | ハッシュ照合済み。元のアイコン集ごとに別ライセンスがあるので、配布には出典の一覧（`third_party/nerd-fonts/SOURCES.md`）と `licenses/` を添える |
 | Unicode の公開データ（文字幅） | 16.0.0 | **監査済み・採用** | Unicode License V3。`EastAsianWidth.txt` と `DerivedGeneralCategory.txt` だけ。実行されるコードはない。同梱の ConPTY と同じ版 |
+| 絵文字の一覧（Unicode の `emoji-test.txt`） | 18.0 | **監査済み・採用** | Unicode License V3。絵文字と英語の名前だけで、実行されるコードはない。文字幅の表とは版が違うが、一覧に出すだけなので影響しない |
+| 絵文字の読み（skk-dev/dict の `SKK-JISYO.emoji`） | `8b35d07a` | **監査済み・採用** | Unicode のライセンス。読みと絵文字の対応だけで、実行されるコードはない。一覧で探すのに使い、SKK の変換には使わない |
 | 配色15個（iTerm2-Color-Schemes `76947939`、Solarized、Dracula） | 左のとおり | **監査済み・採用** | 色の値だけを `schemes.zig` に写した。MIT と Apache 2.0 のものだけ。出どころは `third_party/color-schemes/SOURCES.md` |
 | libwayland、libxkbcommon、EGL、fontconfig | OS のもの | 同梱しない | Linux だけ。実行時に OS のものを読み込む。前の3つは GLFW が、fontconfig は `locate_linux.zig` が使う |
 | DDSKK | `e8bf68b2` | 組み込まない | 動作の確認にだけ使う資料。GPL なので、コードや表を写さず動作仕様から書く |
@@ -570,6 +572,17 @@ mark = "🔥"                 # タブ名の前に出す印。2桁まで
 - `Esc` `Ctrl+[` `Ctrl+G` `Ctrl+C` で閉じる。`Ctrl+C` は `palette.close` で、ほかの1行入力では使わない。
 - 開いている間は、パレットがすべてのキーを受ける。`global` のほかの操作を使うか、外を押すと閉じる。
 
+### 絵文字とアイコンの一覧
+
+`glyph.choose`（コマンドパレットから。既定のキーはない）で開き、1文字を選んでシェルに送る（`glyphs.zig`）。形と操作はコマンドパレットと同じで、キーの文脈も `palette` を使う。
+
+- 絵文字と、その並びと英語の名前は、Unicode の `emoji-test.txt` から取る。`SKK-JISYO.emoji` からは、日本語の読みと英語の別名を足す。辞書は2020年のものなので、新しい絵文字は英語の名前でだけ探せる。アイコンの名前は内蔵フォントの `post` 表から取る。初めて開いたときに読み、終わるまで持つ。
+- 打った文字が、1つの名前に順番どおりに含まれていれば合う。続けて含むもの、区切りの所で合うもの、短いものを上に出す（`costOf`）。同じなら、最近使ったものが先。順番は保存しない。
+- 空白で区切ると、すべてに合うものに絞る。英字の大文字と小文字、ひらがなとカタカナは区別しない。漢字では探せない。
+- 出すのは200個まで。全部を並べると、描くのに時間がかかる。
+- 複数の文字をつないだ絵文字は出さない。部品が並んで出てしまうため。U+FE0F も付けない。OS のフォントにない新しい絵文字は □ で出る。
+- 1行入力の欄を開いていれば、選んだ文字は欄に入る。コピーモードなら、出てからシェルへ送る。
+
 ### 設定画面
 
 `settings.open`（`Ctrl+,`）で開く。`[font]` `[padding]` `[colors]` `[terminal]` `[skk]` の全項目を変えられる。`[skk.romaji]`、`[[rules]]` と、場面ごとのキーは、ファイルでだけ変えられる。
@@ -700,7 +713,7 @@ mark = "🔥"                 # タブ名の前に出す印。2桁まで
 | `scrollback` | 履歴を見ている間 |
 | `line_edit` | タブ名、辞書登録、検索、設定画面の入力 |
 | `settings` | 設定画面 |
-| `palette` | コマンドパレット |
+| `palette` | コマンドパレットと、絵文字とアイコンの一覧 |
 | `key_capture` | 割り当てるキーを待っている間 |
 | `copy_mode` | コピーモード |
 | `confirm` | はい / いいえの確認 |
@@ -709,7 +722,7 @@ mark = "🔥"                 # タブ名の前に出す印。2桁まで
 
 - 狭い文脈から順に探す: `confirm` → SKK → `line_edit` → `copy_mode` → `scrollback` → `global` → シェルへ。
   設定画面がキーを受けている間は、`confirm` → SKK → `line_edit`（欄がなければ `settings`）→ `global` で終わり、シェルへは送らない。
-  コマンドパレットが開いている間は、`confirm` → SKK → `line_edit` → `palette` → `global` で終わる。
+  コマンドパレットか、絵文字とアイコンの一覧が開いている間は、`confirm` → SKK → `line_edit` → `palette` → `global` で終わる。
   SKK が1行入力より先なのは、辞書登録の途中でも▽や▼の `Enter` `Backspace` `Ctrl+G` を SKK が受けるため。SKK が使わなければ次へ回す。
 - 設定の説明（<https://ousttrue.github.io/oretty/config.html>）とコマンドの説明（`commands.html`）は、`config_doc.zig` が公開のたびに実装から作る。項目を足したら、説明と例もここに書く（書かないとビルドできない）。操作の種類（名前の `.` より前）を足したら `groups` にも足す（足さないとテストが落ちる）。
   実装ノート（`notes.html`）は、対応しているエスケープシーケンスの一覧。中身は `notes_doc.zig` に手で書くので、**制御列への対応を変えたら、ここも直す**。モードの表だけは、実装と食い違うとテストが落ちる。

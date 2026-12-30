@@ -9,7 +9,8 @@ oretty 自身は MIT ライセンス（`oretty.txt`）。
 | GLFW | Zlib | `glfw.md` |
 | Dear ImGui | MIT | `imgui.txt` |
 | Symbols Nerd Font Mono | MIT ほか | `nerd-fonts/SOURCES.md`、`nerd-fonts/LICENSE`、`nerd-fonts/licenses/` |
-| Unicode の文字データ | Unicode License V3 | `unicode.txt` |
+| Unicode の文字データと、絵文字の一覧 | Unicode License V3 | `unicode.txt` |
+| 絵文字の読み（`SKK-JISYO.emoji`。CLDR から SKK Development Team が作った辞書） | Unicode のライセンス | `emoji.txt` |
 | 配色 | MIT、Apache 2.0 | `color-schemes/SOURCES.md`、`color-schemes/licenses/` |
 | Zig の標準ライブラリとランタイム | MIT | `zig.txt` |
 | MinGW-w64 のランタイム（Windows 版だけ） | ZPL 2.1 ほか | `mingw-w64.txt` |

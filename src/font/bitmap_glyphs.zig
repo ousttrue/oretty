@@ -39,21 +39,10 @@ pub const Bitmaps = struct {
         return .{
             .cblc = font_file.tableOf(data, index, "CBLC") orelse return null,
             .cbdt = font_file.tableOf(data, index, "CBDT") orelse return null,
-            .groups = groupsOf(font_file.tableOf(data, index, "cmap") orelse return null) orelse return null,
+            .groups = font_file.charGroups(font_file.tableOf(data, index, "cmap") orelse return null) orelse return null,
             .ascent = ascent / em,
             .descent = descent / em,
         };
-    }
-
-    fn groupsOf(cmap: []const u8) ?[]const u8 {
-        for (0..int(u16, cmap, 2) orelse return null) |i| {
-            const at: usize = int(u32, cmap, 4 + 8 * i + 4) orelse return null;
-            if ((int(u16, cmap, at) orelse continue) != 12) continue;
-            const count: usize = int(u32, cmap, at + 12) orelse return null;
-            if (count > (cmap.len - at - 16) / 12) return null;
-            return cmap[at + 16 ..][0 .. count * 12];
-        }
-        return null;
     }
 
     /// 絵のない文字は 0

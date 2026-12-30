@@ -47,6 +47,8 @@ const window_size = @import("window_size.zig");
 const WindowSize = window_size.WindowSize;
 const Palette = palette_mod.Palette;
 const palette_view = @import("../ui/palette_view.zig");
+const glyphs = @import("glyphs.zig");
+const glyph_view = @import("../ui/glyph_view.zig");
 const settings_view = @import("../ui/settings_view.zig");
 const Composer = @import("composer.zig").Composer;
 
@@ -134,6 +136,11 @@ pub const App = struct {
     settings_area: tabs_mod.Area = .{},
     /// コマンドパレット。開いていれば、すべてのキーを受ける
     palette: ?Palette = null,
+    /// 絵文字とアイコンの一覧。パレットと同時には開かない
+    picker: ?glyphs.Picker = null,
+    /// 一覧の中身。初めて開いたときに作る
+    catalog: ?glyphs.Catalog = null,
+    /// パレットか、絵文字とアイコンの一覧の範囲
     palette_area: tabs_mod.Area = .{},
     margin: Margin = .{},
     /// 設定から決まる、いま使う色
@@ -271,6 +278,8 @@ pub const App = struct {
             self.saveWindowSize();
         }
         if (self.palette) |*p| p.deinit();
+        if (self.picker) |*p| p.deinit();
+        if (self.catalog) |*c| c.deinit();
         if (self.settings) |*s| s.deinit();
         self.installed_fonts.deinit();
         self.tabs.deinit();
@@ -376,6 +385,7 @@ pub const App = struct {
     fn composing(self: *const App) bool {
         if (self.confirming != null) return true;
         if (self.palette) |*p| if (p.editor.busy()) return true;
+        if (self.picker) |*p| if (p.editor.busy()) return true;
         if (self.settings) |*s| if (s.editor) |*editor| if (editor.busy()) return true;
         for (self.tabs.list.items) |tab| if (tab.pane.skk.busy() or tab.input().busy()) return true;
         return false;
@@ -590,6 +600,80 @@ pub const App = struct {
         self.perform(action);
     }
 
+    // ---- 絵文字とアイコン ----
+
+    fn togglePicker(self: *App) void {
+        if (self.picker != null) return self.closePicker();
+        if (self.catalog == null) self.catalog = glyphs.Catalog.init(self.gpa, @import("emoji").list, @import("emoji").dictionary, @import("symbols").symbols) catch
+            return self.notice("メモリが足りません", .{});
+        self.picker = .init(self.gpa, &self.skk.env, &self.catalog.?);
+        self.unsettle();
+    }
+
+    fn closePicker(self: *App) void {
+        const p = if (self.picker) |*p| p else return;
+        if (self.confirming == &p.editor) self.confirming = null;
+        p.deinit();
+        self.picker = null;
+        self.palette_area = .{};
+        self.want_focus = self.tabs.focused;
+        self.unsettle();
+    }
+
+    fn handlePicker(self: *App, p: *glyphs.Picker, chord: Chord) void {
+        self.dirty = true;
+        const keymap = &self.config.keymap;
+        // メモリが足りなければ、そのキーはなかったことにする
+        const step = p.editor.press(keymap, chord) catch return;
+        self.skk.schedule(glfw.glfwGetTime());
+        switch (step.next) {
+            .done, .shell, .text => return p.filter(),
+            .confirm_delete => {
+                self.confirming = &p.editor;
+                return;
+            },
+            .accept => return self.sendGlyph(p),
+            .cancel => return self.closePicker(),
+            .action => |action| return self.performPicker(p, action),
+            .pass => {},
+        }
+        for ([_]@import("action.zig").Context{ .palette, .global }) |context| {
+            switch (keymap.get(context, chord) orelse continue) {
+                .action => |action| return self.performPicker(p, action),
+                .send_text => |text| {
+                    _ = self.insertText(text);
+                    return;
+                },
+                .none, .pass => return,
+            }
+        }
+    }
+
+    fn performPicker(self: *App, p: *glyphs.Picker, action: Action) void {
+        switch (action) {
+            .@"palette.up" => p.move(false),
+            .@"palette.down" => p.move(true),
+            .@"palette.assign_key" => {},
+            .paste => self.perform(.paste), // 欄に入る
+            .@"glyph.choose", .@"palette.close" => self.closePicker(),
+            else => {
+                self.closePicker();
+                self.perform(action);
+            },
+        }
+    }
+
+    /// 選んだ1文字を、開く前にキーを受けていた所へ送る
+    fn sendGlyph(self: *App, p: *const glyphs.Picker) void {
+        const index = p.chosen() orelse return;
+        const catalog = p.catalog;
+        catalog.use(index);
+        self.closePicker();
+        var buf: [4]u8 = undefined;
+        const len = std.unicode.utf8Encode(catalog.items[index].char, &buf) catch return;
+        if (self.tabs.focused) |tab| self.sendText(tab, buf[0..len]);
+    }
+
     // ---- 設定画面 ----
 
     fn toggleSettings(self: *App) void {
@@ -760,6 +844,11 @@ pub const App = struct {
             if (!p.capturing) self.insertPalette(p, text);
             return true;
         }
+        if (self.picker) |*p| {
+            _ = p.editor.insert(text);
+            p.filter();
+            return true;
+        }
         if (self.activeSettings()) |s| {
             // シェルへ送ると驚くので、欄がなければ捨てる
             if (s.editor) |*editor| _ = editor.insert(text);
@@ -771,7 +860,7 @@ pub const App = struct {
         return true;
     }
 
-    /// 設定画面かコマンドパレットの上か。閉じていれば、範囲は空
+    /// 設定画面か、コマンドパレットなどの一覧の上か。閉じていれば、範囲は空
     fn overPanel(self: *App) bool {
         const x, const y = self.mousePixel();
         return self.settings_area.contains(x, y) or self.palette_area.contains(x, y);
@@ -1185,10 +1274,18 @@ pub const App = struct {
             const a = listed.area;
             self.palette_area = .{ .x = a.x, .y = a.y, .width = a.width, .height = a.height };
         }
+        var picked: glyph_view.Shown = .{};
+        if (self.picker) |*p| {
+            picked = glyph_view.draw(p, &self.fonts);
+            const a = picked.area;
+            self.palette_area = .{ .x = a.x, .y = a.y, .width = a.width, .height = a.height };
+        }
         im.im_draw_front();
         // 手前に描くので、パレットに隠れる欄は描かない
         if (self.palette) |*p| {
             settings_view.drawEditor(&p.editor, self.config, &self.fonts, listed.field, window.height);
+        } else if (self.picker) |*p| {
+            settings_view.drawEditor(&p.editor, self.config, &self.fonts, picked.field, window.height);
         } else if (self.settings) |*s| if (s.editor) |*editor| {
             settings_view.drawEditor(editor, self.config, &self.fonts, panel.field, window.height);
         };
@@ -1219,6 +1316,12 @@ pub const App = struct {
                 p.capturing = true;
                 self.unsettle();
             } else if (listed.close) self.closePalette();
+        };
+        if (self.picker) |*p| if (self.confirming == null) {
+            if (picked.clicked) |i| {
+                p.selected = i;
+                self.sendGlyph(p);
+            } else if (picked.close) self.closePicker();
         };
     }
 
@@ -1258,7 +1361,7 @@ pub const App = struct {
         const top = input.top().view();
         const line = input.topLine();
         const typing = pane.skk.busy();
-        const active = self.focused and tab == self.tabs.focused and line == null and self.activeSettings() == null and self.palette == null;
+        const active = self.focused and tab == self.tabs.focused and line == null and self.activeSettings() == null and self.palette == null and self.picker == null;
         const cursor: ?grid_view.Cursor = if (copying) |c| .{
             .line = c.cursor(pane).?.line,
             .col = c.cursor(pane).?.col,
@@ -1463,6 +1566,7 @@ pub const App = struct {
         }
         if (self.confirming) |input| return self.confirm(input, chord);
         if (self.palette) |*p| return self.handlePalette(p, chord);
+        if (self.picker) |*p| return self.handlePicker(p, chord);
         if (self.activeSettings()) |s| return self.handleSettings(s, chord);
         const pane = if (self.tabs.focused) |tab| tab.pane else null;
         const copying = if (self.tabs.focused) |tab| tab.copy != null and tab.input().topLine() == null else false;
@@ -1543,6 +1647,7 @@ pub const App = struct {
         if (action == .@"tab.new") return self.openBeside(null); // タブがなくても使える
         if (action == .@"settings.open") return self.toggleSettings();
         if (action == .@"palette.open") return self.togglePalette();
+        if (action == .@"glyph.choose") return self.togglePicker();
         if (action == .@"colors.choose") return self.chooseScheme(null);
         if (action == .@"colors.choose_tab") return self.chooseScheme(self.tabs.focused orelse return);
         if (action == .@"app.update") return self.requestUpdate();
@@ -1711,7 +1816,7 @@ pub const App = struct {
     /// コピーモードでは、押すとカーソルが動くので、どちらにも Ctrl が要る。
     /// アプリがマウスを使っているときは、ほかの操作と同じく Shift も要る
     fn pointedUrl(self: *App, tab: *Tab) ?url_mod.Found {
-        if (!self.mouse_inside or self.selecting or self.palette != null or self.confirming != null or self.asking != null) return null;
+        if (!self.mouse_inside or self.selecting or self.palette != null or self.picker != null or self.confirming != null or self.asking != null) return null;
         const mods = glfw.currentMods(self.window);
         if (tab != self.inside()) return null;
         if (!mods.ctrl and (tab.copy != null or !self.overLink(tab))) return null;
@@ -1861,6 +1966,8 @@ pub const App = struct {
         if (action != glfw.release) if (self.palette != null) {
             // 外を押したら閉じるだけにする
             if (!self.overPanel()) return self.closePalette();
+        } else if (self.picker != null) {
+            if (!self.overPanel()) return self.closePicker();
         } else if (self.settings) |*s| {
             s.active = self.overPanel();
         };

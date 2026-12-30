@@ -223,6 +223,9 @@ void im_label_end(void) {
     target = ImGui::GetBackgroundDrawList();
 }
 
+void im_canvas_begin(void) { target = ImGui::GetWindowDrawList(); }
+void im_canvas_end(void) { target = ImGui::GetBackgroundDrawList(); }
+
 void im_tab_remove(int tab) {
     if (ImGuiWindow *window = tab_window(tab)) {
         if (window->DockNode && window->DockNode->Windows.Size == 1) move_central(window->DockNode);

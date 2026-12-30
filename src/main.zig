@@ -20,6 +20,7 @@ pub fn main(init: std.process.Init) !u8 {
         const linux = std.os.linux;
         const ignore: linux.Sigaction = .{ .handler = .{ .handler = linux.SIG.IGN }, .mask = linux.sigemptyset(), .flags = 0 };
         _ = linux.sigaction(.PIPE, &ignore, null);
+        try separateEnviron();
     }
     const gpa = init.gpa;
     const args = try init.minimal.args.toSlice(init.arena.allocator());
@@ -60,6 +61,18 @@ pub fn main(init: std.process.Init) !u8 {
         return err;
     };
     return 0;
+}
+
+/// C のライブラリが環境変数を消しても、Zig の標準ライブラリに影響しないようにする。
+/// 標準ライブラリは起動時の配列と長さを覚えている。`unsetenv` は同じ配列を詰めるので、
+/// その後で子プロセスを起動すると落ちる。C の側には写しを使わせる。スレッドを作る前に呼ぶこと
+fn separateEnviron() !void {
+    var n: usize = 0;
+    while (std.c.environ[n] != null) n += 1;
+    // 終わる途中にも C から読まれるので、解放しない
+    const copy = try std.heap.page_allocator.allocSentinel(?[*:0]u8, n, null);
+    @memcpy(copy, std.c.environ[0..n]);
+    std.c.environ = copy.ptr;
 }
 
 const usage =

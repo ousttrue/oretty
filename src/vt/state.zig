@@ -332,6 +332,21 @@ pub const State = struct {
         }
     }
 
+    /// クリップボードに書く OSC 52 でなければ null
+    fn clipboardData(body: []const u8) ?[]const u8 {
+        const sep = std.mem.indexOfScalar(u8, body, ';') orelse return null;
+        // 空は既定の場所。c はクリップボード、s は設定しだいで選ぶ場所。p（選択範囲）だけなら何もしない
+        if (sep > 0 and std.mem.indexOfAny(u8, body[0..sep], "cs") == null) return null;
+        const data64 = body[sep + 1 ..];
+        // 問い合わせには答えない。中身が漏れるため
+        return if (data64.len > 0 and data64[0] != '?') data64 else null;
+    }
+
+    /// head は、捨てる前に受け取った分
+    pub fn oscTooLong(self: *State, head: []const u8) void {
+        if (std.mem.startsWith(u8, head, "52;") and clipboardData(head[3..]) != null) self.emit(.clipboard_too_long);
+    }
+
     pub fn osc(self: *State, data: []const u8) void {
         const end = std.mem.indexOfScalar(u8, data, ';') orelse data.len;
         const command = std.fmt.parseInt(u16, data[0..end], 10) catch return;
@@ -374,12 +389,7 @@ pub const State = struct {
             },
             110...112 => self.palette.changed[command - 110 + Palette.foreground] = null,
             52 => {
-                const sep = std.mem.indexOfScalar(u8, body, ';') orelse return;
-                // 空は既定の場所。c はクリップボード、s は設定しだいで選ぶ場所。p（選択範囲）だけなら何もしない
-                if (sep > 0 and std.mem.indexOfAny(u8, body[0..sep], "cs") == null) return;
-                const data64 = body[sep + 1 ..];
-                // 問い合わせには答えない。中身が漏れるため
-                if (data64.len > 0 and data64[0] != '?') self.emit(.{ .clipboard = data64 });
+                if (clipboardData(body)) |data64| self.emit(.{ .clipboard = data64 });
             },
             133 => {
                 // 後ろに、終了コードなどの項目が付くことがある

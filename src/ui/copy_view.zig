@@ -84,7 +84,7 @@ fn drawButton(fonts: *Fonts, label: []const u8, x: f32, top: f32, limit: f32) Ar
     return .{ .x = x, .y = top, .width = width, .height = fonts.cell_height + 2 * border };
 }
 
-fn widthOf(fonts: *const Fonts, text: []const u8) f32 {
+pub fn widthOf(fonts: *const Fonts, text: []const u8) f32 {
     var cells: f32 = 0;
     var it = std.unicode.Utf8View.initUnchecked(text).iterator();
     while (it.nextCodepoint()) |c| cells += @floatFromInt(narrow(c));

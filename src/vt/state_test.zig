@@ -90,6 +90,7 @@ const Screen = struct {
             .clear_scrollback => self.scrolled_out = 0,
             .pen => |p| self.pen = p,
             .bell => self.bells += 1,
+            .clipboard_too_long => self.log.append(testing.allocator, '!') catch @panic("メモリ不足"),
             .link => {},
             .prop => |p| switch (p) {
                 .alt_screen => |on| self.alt = on,
@@ -408,6 +409,10 @@ test "クリップボードへの書き込み" {
     // 選択範囲だけ、中身がない、形が違う
     s.write("\x1b]52;p;YQ==\x07\x1b]52;c;\x07\x1b]52;YQ==\x07");
     try s.expectReply("");
+    // 長すぎるものは、捨てたことだけ知らせる。ほかの OSC と、選択範囲だけへの書き込みでは知らせない
+    s.vt.parser.max_string = 8;
+    s.write("\x1b]52;c;YWFhYWFh\x07\x1b]52;p;YWFhYWFh\x07\x1b]2;aaaaaaaaaa\x07");
+    try s.expectReply("!");
 }
 
 test "題名を積む、戻す" {

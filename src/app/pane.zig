@@ -62,11 +62,12 @@ pub const Pane = struct {
     cwd: ?[]u8 = null,
     host: []const u8,
     bell: bool = false,
-    /// アプリがクリップボードに入れてほしい文字。受け取った側が解放する
-    clipboard: ?[]u8 = null,
+    /// アプリがクリップボードに入れてほしいもの。文字は、受け取った側が解放する
+    clipboard: ?Clipboard = null,
     /// 描き直しが必要
     dirty: bool = true,
 
+    pub const Clipboard = union(enum) { text: []u8, unreadable, too_long };
     pub const max_title = 256;
     const max_titles = 16;
 
@@ -108,7 +109,7 @@ pub const Pane = struct {
         for (self.titles.items) |old| self.gpa.free(old);
         self.titles.deinit(self.gpa);
         if (self.cwd) |path| self.gpa.free(path);
-        if (self.clipboard) |text| self.gpa.free(text);
+        self.setClipboard(null);
         self.gpa.destroy(self);
     }
 
@@ -122,10 +123,8 @@ pub const Pane = struct {
             },
             .reply => |bytes| self.shell.write(bytes) catch {},
             .bell => self.bell = true,
-            .clipboard => |encoded| if (decodeClipboard(self.gpa, encoded)) |text| {
-                if (self.clipboard) |old| self.gpa.free(old);
-                self.clipboard = text;
-            },
+            .clipboard => |encoded| self.setClipboard(if (decodeClipboard(self.gpa, encoded)) |text| .{ .text = text } else .unreadable),
+            .clipboard_too_long => self.setClipboard(.too_long),
             // ほかの機械のものなら、手元で最後にいた所を残す
             .cwd => |reported| if (cwd_mod.parse(self.gpa, reported, self.host)) |path| {
                 if (self.cwd) |old| self.gpa.free(old);
@@ -141,6 +140,14 @@ pub const Pane = struct {
             },
             else => {},
         }
+    }
+
+    fn setClipboard(self: *Pane, new: ?Clipboard) void {
+        if (self.clipboard) |old| switch (old) {
+            .text => |text| self.gpa.free(text),
+            else => {},
+        };
+        self.clipboard = new;
     }
 
     /// 文字として読めなければ null。改行は LF にそろえる

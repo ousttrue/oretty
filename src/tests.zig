@@ -10,6 +10,7 @@ test {
     _ = @import("app/schemes.zig");
     _ = @import("app/window_size.zig");
     _ = @import("app/copy_mode.zig");
+    _ = @import("app/copy_notice.zig");
     _ = @import("app/input_router.zig");
     _ = @import("app/keymap.zig");
     _ = @import("app/line_edit.zig");

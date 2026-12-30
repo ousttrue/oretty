@@ -44,7 +44,7 @@ pub const sections = [_]Section{
         .{ "<code>OSC 4 ; 番号 ; 色</code>", "0 から 255 番の色を変える。並べて書ける。<code>OSC 104</code> で戻す" },
         .{ "<code>OSC 10</code> <code>11</code> <code>12 ; 色</code>", "文字、背景、カーソルの色を変える。<code>OSC 110</code> <code>111</code> <code>112</code> で戻す。どれも、そのタブだけに効く。色は <code>rgb:rr/gg/bb</code> か <code>#rrggbb</code> で書き、<code>?</code> なら今の色を答える" },
         .{ "<code>OSC 133 ; A</code> <code>B</code> <code>C</code>", "プロンプト、入力、出力の始まり。コピーモードで<a href=\"commands.html#copy_mode.previous_prompt\">プロンプトの間を飛ぶ</a>、<a href=\"commands.html#copy_mode.select_output\">出力を選ぶ</a>のに使う。<code>D</code>（終わり）は使わない" },
-        .{ "<code>OSC 52 ; c ; Base64</code>", "クリップボードに書く。<a href=\"config.html#terminal.clipboard_write\"><code>terminal.clipboard_write</code></a> で切れる。<strong>読み出し（<code>?</code>）には答えない</strong>。<code>p</code>（選択範囲）だけへの書き込みは無視する" },
+        .{ "<code>OSC 52 ; c ; Base64</code>", "クリップボードに書く。<a href=\"config.html#terminal.clipboard_write\"><code>terminal.clipboard_write</code></a> で切れる。<strong>読み出し（<code>?</code>）には答えない</strong>。<code>p</code>（選択範囲）だけへの書き込みは無視する。結果はタブの右上に出す。何も出なければ、oretty まで届いていない" },
     } },
     .{ .id = "graphics", .title = "画像（Kitty Graphics Protocol）", .text = "<p><code>APC G 項目=値,… ; データ ST</code> の形で届く。仕様は <a href=\"https://sw.kovidgoyal.net/kitty/graphics-protocol/\">kitty の文書</a>にある。Windows では、同梱の <code>conpty.dll</code> と <code>OpenConsole.exe</code> が要る（OS 標準のものは画像を捨てる）。</p>\n", .head = .{ "項目", "対応" }, .rows = &.{
         .{ "<code>a=</code>", "<code>t</code> 送る、<code>T</code> 送って出す、<code>p</code> 出す、<code>d</code> 消す、<code>q</code> 問い合わせ（<code>e=</code> で機能を尋ねられる）" },

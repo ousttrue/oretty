@@ -114,6 +114,8 @@ pub const Event = union(enum) {
     reply: []const u8,
     /// クリップボードに入れてほしい文字。Base64 のまま届き、正しいとは限らない
     clipboard: []const u8,
+    /// クリップボードに入れてほしい文字が届いたが、長すぎて捨てた
+    clipboard_too_long,
     /// シェルの作業フォルダ
     cwd: Reported,
     /// この行からの役割

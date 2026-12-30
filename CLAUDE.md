@@ -87,7 +87,7 @@ src/
                       tabs.zig（タブの一覧、移動先の選び方、配置の保存）, input_router, action, keymap, default_keys.toml,
                       config, schemes.zig（選べる配色）, toml, problems, watcher.zig（設定ファイルの変化を知る）,
                       palette.zig（コマンドパレットの中身）, settings.zig（設定画面の中身）, update.zig（最新のビルドへの入れ替え）,
-                      window_size.zig（ウィンドウの大きさの保存）, copy_mode.zig（コピーモード）, search.zig（文字を探す）, url.zig（URL を見つけて開く）, cwd.zig（シェルの作業フォルダを読む）, prompts.zig（プロンプトと出力を探す）, console.zig（コマンドとしての出力）, setup.zig（`--init`）, xdg_entry.zig（`--xdg-entry`）, skk.zig（キーの受け渡し、辞書の読み込みと保存）,
+                      window_size.zig（ウィンドウの大きさの保存）, copy_mode.zig（コピーモード）, copy_notice.zig（コピーの結果の知らせ）, search.zig（文字を探す）, url.zig（URL を見つけて開く）, cwd.zig（シェルの作業フォルダを読む）, prompts.zig（プロンプトと出力を探す）, console.zig（コマンドとしての出力）, setup.zig（`--init`）, xdg_entry.zig（`--xdg-entry`）, skk.zig（キーの受け渡し、辞書の読み込みと保存）,
                       clock.zig（今日の日付）, composer.zig（SKK と1行入力を重ねる。辞書登録もここ）, line_edit.zig（欄の中身）
   pty/                pty.zig（待ち行列とスレッド）, command.zig（シェルと環境変数）, posix.zig, conpty.zig
   vt/                 core.zig（境界）, parser.zig, state.zig, width.zig, width_table.zig（生成物）, splitter.zig, palette.zig（色）, grid.zig,
@@ -202,6 +202,7 @@ pub const Event = union(enum) {
     bell,
     reply: []const u8, // PTY へ返す
     clipboard: []const u8, // Base64 のまま
+    clipboard_too_long,    // 長すぎて捨てた
     cwd: Reported,         // シェルの作業フォルダ。OSC 7 と OSC 9;9
     mark: struct { row: u16, part: PromptPart }, // プロンプト、入力、出力の始まり。OSC 133
     link: struct { url: []const u8, id: *u16 }, // 番号は Grid が書く
@@ -253,6 +254,7 @@ ConPTY も自分の画面を並べ直すので、**同じ結果にしないと�
 - Grid に渡す位置と範囲は、必ず画面内にする。幅 0 や負の文字でカーソルを動かさない。
 - クリップボードへの書き込み（OSC 52）は受ける（`terminal.clipboard_write`）。**読み出しの問い合わせには応えない**。中身が漏れるため。
   文字として読めないもの、NUL を含むもの、制御列が 1 MiB を超えるものは捨てる。選択範囲（`p`）だけへの書き込みは無視する。
+  捨てたとき（`p` を除く）と、設定で止めたときも、画面に知らせる（8章の「コピーの知らせ」）。
 - 左右の余白（DECLRMM）、倍幅の行、ウィンドウ操作（`CSI t` のうち、大きさの問い合わせと、題名の保存と復元以外）には対応しない。
 - 行を減らすときは、カーソルのある行が残るように上へ送る。スクロール範囲は画面全体に戻す。
 - `third_party/AUDIT.md` にある libvterm の欠陥8件を、最初の回帰テストにする。
@@ -618,6 +620,16 @@ jisx0201 = false
 - `D`（終わりと終了コード）は使わない。プロンプトの前で改行しない出力は、最後の行が選ばれない。
 - `copy_mode.select_output` は、カーソルのあるコマンドの出力を選ぶ。まだ何も出していなければ、その前のものを選ぶ。
 - `copy_mode.previous_prompt` と `copy_mode.select_output` は、コピーモードの外からも使える（コマンドパレットに出る）。
+
+### コピーの知らせ
+
+クリップボードに入れたら、そのタブの右上に行数と文字数を2秒出す（`copy_notice.zig`）。アプリが OSC 52 で頼んだものは「アプリがコピーしました」と区別する。
+
+- 入れられなかったときは、理由を赤で5秒出す。OS が受け取らない、`terminal.clipboard_write` で止めた、読めない、長すぎる、の4つ。
+- **中身は出さない**。パスワードをコピーすることもあるため。
+- キーを押しても消えない。続けて打っていても読めるようにするため。
+- 届かなかったものは知らせられない（tmux が通さないときなど）。何も出なければ、oretty まで届いていない。
+- Wayland では、コンポジターが受け取ったかは分からない。頼んだ時点で「コピーしました」と出す。
 
 ### 検索
 

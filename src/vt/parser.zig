@@ -10,6 +10,7 @@
 //!   escape(Escape)
 //!   csi(Csi)
 //!   osc([]const u8) 中身は UTF-8 とは限らない。C0 と DEL は除いてある
+//!   oscTooLong([]const u8) 長すぎて捨てた OSC の、先頭の部分
 //!   dcs(Csi, []const u8)
 
 const std = @import("std");
@@ -311,7 +312,10 @@ pub const Parser = struct {
     fn finishString(self: *Parser, handler: anytype) void {
         const state = self.state;
         self.state = .ground;
-        if (self.string_overflow) return;
+        if (self.string_overflow) {
+            if (state == .osc) handler.oscTooLong(@as([]const u8, self.string.items));
+            return;
+        }
         switch (state) {
             .osc => handler.osc(@as([]const u8, self.string.items)),
             .dcs => handler.dcs(self.header(self.final), @as([]const u8, self.string.items)),
@@ -432,6 +436,8 @@ const Recorder = struct {
         self.begin();
         self.write("OSC({s})", .{data});
     }
+
+    pub fn oscTooLong(_: *Recorder, _: []const u8) void {}
 
     pub fn dcs(self: *Recorder, s: Csi, data: []const u8) void {
         self.begin();

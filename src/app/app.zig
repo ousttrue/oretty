@@ -26,6 +26,8 @@ const cwd_mod = @import("cwd.zig");
 const url_mod = @import("url.zig");
 const Place = @import("../vt/grid.zig").Place;
 const config_mod = @import("config.zig");
+const copy_notice = @import("copy_notice.zig");
+const CopyNotice = copy_notice.Notice;
 const Problems = @import("problems.zig").Problems;
 const Watcher = @import("watcher.zig").Watcher;
 const skk_mod = @import("skk.zig");
@@ -163,6 +165,10 @@ pub const App = struct {
     drag_place: ?Place = null,
     /// 画面の下に出す知らせ。何かキーを押すと消える
     notices: std.ArrayList(Notice) = .empty,
+    /// コピーの結果。しばらくすると消える
+    copy_notice: ?CopyNotice = null,
+    /// コピーしたタブの番号
+    copy_tab: c_int = 0,
 
     const Notice = struct {
         text: []const u8,
@@ -990,6 +996,10 @@ pub const App = struct {
                 self.notice("SKK の個人辞書を保存できません: {s}", .{@errorName(err)});
             };
             more = self.pump();
+            if (self.copy_notice) |n| if (glfw.glfwGetTime() >= n.until) {
+                self.copy_notice = null;
+                self.dirty = true;
+            };
             if (self.quit) return;
             self.frame();
             if (self.quit) return;
@@ -1020,6 +1030,7 @@ pub const App = struct {
         var at: f64 = std.math.inf(f64);
         if (self.watcher.path != null) at = self.watcher.next;
         if (self.skk.save_at) |save| at = @min(at, save);
+        if (self.copy_notice) |n| at = @min(at, n.until);
         return std.math.clamp(at - glfw.glfwGetTime(), 0.01, 10);
     }
 
@@ -1057,10 +1068,14 @@ pub const App = struct {
             self.dirty = true; // タブ名
             if (tab == self.tabs.focused) self.updateTitle();
         }
-        if (pane.clipboard) |text| {
+        if (pane.clipboard) |clipboard| {
             pane.clipboard = null;
-            defer self.gpa.free(text);
-            if (self.config.terminal.clipboard_write) self.copy(text);
+            defer if (clipboard == .text) self.gpa.free(clipboard.text);
+            self.noticeCopy(tab, true, if (!self.config.terminal.clipboard_write) .forbidden else switch (clipboard) {
+                .text => |text| self.copy(text),
+                .unreadable => .unreadable,
+                .too_long => .too_long,
+            });
         }
         if (pane.bell) {
             pane.bell = false;
@@ -1131,6 +1146,7 @@ pub const App = struct {
             self.drawConfirm("個人辞書から消しますか？", c.word, window.width, window.height);
         };
         self.drawNotices(window.width, window.height);
+        self.drawCopyNotice();
         im.im_render();
         glfw.glfwSwapBuffers(self.window);
 
@@ -1289,6 +1305,22 @@ pub const App = struct {
             const y = top + padding + ch * @as(f32, @floatFromInt(i));
             self.fonts.drawText(item.text, padding, y, width, color(.{ 0xFF, 0xFF, 0xFF }));
         }
+    }
+
+    /// コピーしたタブの右上に出す。下は、シェルのカーソルや SKK のモードがあるので避ける
+    fn drawCopyNotice(self: *App) void {
+        const n = if (self.copy_notice) |*n| n else return;
+        const tab = for (self.tabs.list.items) |tab| {
+            if (tab.id == self.copy_tab and tab.visible) break tab;
+        } else self.tabs.focused orelse return;
+        const ch = self.fonts.cell_height;
+        const x1: f32 = @floatCast(tab.area.x + tab.area.width);
+        // コピーモードの札には重ねない
+        const y = @as(f32, @floatCast(tab.area.y)) + if (tab.copy != null) ch + edge else 0;
+        const width = copy_view.widthOf(&self.fonts, n.text()) + 2 * edge;
+        const x = @max(@as(f32, @floatCast(tab.area.x)), x1 - width);
+        im.im_rect(x, y, x1, y + ch + 2 * padding, color(if (n.good) .{ 0x28, 0x58, 0x38 } else .{ 0x60, 0x28, 0x28 }));
+        self.fonts.drawText(n.text(), x + edge, y + padding, x1, color(.{ 0xFF, 0xFF, 0xFF }));
     }
 
     fn color(c: grid_view.Rgb) u32 {
@@ -1457,7 +1489,7 @@ pub const App = struct {
     fn finishCopy(self: *App, tab: *Tab) void {
         if (tab.pane.selectedText()) |text| {
             defer self.gpa.free(text);
-            self.copy(text);
+            self.noticeCopy(tab, false, self.copy(text));
         }
         tab.endCopy();
         self.dirty = true;
@@ -1467,14 +1499,22 @@ pub const App = struct {
         if (self.tabs.toward(tab, direction)) |found| self.focusTab(found);
     }
 
-    fn copy(self: *App, text: []const u8) void {
+    fn noticeCopy(self: *App, tab: *const Tab, by_app: bool, result: copy_notice.Result) void {
+        self.copy_notice = .init(result, by_app, glfw.glfwGetTime());
+        self.copy_tab = tab.id;
+        self.dirty = true;
+    }
+
+    fn copy(self: *App, text: []const u8) copy_notice.Result {
         // Windows の多くのアプリは、改行が CRLF であることを求める
         const newline = if (builtin.os.tag == .windows) "\r\n" else "\n";
         const size = std.mem.replacementSize(u8, text, "\n", newline);
-        const buf = self.gpa.allocSentinel(u8, size, 0) catch return;
+        const buf = self.gpa.allocSentinel(u8, size, 0) catch return .failed;
         defer self.gpa.free(buf);
         _ = std.mem.replace(u8, text, "\n", newline, buf);
+        _ = glfw.glfwGetError(null); // 前の誤りを消す
         glfw.glfwSetClipboardString(self.window, buf);
+        return if (glfw.glfwGetError(null) == 0) .{ .done = text } else .failed;
     }
 
     // ---- マウス ----

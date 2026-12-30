@@ -35,6 +35,7 @@ const Watcher = @import("watcher.zig").Watcher;
 const skk_mod = @import("skk.zig");
 const skk_view = @import("../ui/skk_view.zig");
 const copy_view = @import("../ui/copy_view.zig");
+const scrollbar = @import("scrollbar.zig");
 const CopyMode = @import("copy_mode.zig").CopyMode;
 const image_view = @import("../ui/image_view.zig");
 const settings_mod = @import("settings.zig");
@@ -175,6 +176,8 @@ pub const App = struct {
     click_time: f64 = -1,
     click_place: Place = .{ .line = 0, .col = 0 },
     scroll_time: f64 = 0,
+    /// スクロールバーをつかんでいれば、つまみの上端からの距離。つかんだタブは mouse_tab
+    bar_grab: ?f64 = null,
     drag_place: ?Place = null,
     /// 画面の下に出す知らせ。何かキーを押すと消える
     notices: std.ArrayList(Notice) = .empty,
@@ -1061,6 +1064,7 @@ pub const App = struct {
         if (self.mouse_tab == tab) {
             self.mouse_tab = null;
             self.selecting = false;
+            self.bar_grab = null;
         }
         const was_focused = self.tabs.focused == tab;
         im.im_tab_remove(tab.id);
@@ -1435,7 +1439,7 @@ pub const App = struct {
             // 検索の欄に打っている間は、このキーは効かない
             if (c.field == null) copy_view.drawHints(&self.fonts, pane, &self.config.keymap, tab.area, tab.copy_buttons, row);
         }
-        if (copying != null or pane.top != null) copy_view.drawScrollbar(pane, tab.area, copying != null);
+        if (self.scrollbarOf(tab)) |bar| copy_view.drawScrollbar(bar, copying != null);
         if (pointed) |p| {
             // 見た目と違う所へ飛ばすリンクがあるので、行き先を見せる
             const url_row: f32 = if (self.pointer(tab).cell.row == last) 0 else @floatFromInt(last);
@@ -1829,7 +1833,7 @@ pub const App = struct {
     /// コピーモードでは、押すとカーソルが動くので、どちらにも Ctrl が要る。
     /// アプリがマウスを使っているときは、ほかの操作と同じく Shift も要る
     fn pointedUrl(self: *App, tab: *Tab) ?url_mod.Found {
-        if (!self.mouse_inside or self.selecting or self.palette != null or self.picker != null or self.confirming != null or self.asking != null) return null;
+        if (!self.mouse_inside or self.selecting or self.bar_grab != null or self.palette != null or self.picker != null or self.confirming != null or self.asking != null) return null;
         const mods = glfw.currentMods(self.window);
         if (tab != self.inside()) return null;
         if (!mods.ctrl and (tab.copy != null or !self.overLink(tab))) return null;
@@ -1869,6 +1873,8 @@ pub const App = struct {
             }
             if (which == .left) {
                 self.selecting = false;
+                if (self.bar_grab != null) self.dirty = true;
+                self.bar_grab = null;
                 const clicked = self.link_pressed and self.drag_place == null and std.meta.eql(at.place, self.click_place);
                 self.link_pressed = false;
                 if (clicked) if (self.pointedUrl(tab)) |found| {
@@ -1880,6 +1886,15 @@ pub const App = struct {
             return;
         }
         if (tab != self.tabs.focused) self.focusTab(tab);
+        if (self.bar_grab != null) return;
+        if (which == .left and !self.selecting) if (self.scrollbarOf(tab)) |bar| {
+            const x, const y = self.mousePixel();
+            if (bar.track.contains(x, y)) {
+                self.mouse_tab = tab;
+                self.bar_grab = bar.grab(y);
+                return self.dragScrollbar();
+            }
+        };
         if (which == .left) if (tab.copy) |*c| {
             const x, const y = self.mousePixel();
             const buttons = tab.copy_buttons;
@@ -1920,6 +1935,25 @@ pub const App = struct {
         }
         const c = tab.beginCopy(self.gpa) orelse return;
         if (self.clicks == 2) c.dragWord(pane, here, here) else c.selectLine(pane, here);
+    }
+
+    /// 出ているスクロールバー。つかんでいる間は、最新の行まで引いても消さない
+    fn scrollbarOf(self: *const App, tab: *const Tab) ?scrollbar.Bar {
+        const grabbed = self.bar_grab != null and self.mouse_tab == tab;
+        if (tab.copy == null and tab.pane.top == null and !grabbed) return null;
+        return .of(tab.pane, tab.area, self.fonts.cell_height);
+    }
+
+    fn dragScrollbar(self: *App) void {
+        const tab = self.mouse_tab orelse return;
+        const bar = self.scrollbarOf(tab) orelse return;
+        _, const y = self.mousePixel();
+        const pane = tab.pane;
+        const to = pane.grid.oldest() + bar.above(y, self.bar_grab orelse return);
+        const lines = @as(i64, @intCast(to)) - @as(i64, @intCast(pane.visibleTop()));
+        if (lines == 0) return;
+        // コピーモードでは、カーソルも見えている範囲に収める
+        if (tab.copy) |*c| c.scroll(pane, lines) else pane.scroll(lines);
     }
 
     /// 押したまま動かしている間、選択を伸ばす。端の外なら画面を送る
@@ -1998,6 +2032,7 @@ pub const App = struct {
         if (self.pointing or glfw.currentMods(window).ctrl or (if (self.inside()) |tab| self.overLink(tab) else false)) self.dirty = true;
         // 1つのタブの上で動く間は、ImGui の表示は変わらない
         if (before == null or before != self.inside() or im.im_mouse_taken()) self.unsettle();
+        if (self.bar_grab != null) return self.dragScrollbar();
         const tab = self.underMouse() orelse return;
         const pane = tab.pane;
         if (self.selecting) return; // ループが dragSelection を呼ぶ

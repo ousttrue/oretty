@@ -10,6 +10,7 @@ const Pane = @import("../app/pane.zig").Pane;
 const CopyMode = @import("../app/copy_mode.zig").CopyMode;
 const narrow = @import("../vt/width.zig").narrow;
 const copy_hints = @import("../app/copy_hints.zig");
+const scrollbar = @import("../app/scrollbar.zig");
 const Keymap = @import("../app/keymap.zig").Keymap;
 
 pub const accent: grid_view.Rgb = .{ 0xFF, 0x9F, 0x30 };
@@ -56,7 +57,7 @@ pub fn draw(fonts: *Fonts, pane: *const Pane, copy: *const CopyMode, area: Area,
     const cancel_label = " やめる ";
     const gap = 2;
     const buttons = widthOf(fonts, copy_label) + widthOf(fonts, cancel_label) + 2 * gap;
-    const right = x1 - barWidth();
+    const right = x1 - barWidth(fonts);
     // 狭ければ、種類だけにする
     if (widthOf(fonts, text) + buttons > right - x0) text = kind;
     const width = widthOf(fonts, text) + buttons;
@@ -85,7 +86,7 @@ pub fn drawHints(fonts: *Fonts, pane: *const Pane, keymap: *const Keymap, area: 
     const rows = pane.grid.size.rows;
     const max: usize = @min(copy_hints.max_rows, rows / 6);
     const left = @as(f32, @floatCast(area.x)) + border + fonts.cell_width / 2;
-    const right = @as(f32, @floatCast(area.x + area.width)) - barWidth();
+    const right = @as(f32, @floatCast(area.x + area.width)) - barWidth(fonts);
     for (1..max + 1) |n| {
         // 普段は下。カーソルが隠れるなら上
         const below = row + n + 1 < rows;
@@ -130,21 +131,16 @@ pub fn widthOf(fonts: *const Fonts, text: []const u8) f32 {
     return cells * fonts.cell_width;
 }
 
-fn barWidth() f32 {
-    return 10;
+fn barWidth(fonts: *const Fonts) f32 {
+    return @floatCast(scrollbar.widthOf(fonts.cell_height));
 }
 
 /// strong はコピーモードの色で描く
-pub fn drawScrollbar(pane: *const Pane, area: Area, strong: bool) void {
-    const grid = &pane.grid;
-    const total: f64 = @floatFromInt(grid.end() - grid.oldest());
-    const rows: f64 = @floatFromInt(grid.size.rows);
-    if (total <= rows) return;
-    const thumb = @max(24, area.height * rows / total);
-    const above: f64 = @floatFromInt(pane.visibleTop() - grid.oldest());
-    const y: f32 = @floatCast(area.y + (area.height - thumb) * above / (total - rows));
-    const x1: f32 = @floatCast(area.x + area.width);
-    const x0 = x1 - barWidth();
-    im.im_rect(x0, @floatCast(area.y), x1, @floatCast(area.y + area.height), 0xFF383430);
-    im.im_rect(x0 + 2, y, x1 - 1, y + @as(f32, @floatCast(thumb)), if (strong) accent_color else 0xFFA09890);
+pub fn drawScrollbar(bar: scrollbar.Bar, strong: bool) void {
+    const x0: f32 = @floatCast(bar.track.x);
+    const x1: f32 = @floatCast(bar.track.x + bar.track.width);
+    const y0: f32 = @floatCast(bar.track.y);
+    const y: f32 = @floatCast(bar.track.y + bar.top);
+    im.im_rect(x0, y0, x1, y0 + @as(f32, @floatCast(bar.track.height)), 0xFF383430);
+    im.im_rect(x0 + 2, y, x1 - 1, y + @as(f32, @floatCast(bar.height)), if (strong) accent_color else 0xFFA09890);
 }

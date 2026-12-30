@@ -8,7 +8,7 @@ oretty（オレッティ）は、Linux（Wayland）と Windows で動く自作�
 名前は「俺の tty」から。私用なので、自分の使い方に合うことを汎用性より優先する。MIT ライセンスで公開するが、積極的には配らない。
 この文書が設計の正とする。実装と食い違ったら、先にここを直す。
 
-**現状（2026-12-29）**: Windows と Linux（Wayland）で、タブと画面分割を使って複数のシェルが動く（`zig build run`）。SKK は P4 の範囲まで、Kitty 画像は P3 の範囲を使える。Linux は、WSL（Ubuntu 24.04、WSLg）でテストしている。Gentoo の labwc + Noctalia でも、起動とアイコンの登録を確認した。
+**現状（2026-12-29）**: Windows と Linux（Wayland）で、タブと画面分割を使って複数のシェルが動く（`zig build run`）。SKK は P4 の範囲まで、Kitty 画像は P3 の範囲を使える。Linux は、WSL（Ubuntu 24.04、WSLg）でテストしている。Gentoo の labwc + Noctalia でも、起動、アイコンの登録、更新、絵文字と漢字の一覧を確認した。
 
 ## 1. 目標
 
@@ -87,7 +87,7 @@ src/
                       tabs.zig（タブの一覧、移動先の選び方、配置の保存）, input_router, action, keymap, default_keys.toml,
                       config, schemes.zig（選べる配色）, rules.zig（場所でタブの見た目を変える規則）, toml, problems, watcher.zig（設定ファイルの変化を知る）,
                       palette.zig（コマンドパレットの中身）, glyphs.zig（絵文字とアイコン、漢字の一覧）, four_corner.zig（四角号碼）, settings.zig（設定画面の中身）, update.zig（最新のビルドへの入れ替え）,
-                      window_size.zig（ウィンドウの大きさの保存）, copy_mode.zig（コピーモード）, copy_notice.zig（コピーの結果の知らせ）, copy_hints.zig（コピーモードのキーの一覧）, search.zig（文字を探す）, url.zig（URL を見つけて開く）, cwd.zig（シェルの作業フォルダを読む）, prompts.zig（プロンプトと出力を探す）, console.zig（コマンドとしての出力）, setup.zig（`--init`）, xdg_entry.zig（アプリの登録。`--init` の一部）, skk.zig（キーの受け渡し、辞書の読み込みと保存）,
+                      window_size.zig（ウィンドウの大きさの保存）, copy_mode.zig（コピーモード）, copy_notice.zig（コピーの結果の知らせ）, copy_hints.zig（コピーモードのキーの一覧）, scrollbar.zig（スクロールバーの位置の計算）, search.zig（文字を探す）, url.zig（URL を見つけて開く）, cwd.zig（シェルの作業フォルダを読む）, prompts.zig（プロンプトと出力を探す）, console.zig（コマンドとしての出力）, setup.zig（`--init`）, xdg_entry.zig（アプリの登録。`--init` の一部）, skk.zig（キーの受け渡し、辞書の読み込みと保存）,
                       clock.zig（今日の日付）, composer.zig（SKK と1行入力を重ねる。辞書登録もここ）, line_edit.zig（欄の中身）
   pty/                pty.zig（待ち行列とスレッド）, command.zig（シェルと環境変数）, posix.zig, conpty.zig
   vt/                 core.zig（境界）, parser.zig, state.zig, width.zig, width_table.zig（生成物）, splitter.zig, palette.zig（色）, grid.zig,
@@ -640,7 +640,7 @@ mark = "🔥"                 # タブ名の前に出す印。2桁まで
 - **出る**: コピーすると出る。`Esc` は、選択があれば外し、なければ出る。出たら最新の行へ戻る。通常画面と代替画面が切り替わったときと、カーソルの行が消えたときも出る。
 - **見た目**（`copy_view.zig`）: ペインをオレンジの枠で囲み、右上に、種類（コピーモード、文字選択、行選択、矩形選択）と行の位置を塗りつぶした札で出す。カーソルも同じ色にする。カーソルが隠れるときは、札を右下に移す。
 - **キーの一覧**（`copy_hints.zig`）: 下の端に、使えるキーを今の割り当てから並べる。カーソルが隠れるときは上に移す。3行まで（ペインの高さの6分の1まで）で、入りきらなければ `hints` の後ろのものから省く。検索の欄を開いている間は出さない。操作を足したら `hints` にも足す（足さないとテストが落ちる）。
-- **スクロールバー**: 右端に、履歴全体のうち見えている範囲を示す。コピーモードの外でも、履歴を見ている間は出す。押して動かすことはできない。
+- **スクロールバー**: 右端に、履歴全体のうち見えている範囲を示す。コピーモードの外でも、履歴を見ている間は出す。つまみを引くか、つまみの外を押すと、そこへ移る（`scrollbar.zig`）。アプリがマウスを使っていても効く。
 - **マウス**: 普段でも、左ドラッグを始めると行選択、ダブルクリックで単語（文字選択）、トリプルクリックで行選択のコピーモードに入る。右上の札を押すと、行 → 矩形 → 文字の順に種類が変わり、選んでいる範囲はそのまま選び直す。次のドラッグも同じ種類になる。隣の「コピー」はコピーして出る、「やめる」は出るだけ。コピーモードの中では、押した所へカーソルが移り、ドラッグで選び直す。ホイールでは画面を送り、カーソルは見えている範囲に収める。アプリへは送らない。
 - 回数の指定（`3j`）、`f` `t` による移動、`gg` のような複数キーは作らない。
 

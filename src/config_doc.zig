@@ -487,7 +487,7 @@ fn groupOf(action: Action) []const u8 {
 fn detail(action: Action) ?[]const u8 {
     return switch (action) {
         .copy => "<a href=\"#copy_mode.open\">コピーモード</a>で選んでいるときに使う。マウスのドラッグ（行）、ダブルクリック（単語）、トリプルクリック（行）でも、コピーモードに入って選べる。アプリがマウスを使っているときは、<kbd>Shift</kbd> を押しながら選ぶ。",
-        .paste => "制御文字を除いて送る。1行入力の欄が開いていれば、そこに入る。",
+        .paste => "制御文字を除いて送る。1行入力の欄が開いていれば、そこに入る。マウスの中クリックでも貼り付ける。アプリがマウスを使っているときは、<kbd>Shift</kbd> を押しながらクリックする。",
         .send_text => "設定で <code>{ action = \"send_text\", text = \"make\\n\" }</code> のように書く。",
         .@"tab.new" => "今の枠に重ねて開く。",
         .@"tab.close" => "中のシェルも終わる。確認はしない。最後のタブを閉じると oretty も終わる。",

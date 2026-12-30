@@ -1651,6 +1651,8 @@ pub const App = struct {
             self.mouse_tab = tab;
             return;
         }
+        // 確認に答える前や、選んでいる途中では貼り付けない
+        if (which == .middle and !self.selecting and self.confirming == null and !self.asking_update) return self.perform(.paste);
         if (which != .left) return;
         const now = glfw.glfwGetTime();
         const here = at.place;

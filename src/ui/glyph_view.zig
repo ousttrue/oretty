@@ -1,4 +1,4 @@
-//! 絵文字とアイコンの一覧を描き、押されたものを返す。
+//! 絵文字とアイコン、または漢字の一覧を描き、押されたものを返す。
 
 const std = @import("std");
 const im = @import("imshim.zig");
@@ -25,7 +25,10 @@ pub fn draw(picker: *Picker, fonts: *Fonts) Shown {
     const cell_width = fonts.panel.cell_width;
     const cell_height = fonts.panel.text_height;
     var out: Shown = .{};
-    out.close = !im.im_panel_begin("絵文字とアイコン###glyphs", cell_width * cols, cell_height * 24, 0.1, &out.area);
+    out.close = !im.im_panel_begin(switch (picker.catalog.kind) {
+        .named => "絵文字とアイコン###glyphs",
+        .four_corner => "四角号碼###glyphs",
+    }, cell_width * cols, cell_height * 24, 0.1, &out.area);
     defer im.im_panel_end();
     im.im_row_begin(-1, false, false);
     _ = im.im_field("", 0, 0, cell_width * (cols - 1), false, &out.field);
@@ -44,14 +47,18 @@ pub fn draw(picker: *Picker, fonts: *Fonts) Shown {
     picker.reveal = false;
     im.im_scroll_end();
 
-    var buf: [128]u8 = undefined;
+    const usual = switch (picker.catalog.kind) {
+        .named => "文字を打って絞り込み、決定すると入れます",
+        .four_corner => "左上 右上 左下 右下 . 附角 の番号。* は1桁の代わり（*12*.4）",
+    };
+    var buf: [256]u8 = undefined;
     const rest = picker.matches.items.len - picker.shown().len;
     settings_view.drawHint(&picker.editor, if (picker.matches.items.len == 0)
         "合うものがありません"
     else if (rest > 0)
-        std.fmt.bufPrint(&buf, "文字を打って絞り込み、決定すると入れます（ほかに {d} 個）", .{rest}) catch unreachable
+        std.fmt.bufPrint(&buf, "{s}（ほかに {d} 個）", .{ usual, rest }) catch unreachable
     else
-        "文字を打って絞り込み、決定すると入れます");
+        usual);
     return out;
 }
 

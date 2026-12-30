@@ -1,39 +1,64 @@
-//! 絵文字とアイコンの一覧。打った文字で絞り込み、1文字を選ばせる。描くことと、送ることは知らない。
+//! 絵文字とアイコン、または漢字の一覧。打った文字で絞り込み、1文字を選ばせる。描くことと、送ることは知らない。
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Composer = @import("composer.zig").Composer;
 const Env = @import("../skk/engine.zig").Env;
 const dict = @import("../skk/dict.zig");
+const four_corner = @import("four_corner.zig");
 const glyph_names = @import("../font/glyph_names.zig");
 
 pub const Glyph = struct {
     char: u21,
-    /// 空白で区切った名前。絵文字は公式の英語の名前が先で、別名と日本語の読みが続く。アイコンはフォントの中の名前が1つ
+    /// 空白で区切った名前。絵文字は公式の英語の名前が先で、別名と日本語の読みが続く。アイコンはフォントの中の名前が1つ。
+    /// 漢字は四角号碼
     names: []const u8,
 };
 
 /// 選べるもの全部。最初に開いたときに作り、終わるまで持つ
 pub const Catalog = struct {
+    pub const Kind = enum { named, four_corner };
+
+    kind: Kind = .named,
     arena: std.heap.ArenaAllocator,
-    /// 絵文字、アイコンの順。絵文字は Unicode の並び、アイコンは文字の番号順
+    /// 絵文字、アイコンの順。絵文字は Unicode の並び、アイコンは文字の番号順。漢字は四角号碼の順
     items: []const Glyph,
     /// 使った順番。大きいほど新しく、0 は使っていない
     used: []u32,
+    /// フォントに字形がないか。開く側が書く。あるものより後ろに並べる
+    missing: []bool,
     used_count: u32 = 0,
 
     /// font は、終わるまで残しておくこと
     pub fn init(gpa: Allocator, list: []const u8, dictionary: []const u8, font: []const u8) Allocator.Error!Catalog {
-        var self: Catalog = .{ .arena = .init(gpa), .items = &.{}, .used = &.{} };
+        var self: Catalog = .{ .arena = .init(gpa), .items = &.{}, .used = &.{}, .missing = &.{} };
         errdefer self.arena.deinit();
         const arena = self.arena.allocator();
         var items: std.ArrayList(Glyph) = .empty;
         try addEmoji(arena, &items, list, dictionary);
         for (try glyph_names.read(arena, font)) |named| try items.append(arena, .{ .char = named.char, .names = named.name });
-        self.items = items.items;
-        self.used = try arena.alloc(u32, items.items.len);
-        @memset(self.used, 0);
+        try self.set(items.items);
         return self;
+    }
+
+    /// data は、終わるまで残しておくこと
+    pub fn initFourCorner(gpa: Allocator, data: []const u8) Allocator.Error!Catalog {
+        var self: Catalog = .{ .kind = .four_corner, .arena = .init(gpa), .items = &.{}, .used = &.{}, .missing = &.{} };
+        errdefer self.arena.deinit();
+        const arena = self.arena.allocator();
+        const entries = try four_corner.read(arena, data);
+        const items = try arena.alloc(Glyph, entries.len);
+        for (items, entries) |*item, entry| item.* = .{ .char = entry.char, .names = entry.code };
+        try self.set(items);
+        return self;
+    }
+
+    fn set(self: *Catalog, items: []const Glyph) Allocator.Error!void {
+        self.used = try self.arena.allocator().alloc(u32, items.len);
+        @memset(self.used, 0);
+        self.missing = try self.arena.allocator().alloc(bool, items.len);
+        @memset(self.missing, false);
+        self.items = items;
     }
 
     pub fn deinit(self: *Catalog) void {
@@ -108,7 +133,7 @@ pub const Picker = struct {
 
     editor: Composer,
     catalog: *Catalog,
-    /// よく合う順。同じなら、最近使ったものが先
+    /// よく合う順。同じなら、最近使ったものが先。字形のないものは最後
     matches: std.ArrayList(Match) = .empty,
     selected: usize = 0,
     /// 選んだ行が見えるところまで送る
@@ -142,10 +167,10 @@ pub const Picker = struct {
         self.reveal = true;
     }
 
-    /// 打った文字が変わったら呼ぶ。空白で区切った語の、すべてに合うものを残す
+    /// 打った文字が変わったら呼ぶ
     pub fn filter(self: *Picker) void {
         const before = self.chosen();
-        const query: Query = .init(self.editor.line.?.text.items);
+        const query: Query = .init(self.catalog.kind, self.editor.line.?.text.items);
         self.matches.clearRetainingCapacity();
         for (self.catalog.items, 0..) |glyph, i| {
             const cost, const name = query.match(glyph.names) orelse continue;
@@ -154,6 +179,8 @@ pub const Picker = struct {
         }
         std.mem.sortUnstable(Match, self.matches.items, self.catalog, struct {
             fn lessThan(catalog: *const Catalog, a: Match, b: Match) bool {
+                const missing = catalog.missing[a.index];
+                if (missing != catalog.missing[b.index]) return !missing;
                 if (a.cost != b.cost) return a.cost < b.cost;
                 const x = catalog.used[a.index];
                 const y = catalog.used[b.index];
@@ -195,12 +222,37 @@ const Word = struct {
     }
 };
 
-const Query = struct {
+const Query = union(enum) {
+    /// 空白で区切った語の、すべてに合うもの
+    names: Terms,
+    /// 番号として読めなければ null で、何にも合わない
+    four_corner: ?four_corner.Pattern,
+
+    fn init(kind: Catalog.Kind, text: []const u8) Query {
+        return switch (kind) {
+            .named => .{ .names = .init(text) },
+            .four_corner => .{ .four_corner = .parse(text) },
+        };
+    }
+
+    fn match(self: *const Query, names: []const u8) ?struct { u32, []const u8 } {
+        switch (self.*) {
+            .names => |*terms| return terms.match(names),
+            .four_corner => |*pattern| return switch ((pattern.* orelse return null).match(names)) {
+                .yes => .{ 0, names },
+                .maybe => .{ 1, names },
+                .no => null,
+            },
+        }
+    }
+};
+
+const Terms = struct {
     terms: [8]Word = undefined,
     len: usize = 0,
 
-    fn init(text: []const u8) Query {
-        var self: Query = .{};
+    fn init(text: []const u8) Terms {
+        var self: Terms = .{};
         var it = std.mem.tokenizeScalar(u8, text, ' ');
         while (it.next()) |term| {
             if (self.len == self.terms.len) break;
@@ -211,7 +263,7 @@ const Query = struct {
     }
 
     /// 合わなければ null。名前は、最初の語に一番よく合ったもの
-    fn match(self: *const Query, names: []const u8) ?struct { u32, []const u8 } {
+    fn match(self: *const Terms, names: []const u8) @typeInfo(@TypeOf(Query.match)).@"fn".return_type.? {
         var total: u32 = 0;
         var name: []const u8 = std.mem.sliceTo(names, ' ');
         for (self.terms[0..self.len], 0..) |*term, i| {
@@ -276,6 +328,29 @@ fn testCost(word: []const u8, term: []const u8) ?u32 {
     const a: Word = .init(word);
     const b: Word = .init(term);
     return costOf(a.chars(), b.chars());
+}
+
+test "四角号碼で絞り込む" {
+    var catalog: Catalog = try .initFourCorner(testing.allocator, "U+96E3\tkFourCornerCode\t4051.4\nU+4E00\tkFourCornerCode\t1000.0\nU+4E01\tkFourCornerCode\t4050\n");
+    defer catalog.deinit();
+    var skk: @import("skk.zig").Skk = undefined;
+    try skk.init(testing.allocator, &.{}, null);
+    defer skk.deinit();
+    var p: Picker = .init(testing.allocator, &skk.env, &catalog);
+    defer p.deinit();
+    try testing.expectEqual(3, p.shown().len);
+    _ = p.editor.insert("*05*.4");
+    p.filter();
+    // 附角の分からないものは後ろ
+    try testing.expectEqual(2, p.shown().len);
+    try testing.expectEqual('難', catalog.items[p.chosen().?].char);
+    // 字形のないものは、さらに後ろ
+    catalog.missing[p.chosen().?] = true;
+    p.filter();
+    try testing.expectEqual(0x4E01, catalog.items[p.chosen().?].char);
+    _ = p.editor.insert("x");
+    p.filter();
+    try testing.expectEqual(null, p.chosen());
 }
 
 test costOf {

@@ -149,7 +149,8 @@ fn addExe(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin
     mod.addOptions("build_options", options);
     // アイコン用のフォントを埋め込む
     mod.addAnonymousImport("symbols", .{ .root_source_file = b.path("third_party/nerd-fonts/font.zig") });
-    // 絵文字の名前
+    // 絵文字の名前と、漢字の四角号碼
+    mod.addAnonymousImport("unihan", .{ .root_source_file = b.path("third_party/unihan/unihan.zig") });
     mod.addAnonymousImport("emoji", .{ .root_source_file = b.path("third_party/emoji/emoji.zig") });
 
     if (target.result.os.tag == .windows) mod.addWin32ResourceFile(.{ .file = b.path("src/icon/oretty.rc") });

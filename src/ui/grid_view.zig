@@ -197,6 +197,11 @@ pub const Fonts = struct {
         return self.choose(c) != none;
     }
 
+    /// 字形があるか。なければ四角で出る
+    pub fn canDraw(self: *Fonts, c: u21) bool {
+        return box_drawing.covers(c) or self.has(c) or self.hasColor(c);
+    }
+
     /// 斜体の傾き。約 11 度
     const italic_slant = 0.2;
 

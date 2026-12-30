@@ -86,7 +86,7 @@ src/
   app/                app.zig（ウィンドウとループ）, pane.zig（シェル1つ分）, selection.zig,
                       tabs.zig（タブの一覧、移動先の選び方、配置の保存）, input_router, action, keymap, default_keys.toml,
                       config, schemes.zig（選べる配色）, rules.zig（場所でタブの見た目を変える規則）, toml, problems, watcher.zig（設定ファイルの変化を知る）,
-                      palette.zig（コマンドパレットの中身）, glyphs.zig（絵文字とアイコンの一覧）, settings.zig（設定画面の中身）, update.zig（最新のビルドへの入れ替え）,
+                      palette.zig（コマンドパレットの中身）, glyphs.zig（絵文字とアイコン、漢字の一覧）, four_corner.zig（四角号碼）, settings.zig（設定画面の中身）, update.zig（最新のビルドへの入れ替え）,
                       window_size.zig（ウィンドウの大きさの保存）, copy_mode.zig（コピーモード）, copy_notice.zig（コピーの結果の知らせ）, copy_hints.zig（コピーモードのキーの一覧）, search.zig（文字を探す）, url.zig（URL を見つけて開く）, cwd.zig（シェルの作業フォルダを読む）, prompts.zig（プロンプトと出力を探す）, console.zig（コマンドとしての出力）, setup.zig（`--init`）, xdg_entry.zig（アプリの登録。`--init` の一部）, skk.zig（キーの受け渡し、辞書の読み込みと保存）,
                       clock.zig（今日の日付）, composer.zig（SKK と1行入力を重ねる。辞書登録もここ）, line_edit.zig（欄の中身）
   pty/                pty.zig（待ち行列とスレッド）, command.zig（シェルと環境変数）, posix.zig, conpty.zig
@@ -101,7 +101,7 @@ src/
                       dictionaries.zig（個人とシステムをまとめる）, encoding.zig
   ui/                 imshim.cpp / .h / .zig, imconfig_oretty.h, glfw.zig（使う API の宣言）, grid_view.zig,
                       color_font.cpp（色付きの絵文字）, box_drawing.zig（罫線とブロック要素）, image_view.zig（テクスチャ）, skk_view.zig,
-                      settings_view.zig（設定画面を描く）, palette_view.zig（コマンドパレットを描く）, glyph_view.zig（絵文字とアイコンの一覧を描く）,
+                      settings_view.zig（設定画面を描く）, palette_view.zig（コマンドパレットを描く）, glyph_view.zig（絵文字やアイコン、漢字の一覧を描く）,
                       copy_view.zig（コピーモードの枠と札、キーの一覧、スクロールバー）,
                       wayland/（wayland-scanner が作ったヘッダーと、xkbcommon の必要な分だけの宣言）
 tools/                width_table.zig（文字幅の表を作る）, icon.zig（アイコンを作る）, wayland_protocols.sh（src/ui/wayland を作る）,
@@ -141,6 +141,7 @@ third_party/          バージョン固定したソース。監査記録は AUD
 | Unicode の公開データ（文字幅） | 16.0.0 | **監査済み・採用** | Unicode License V3。`EastAsianWidth.txt` と `DerivedGeneralCategory.txt` だけ。実行されるコードはない。同梱の ConPTY と同じ版 |
 | 絵文字の一覧（Unicode の `emoji-test.txt`） | 18.0 | **監査済み・採用** | Unicode License V3。絵文字と英語の名前だけで、実行されるコードはない。文字幅の表とは版が違うが、一覧に出すだけなので影響しない |
 | 絵文字の読み（skk-dev/dict の `SKK-JISYO.emoji`） | `8b35d07a` | **監査済み・採用** | Unicode のライセンス。読みと絵文字の対応だけで、実行されるコードはない。一覧で探すのに使い、SKK の変換には使わない |
+| 漢字の四角号碼（Unihan の `kFourCornerCode`） | 18.0 | **監査済み・採用** | Unicode License V3。`Unihan_DictionaryLikeData.txt` から、この項目の行だけを抜き出した。実行されるコードはない |
 | 配色15個（iTerm2-Color-Schemes `76947939`、Solarized、Dracula） | 左のとおり | **監査済み・採用** | 色の値だけを `schemes.zig` に写した。MIT と Apache 2.0 のものだけ。出どころは `third_party/color-schemes/SOURCES.md` |
 | libwayland、libxkbcommon、EGL、fontconfig | OS のもの | 同梱しない | Linux だけ。実行時に OS のものを読み込む。前の3つは GLFW が、fontconfig は `locate_linux.zig` が使う |
 | DDSKK | `e8bf68b2` | 組み込まない | 動作の確認にだけ使う資料。GPL なので、コードや表を写さず動作仕様から書く |
@@ -580,8 +581,21 @@ mark = "🔥"                 # タブ名の前に出す印。2桁まで
 - 打った文字が、1つの名前に順番どおりに含まれていれば合う。続けて含むもの、区切りの所で合うもの、短いものを上に出す（`costOf`）。同じなら、最近使ったものが先。順番は保存しない。
 - 空白で区切ると、すべてに合うものに絞る。英字の大文字と小文字、ひらがなとカタカナは区別しない。漢字では探せない。
 - 出すのは200個まで。全部を並べると、描くのに時間がかかる。
-- 複数の文字をつないだ絵文字は出さない。部品が並んで出てしまうため。U+FE0F も付けない。OS のフォントにない新しい絵文字は □ で出る。
+- 複数の文字をつないだ絵文字は出さない。部品が並んで出てしまうため。U+FE0F も付けない。
+- 使っているフォントにない文字は □ になるので、合い方によらず最後に並べる。
 - 1行入力の欄を開いていれば、選んだ文字は欄に入る。コピーモードなら、出てからシェルへ送る。
+
+### 四角号碼
+
+`glyph.four_corner`（コマンドパレットから。既定のキーはない）で開き、四隅の形の番号で漢字を探して、1文字をシェルに送る（`four_corner.zig`）。一覧と操作は `glyph.choose` と同じものを使う。
+
+- 番号は、左上、右上、左下、右下の4桁と、`.` の後ろの附角。`.` を打たずに5桁続けてもよい。全角で打ってもよい。
+- `*` と `?` は、どの数字でもよい**1桁**（`*12*.4`）。打っていない後ろの桁も、どの数字でもよい（`40.4` は `40**.4` と同じ）。
+- 番号の順に並べる。最近使ったものが先。データに附角のない漢字（約2,200字）は、附角を打っていても除かず、後ろに並べる。
+- 使っているフォントにない漢字は □ で出し、最後に並べる。
+- 番号が複数ある漢字は、どの番号でも見つかる。
+- データにあるのは16,916字。JIS 第1、第2水準はすべてあるが、補助漢字などには抜けがある。
+- 辞書登録の欄を開いていれば、欄に入る。難しい漢字を、読みを付けて登録するのに使える。
 
 ### 設定画面
 
@@ -713,7 +727,7 @@ mark = "🔥"                 # タブ名の前に出す印。2桁まで
 | `scrollback` | 履歴を見ている間 |
 | `line_edit` | タブ名、辞書登録、検索、設定画面の入力 |
 | `settings` | 設定画面 |
-| `palette` | コマンドパレットと、絵文字とアイコンの一覧 |
+| `palette` | コマンドパレットと、絵文字や漢字の一覧 |
 | `key_capture` | 割り当てるキーを待っている間 |
 | `copy_mode` | コピーモード |
 | `confirm` | はい / いいえの確認 |
@@ -722,7 +736,7 @@ mark = "🔥"                 # タブ名の前に出す印。2桁まで
 
 - 狭い文脈から順に探す: `confirm` → SKK → `line_edit` → `copy_mode` → `scrollback` → `global` → シェルへ。
   設定画面がキーを受けている間は、`confirm` → SKK → `line_edit`（欄がなければ `settings`）→ `global` で終わり、シェルへは送らない。
-  コマンドパレットか、絵文字とアイコンの一覧が開いている間は、`confirm` → SKK → `line_edit` → `palette` → `global` で終わる。
+  コマンドパレットか、絵文字や漢字の一覧が開いている間は、`confirm` → SKK → `line_edit` → `palette` → `global` で終わる。
   SKK が1行入力より先なのは、辞書登録の途中でも▽や▼の `Enter` `Backspace` `Ctrl+G` を SKK が受けるため。SKK が使わなければ次へ回す。
 - 設定の説明（<https://ousttrue.github.io/oretty/config.html>）とコマンドの説明（`commands.html`）は、`config_doc.zig` が公開のたびに実装から作る。項目を足したら、説明と例もここに書く（書かないとビルドできない）。操作の種類（名前の `.` より前）を足したら `groups` にも足す（足さないとテストが落ちる）。
   実装ノート（`notes.html`）は、対応しているエスケープシーケンスの一覧。中身は `notes_doc.zig` に手で書くので、**制御列への対応を変えたら、ここも直す**。モードの表だけは、実装と食い違うとテストが落ちる。

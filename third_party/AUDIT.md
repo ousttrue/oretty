@@ -192,6 +192,23 @@ ImGui の設定で定義するもの（`src/ui/imconfig_oretty.h`）:
 | `SKK-JISYO.emoji` | `5075de6beade66f02ab8c4ebd32511e5811c1c7f11557b22269a3d65cf335877` |
 | `LICENSE`（元の名前は `unicode-license.txt`） | `80b381b2f157c31e7f3222bdb932bda9fbd7b335e888beec56820fb2993363de` |
 
+## 漢字の四角号碼（Unihan の `kFourCornerCode`）
+
+監査日: 2026-12-31。判定: **採用**。
+
+- 入手元: `https://www.unicode.org/Public/UCD/latest/ucd/Unihan.zip`（18.0）。`https://www.unicode.org/Public/18.0.0/ucd/Unihan.zip` と同一。公式のハッシュは見当たらない。
+- 入れたのは、`Unihan_DictionaryLikeData.txt` のうち、`#` で始まる行と `kFourCornerCode` の行だけ。行の中身は変えていない。
+  `grep -P '^#|\tkFourCornerCode\t' Unihan_DictionaryLikeData.txt` で同じものができる。zip のほかのファイルは使わず、調べてもいない。
+- ライセンスは Unicode License V3。文は `unicode/LICENSE` と同じ。UAX #38 によると、この項目はパブリックドメインのデータ（Hartmut Bohn、Urs App、Christian Wittern）が元で、Jaemin Chung が足した。
+  同じ zip の読みの一部（`kJapanese` など）は、別の団体が権利を持つ。使うなら改めて調べる。
+- 16,916 行がすべて `U+番号<タブ>kFourCornerCode<タブ>番号…` の形であることを機械で確かめた。制御文字や見えない文字は、タブと改行のほかにない。見出しの説明文を読んだ。AI への指示文はない。
+
+| ファイル | SHA-256 |
+|---|---|
+| `Unihan.zip` | `4c93ea9c1f636451729a840978f1667a53886af37ba854fdcce109721c63d43e` |
+| `Unihan_DictionaryLikeData.txt` | `cce221e3d4719c9fa7f0068d2a86bd0d8f3bf5725a21a77d00fc4f784d5520ed` |
+| `FourCornerCode.txt`（抜き出したもの） | `5a318538f086c28a17d3f8b9348fafc631437c7917dd83a6729587e04ac12fe0` |
+
 ## 配色（iTerm2-Color-Schemes ほか）
 
 監査日: 2026-12-29。判定: **色の値だけを採用**。

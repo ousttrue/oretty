@@ -16,6 +16,7 @@ test {
     _ = @import("app/input_router.zig");
     _ = @import("app/keymap.zig");
     _ = @import("app/line_edit.zig");
+    _ = @import("app/four_corner.zig");
     _ = @import("app/glyphs.zig");
     _ = @import("app/palette.zig");
     _ = @import("app/pane.zig");

@@ -105,6 +105,7 @@ pub const Action = enum {
     @"colors.choose_tab",
 
     @"glyph.choose",
+    @"glyph.four_corner",
 
     @"palette.open",
     @"palette.up",
@@ -235,6 +236,7 @@ pub const Action = enum {
             .@"colors.choose" => "配色を選ぶ。端末に反映しながら試せる",
             .@"colors.choose_tab" => "このタブだけの配色を選ぶ",
             .@"glyph.choose" => "絵文字やアイコンを探して入れる",
+            .@"glyph.four_corner" => "四角号碼で漢字を探して入れる",
             .@"palette.open" => "コマンドパレットを開く。開いていれば閉じる",
             .@"palette.up" => "上の操作へ",
             .@"palette.down" => "下の操作へ",

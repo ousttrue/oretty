@@ -136,10 +136,10 @@ pub const App = struct {
     settings_area: tabs_mod.Area = .{},
     /// コマンドパレット。開いていれば、すべてのキーを受ける
     palette: ?Palette = null,
-    /// 絵文字とアイコンの一覧。パレットと同時には開かない
+    /// 絵文字とアイコン、または漢字の一覧。パレットと同時には開かない
     picker: ?glyphs.Picker = null,
     /// 一覧の中身。初めて開いたときに作る
-    catalog: ?glyphs.Catalog = null,
+    catalogs: std.EnumArray(glyphs.Catalog.Kind, ?glyphs.Catalog) = .initFill(null),
     /// パレットか、絵文字とアイコンの一覧の範囲
     palette_area: tabs_mod.Area = .{},
     margin: Margin = .{},
@@ -279,7 +279,7 @@ pub const App = struct {
         }
         if (self.palette) |*p| p.deinit();
         if (self.picker) |*p| p.deinit();
-        if (self.catalog) |*c| c.deinit();
+        for (&self.catalogs.values) |*catalog| if (catalog.*) |*c| c.deinit();
         if (self.settings) |*s| s.deinit();
         self.installed_fonts.deinit();
         self.tabs.deinit();
@@ -602,11 +602,15 @@ pub const App = struct {
 
     // ---- 絵文字とアイコン ----
 
-    fn togglePicker(self: *App) void {
-        if (self.picker != null) return self.closePicker();
-        if (self.catalog == null) self.catalog = glyphs.Catalog.init(self.gpa, @import("emoji").list, @import("emoji").dictionary, @import("symbols").symbols) catch
-            return self.notice("メモリが足りません", .{});
-        self.picker = .init(self.gpa, &self.skk.env, &self.catalog.?);
+    fn openPicker(self: *App, kind: glyphs.Catalog.Kind) void {
+        const catalog = self.catalogs.getPtr(kind);
+        if (catalog.* == null) catalog.* = switch (kind) {
+            .named => glyphs.Catalog.init(self.gpa, @import("emoji").list, @import("emoji").dictionary, @import("symbols").symbols),
+            .four_corner => glyphs.Catalog.initFourCorner(self.gpa, @import("unihan").four_corner),
+        } catch return self.notice("メモリが足りません", .{});
+        // フォントは設定で変わるので、開くたびに調べる
+        for (catalog.*.?.items, catalog.*.?.missing) |glyph, *missing| missing.* = !self.fonts.canDraw(glyph.char);
+        self.picker = .init(self.gpa, &self.skk.env, &catalog.*.?);
         self.unsettle();
     }
 
@@ -655,12 +659,21 @@ pub const App = struct {
             .@"palette.down" => p.move(true),
             .@"palette.assign_key" => {},
             .paste => self.perform(.paste), // 欄に入る
-            .@"glyph.choose", .@"palette.close" => self.closePicker(),
+            .@"palette.close" => self.closePicker(),
             else => {
+                // 同じ一覧のキーなら、閉じるだけにする
+                const same = action == pickerAction(p.catalog.kind);
                 self.closePicker();
-                self.perform(action);
+                if (!same) self.perform(action);
             },
         }
+    }
+
+    fn pickerAction(kind: glyphs.Catalog.Kind) Action {
+        return switch (kind) {
+            .named => .@"glyph.choose",
+            .four_corner => .@"glyph.four_corner",
+        };
     }
 
     /// 選んだ1文字を、開く前にキーを受けていた所へ送る
@@ -1647,7 +1660,8 @@ pub const App = struct {
         if (action == .@"tab.new") return self.openBeside(null); // タブがなくても使える
         if (action == .@"settings.open") return self.toggleSettings();
         if (action == .@"palette.open") return self.togglePalette();
-        if (action == .@"glyph.choose") return self.togglePicker();
+        if (action == .@"glyph.choose") return self.openPicker(.named);
+        if (action == .@"glyph.four_corner") return self.openPicker(.four_corner);
         if (action == .@"colors.choose") return self.chooseScheme(null);
         if (action == .@"colors.choose_tab") return self.chooseScheme(self.tabs.focused orelse return);
         if (action == .@"app.update") return self.requestUpdate();

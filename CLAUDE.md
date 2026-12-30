@@ -87,7 +87,7 @@ src/
                       tabs.zig（タブの一覧、移動先の選び方、配置の保存）, input_router, action, keymap, default_keys.toml,
                       config, schemes.zig（選べる配色）, rules.zig（場所でタブの見た目を変える規則）, toml, problems, watcher.zig（設定ファイルの変化を知る）,
                       palette.zig（コマンドパレットの中身）, settings.zig（設定画面の中身）, update.zig（最新のビルドへの入れ替え）,
-                      window_size.zig（ウィンドウの大きさの保存）, copy_mode.zig（コピーモード）, copy_notice.zig（コピーの結果の知らせ）, copy_hints.zig（コピーモードのキーの一覧）, search.zig（文字を探す）, url.zig（URL を見つけて開く）, cwd.zig（シェルの作業フォルダを読む）, prompts.zig（プロンプトと出力を探す）, console.zig（コマンドとしての出力）, setup.zig（`--init`）, xdg_entry.zig（`--xdg-entry`）, skk.zig（キーの受け渡し、辞書の読み込みと保存）,
+                      window_size.zig（ウィンドウの大きさの保存）, copy_mode.zig（コピーモード）, copy_notice.zig（コピーの結果の知らせ）, copy_hints.zig（コピーモードのキーの一覧）, search.zig（文字を探す）, url.zig（URL を見つけて開く）, cwd.zig（シェルの作業フォルダを読む）, prompts.zig（プロンプトと出力を探す）, console.zig（コマンドとしての出力）, setup.zig（`--init`）, xdg_entry.zig（アプリの登録。`--init` の一部）, skk.zig（キーの受け渡し、辞書の読み込みと保存）,
                       clock.zig（今日の日付）, composer.zig（SKK と1行入力を重ねる。辞書登録もここ）, line_edit.zig（欄の中身）
   pty/                pty.zig（待ち行列とスレッド）, command.zig（シェルと環境変数）, posix.zig, conpty.zig
   vt/                 core.zig（境界）, parser.zig, state.zig, width.zig, width_table.zig（生成物）, splitter.zig, palette.zig（色）, grid.zig,
@@ -727,10 +727,11 @@ mark = "🔥"                 # タブ名の前に出す印。2桁まで
   - SKK の変換中と確認中は読み直さず、終わってから反映する。
   - `[terminal]` の設定は、次に開くタブから効く。
 - `oretty --init` で、`config.toml` と、`skk.dictionaries` に書かれた辞書を置くフォルダを作る。辞書がなければ、置くためのコマンドを表示する。
-  - 何度実行してもよい。すでにあるファイルは書き換えない。辞書は GPL なので、自動では取ってこない。
+  - 何度実行してもよい。すでにある設定と辞書は書き換えない。辞書は GPL なので、自動では取ってこない。
   - 全項目をコメントにして書く。値をそのまま書くと、後で既定値を変えても効かなくなるため。設定の行は `#size = 12.0`、説明の行は `# ` で始める。
-- `oretty --xdg-entry`（Linux だけ）で、`.desktop` とアイコンを `$XDG_DATA_HOME`（なければ `~/.local/share`）に置く。中身は実行ファイルに埋め込む。
-  - `Exec` は、今の実行ファイルの絶対パスにする。移したらもう一度実行する。前の `.desktop` は置き換える。
+  - Linux では、`.desktop` とアイコンも `$XDG_DATA_HOME`（なければ `~/.local/share`）に置く。中身は実行ファイルに埋め込む。
+    `Exec` は、今の実行ファイルの絶対パスにする。移したらもう一度実行する。前の `.desktop` は置き換える。
+  - `app.init`（コマンドパレット）は同じことをして、結果を画面に出し、oretty を開き直すか尋ねる。誤りがあれば尋ねない。「いいえ」でも、結果は次のキーまで残す。
 - `oretty --dump-config` で、既定値を含む全項目と全キーを TOML で出力する。Action の一覧もここから作り、文書と実装がずれないようにする。
   誤りがあれば標準エラーに出し、終了コード 1 で終わる。Windows でファイルに保存するときは `cmd /c "oretty --dump-config > 保存先"` とする（PowerShell は画面を持つアプリの終わりを待たないので、`>` では空のファイルになる）。
 
@@ -836,7 +837,7 @@ zig build width-table                          # 文字幅の表を作り直す�
 - 未確認: GNOME と KDE、画面の拡大率が1以外の Wayland。
 - `zig build` は、配布に添えるライセンス文を `zig-out/licenses/` に置く。依存を足したら、`build.zig` の `installLicenses` と `third_party/LICENSES.md` にも足す。
 - アイコンは `tools/icon.zig` の図形から作り、`src/icon/` に置く。24px 以下は文字が潰れるので、`skk` を ▽ に替えた別の絵にする。
-  Windows は exe のリソース（GLFW が `GLFW_ICON` の名前で読む）、ページは `favicon.ico`。Wayland ではアプリから付けられず、`.desktop` を置くと出る（`--xdg-entry`）。
+  Windows は exe のリソース（GLFW が `GLFW_ICON` の名前で読む）、ページは `favicon.ico`。Wayland ではアプリから付けられず、`.desktop` を置くと出る（`--init`）。
 - 依存はソースを `third_party/` に固定し、ビルド中にダウンロードしない。
 
 ### ビルド済みの公開

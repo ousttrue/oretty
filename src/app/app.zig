@@ -28,6 +28,7 @@ const Place = @import("../vt/grid.zig").Place;
 const config_mod = @import("config.zig");
 const copy_notice = @import("copy_notice.zig");
 const rules_mod = @import("rules.zig");
+const setup = @import("setup.zig");
 const CopyNotice = copy_notice.Notice;
 const Problems = @import("problems.zig").Problems;
 const Watcher = @import("watcher.zig").Watcher;
@@ -63,6 +64,9 @@ const settle_frames = 3;
 const edge = 8;
 /// 画面の下に出す知らせの余白
 const padding = 2;
+
+/// 開き直す理由
+const Asking = enum { update, restart };
 
 /// ペインの余白（画素）
 const Margin = struct { left: f32 = 0, top: f32 = 0, right: f32 = 0, bottom: f32 = 0 };
@@ -111,12 +115,13 @@ pub const App = struct {
     host: []const u8,
     host_buf: cwd_mod.HostBuf = undefined,
     updater: update.Updater,
-    /// 自分のあるフォルダ
+    /// 自分の実行ファイルと、そのあるフォルダ
+    exe: []const u8,
     folder: []const u8,
     /// 今の版。配布したものでなければ null で、更新できない
     version: ?[]const u8 = null,
-    /// 更新して開き直してよいか尋ねている
-    asking_update: bool = false,
+    /// 開き直してよいか尋ねている
+    asking: ?Asking = null,
     /// ImGui に選ばせている途中のタブ
     want_focus: ?*Tab = null,
     /// SKK の候補を消してよいか尋ねている入力
@@ -224,6 +229,7 @@ pub const App = struct {
             .host = undefined,
             .updater = .{ .gpa = gpa, .io = io, .env = env, .url = @import("build_options").update_url, .wake = glfw.glfwPostEmptyEvent },
             .installed_fonts = .init(gpa),
+            .exe = exe_path,
             .folder = std.fs.path.dirname(exe_path) orelse "",
             .font_size = @floatCast(std.math.clamp(config.font.size, min_font_size, max_font_size)),
         };
@@ -777,7 +783,7 @@ pub const App = struct {
     fn requestUpdate(self: *App) void {
         const current = self.version orelse return self.notice("更新できるのは、配布しているビルドだけです", .{});
         if (self.updater.package != null) {
-            self.asking_update = true;
+            self.asking = .update;
             self.dirty = true;
             return;
         }
@@ -800,18 +806,37 @@ pub const App = struct {
         }
     }
 
-    fn answerUpdate(self: *App, chord: Chord) void {
+    // ---- 初期設定 ----
+
+    fn initialize(self: *App) void {
+        var text: std.Io.Writer.Allocating = .init(self.gpa);
+        defer text.deinit();
+        const ok = setup.all(self.gpa, self.io, self.env, self.exe, &text.writer) catch |err| {
+            return self.notice("初期設定ができません: {s}", .{@errorName(err)});
+        };
+        self.notices.clearRetainingCapacity();
+        var lines = std.mem.tokenizeScalar(u8, text.written(), '\n');
+        while (lines.next()) |line| self.notice("{s}", .{line});
+        if (ok) self.asking = .restart;
+    }
+
+    /// 開き直すかどうかの答え
+    fn answer(self: *App, asking: Asking, chord: Chord) void {
         const binding = self.config.keymap.get(.confirm, chord) orelse return;
         if (binding != .action) return;
         switch (binding.action) {
-            .@"confirm.yes" => if (self.updater.install(self.folder)) {
+            .@"confirm.yes" => blk: {
+                if (asking == .update) self.updater.install(self.folder) catch |err| {
+                    self.notice("更新できません。今の版のまま動きます: {s}", .{update.errorText(err)});
+                    break :blk;
+                };
                 self.relaunch = true;
                 self.quit = true;
-            } else |err| self.notice("更新できません。今の版のまま動きます: {s}", .{update.errorText(err)}),
+            },
             .@"confirm.no" => {},
             else => return,
         }
-        self.asking_update = false;
+        self.asking = null;
         self.dirty = true;
     }
 
@@ -1079,7 +1104,7 @@ pub const App = struct {
         for (self.config.skk.dictionaries) |written| {
             const path = config_mod.expandHome(self.arena.allocator(), written, home) catch return;
             self.skk.dictionaries.addSystemFile(self.io, path) catch |err| switch (err) {
-                error.FileNotFound => self.configNotice("SKK の辞書がありません: {s}（置き方は oretty --init で表示します）", .{written}),
+                error.FileNotFound => self.configNotice("SKK の辞書がありません: {s}（置き方は、コマンドパレットの「初期設定」か oretty --init で表示します）", .{written}),
                 else => self.configNotice("SKK の辞書を読めません: {s}: {s}", .{ written, @errorName(err) }),
             };
         }
@@ -1167,14 +1192,14 @@ pub const App = struct {
         } else if (self.settings) |*s| if (s.editor) |*editor| {
             settings_view.drawEditor(editor, self.config, &self.fonts, panel.field, window.height);
         };
-        if (self.asking_update) {
-            var buf: [256]u8 = undefined;
-            const version = self.updater.package.?.version;
-            self.drawConfirm("更新して開き直しますか？ シェルはすべて終わります。", std.fmt.bufPrint(&buf, "{s}", .{version}) catch "", window.width, window.height);
+        if (self.asking) |asking| switch (asking) {
+            .update => self.drawConfirm("更新して開き直しますか？ シェルはすべて終わります。", self.updater.package.?.version, window.width, window.height),
+            .restart => self.drawConfirm("oretty を開き直しますか？ シェルはすべて終わります。", "", window.width, window.height),
         } else if (self.confirming) |input| if (input.top().view().candidate) |c| {
             self.drawConfirm("個人辞書から消しますか？", c.word, window.width, window.height);
         };
-        self.drawNotices(window.width, window.height);
+        // 尋ねている行には重ねない
+        self.drawNotices(window.width, window.height - if (self.asking != null) self.fonts.cell_height + 2 * padding else 0);
         self.drawCopyNotice();
         im.im_render();
         glfw.glfwSwapBuffers(self.window);
@@ -1372,11 +1397,13 @@ pub const App = struct {
     fn drawConfirm(self: *App, question: []const u8, word: []const u8, width: f32, height: f32) void {
         var buf: [512]u8 = undefined;
         // キーは設定で変えられるので、今の割り当てを出す
-        const text = std.fmt.bufPrint(&buf, "{s} はい: {f}  いいえ: {f}  「{s}」", .{
+        const text = std.fmt.bufPrint(&buf, "{s} はい: {f}  いいえ: {f}{s}{s}{s}", .{
             question,
             self.config.keymap.find(.confirm, .@"confirm.yes") orelse Chord.fromChar('-'),
             self.config.keymap.find(.confirm, .@"confirm.no") orelse Chord.fromChar('-'),
+            if (word.len > 0) "  「" else "",
             word,
+            if (word.len > 0) "」" else "",
         }) catch question;
         const y = height - self.fonts.cell_height - 2 * padding;
         im.im_rect(0, y, width, height, color(.{ 0x60, 0x48, 0x18 }));
@@ -1385,13 +1412,23 @@ pub const App = struct {
 
     fn drawNotices(self: *App, width: f32, height: f32) void {
         const ch = self.fonts.cell_height;
-        const shown = @min(self.notices.items.len, 10);
+        // 長いものは折り返す
+        var rows: [16][]const u8 = undefined;
+        var shown: usize = 0;
+        for (self.notices.items) |item| {
+            var rest = item.text;
+            while (rest.len > 0 and shown < rows.len) : (shown += 1) {
+                const end = self.fonts.fit(rest, width - 2 * padding);
+                rows[shown] = rest[0..end];
+                rest = rest[end..];
+            }
+        }
         if (shown == 0) return;
         const top = height - ch * @as(f32, @floatFromInt(shown)) - 2 * padding;
         im.im_rect(0, top, width, height, color(.{ 0x60, 0x28, 0x28 }));
-        for (self.notices.items[0..shown], 0..) |item, i| {
+        for (rows[0..shown], 0..) |text, i| {
             const y = top + padding + ch * @as(f32, @floatFromInt(i));
-            self.fonts.drawText(item.text, padding, y, width, color(.{ 0xFF, 0xFF, 0xFF }));
+            self.fonts.drawText(text, padding, y, width, color(.{ 0xFF, 0xFF, 0xFF }));
         }
     }
 
@@ -1418,11 +1455,12 @@ pub const App = struct {
     // ---- 入力 ----
 
     fn handle(self: *App, chord: Chord) void {
+        // 知らせは、答えた後も次のキーまで残す
+        if (self.asking) |asking| return self.answer(asking, chord);
         if (self.notices.items.len > 0) {
             self.notices.clearRetainingCapacity();
             self.dirty = true;
         }
-        if (self.asking_update) return self.answerUpdate(chord);
         if (self.confirming) |input| return self.confirm(input, chord);
         if (self.palette) |*p| return self.handlePalette(p, chord);
         if (self.activeSettings()) |s| return self.handleSettings(s, chord);
@@ -1508,6 +1546,7 @@ pub const App = struct {
         if (action == .@"colors.choose") return self.chooseScheme(null);
         if (action == .@"colors.choose_tab") return self.chooseScheme(self.tabs.focused orelse return);
         if (action == .@"app.update") return self.requestUpdate();
+        if (action == .@"app.init") return self.initialize();
         const tab = self.tabs.focused orelse return;
         const pane = tab.pane;
         const page: i64 = @max(1, @as(i64, pane.grid.size.rows) - 1);
@@ -1672,7 +1711,7 @@ pub const App = struct {
     /// コピーモードでは、押すとカーソルが動くので、どちらにも Ctrl が要る。
     /// アプリがマウスを使っているときは、ほかの操作と同じく Shift も要る
     fn pointedUrl(self: *App, tab: *Tab) ?url_mod.Found {
-        if (!self.mouse_inside or self.selecting or self.palette != null or self.confirming != null or self.asking_update) return null;
+        if (!self.mouse_inside or self.selecting or self.palette != null or self.confirming != null or self.asking != null) return null;
         const mods = glfw.currentMods(self.window);
         if (tab != self.inside()) return null;
         if (!mods.ctrl and (tab.copy != null or !self.overLink(tab))) return null;
@@ -1741,7 +1780,7 @@ pub const App = struct {
             return;
         }
         // 確認に答える前や、選んでいる途中では貼り付けない
-        if (which == .middle and !self.selecting and self.confirming == null and !self.asking_update) return self.perform(.paste);
+        if (which == .middle and !self.selecting and self.confirming == null and self.asking == null) return self.perform(.paste);
         if (which != .left) return;
         const now = glfw.glfwGetTime();
         const here = at.place;

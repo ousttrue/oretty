@@ -313,6 +313,19 @@ pub const Fonts = struct {
         }
     }
 
+    /// 幅 width に収まる所までのバイト数。少なくとも1文字
+    pub fn fit(self: *const Fonts, text: []const u8, width: f32) usize {
+        const view = std.unicode.Utf8View.init(text) catch return text.len;
+        var it = view.iterator();
+        var used: f32 = 0;
+        var end: usize = 0;
+        while (it.nextCodepoint()) |c| : (end = it.i) {
+            used += @as(f32, @floatFromInt(width_of(c))) * self.cell_width;
+            if (used > width and end > 0) return end;
+        }
+        return text.len;
+    }
+
     /// 1行の文字列。右の端 limit までに入らなければ、終わりを「…」にする
     pub fn drawTextCut(self: *Fonts, text: []const u8, x: f32, y: f32, limit: f32, color: u32) void {
         const view = std.unicode.Utf8View.init(text) catch return;

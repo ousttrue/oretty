@@ -290,7 +290,7 @@ fn writeSettings(page: *Page, config: *const Config) !void {
         \\</table></div>
         \\<p>Linux で <code>XDG_CONFIG_HOME</code> や <code>XDG_DATA_HOME</code> があれば、<code>~/.config</code> や <code>~/.local/share</code> の代わりに使う。</p>
         \\<ul>
-        \\<li><code>oretty --init</code> で、全項目をコメントにした設定ファイルを作る。すでにあれば書き換えない。</li>
+        \\<li><code>oretty --init</code> で、全項目をコメントにした設定ファイルと、SKK の辞書を置くフォルダを作る。すでにあれば書き換えない。Linux ではアプリの一覧にも登録する。コマンドパレットの<a href="commands.html#app.init">初期設定</a>も同じ。</li>
         \\<li><code>oretty --dump-config</code> で、今の設定を既定値も含めてすべて書き出す。</li>
         \\
     );
@@ -521,7 +521,7 @@ const groups = [_]struct { id: []const u8, title: []const u8 }{
     .{ .id = "scroll", .title = "履歴" },
     .{ .id = "copy_mode", .title = "コピーモードと検索" },
     .{ .id = "colors", .title = "配色" },
-    .{ .id = "app", .title = "更新" },
+    .{ .id = "app", .title = "更新と初期設定" },
     .{ .id = "palette", .title = "コマンドパレット" },
     .{ .id = "key_capture", .title = "キーの割り当て待ち" },
     .{ .id = "settings", .title = "設定画面" },
@@ -555,6 +555,7 @@ fn detail(action: Action) ?[]const u8 {
         .@"colors.choose" => "右端に一覧を出す。選ぶとその場で反映し、決定すると設定ファイルに保存する。やめると元に戻る。",
         .@"colors.choose_tab" => "一時的なもので、設定には保存しない。タブを閉じるか、一覧の先頭の「自動」を選ぶと元に戻る。場所によって自動で変えるなら、設定の <a href=\"config.html#rules\"><code>[[rules]]</code></a> に書く。",
         .@"app.update" => "1回目は裏でダウンロードし、2回目で確認してから開き直す。シェルはすべて終わるが、タブの配置と作業フォルダは戻る。配布しているビルドだけで使える。",
+        .@"app.init" => "<code>oretty --init</code> と同じ。設定ファイルと、SKK の辞書を置くフォルダを用意し、アプリの一覧に登録する。すでにある設定と辞書は書き換えない。終わると、oretty を開き直すか尋ねる。アプリの登録は Linux だけ。",
         .@"palette.open" => "文字を打つと、説明と名前の両方から探す。空白で区切ると、すべてを含むものに絞る。最近使ったものが上に出る。",
         .@"palette.assign_key" => "割り当てたいキーを押すと、設定ファイルの <a href=\"config.html#keys.global\"><code>[keys.global]</code></a> に保存する。それまでのキーは外れる。",
         .@"key_capture.clear" => "既定のキーは <code>\"pass\"</code> にして、シェルへ届くようにする。",

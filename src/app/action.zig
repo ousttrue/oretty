@@ -100,6 +100,7 @@ pub const Action = enum {
     @"copy_mode.open_url",
 
     @"app.update",
+    @"app.init",
     @"colors.choose",
     @"colors.choose_tab",
 
@@ -228,6 +229,7 @@ pub const Action = enum {
             .@"copy_mode.select_output" => "直前のコマンドの出力を選ぶ",
             .@"copy_mode.open_url" => "カーソルの所の URL を開く",
             .@"app.update" => "最新のビルドに更新する（2回目で開き直す）",
+            .@"app.init" => "初期設定をする（設定ファイル、辞書など）",
             .@"colors.choose" => "配色を選ぶ。端末に反映しながら試せる",
             .@"colors.choose_tab" => "このタブだけの配色を選ぶ",
             .@"palette.open" => "コマンドパレットを開く。開いていれば閉じる",

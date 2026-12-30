@@ -17,8 +17,6 @@ Linux は、WSL と、Gentoo の labwc + Noctalia で動作を確かめた。
 ビルド済みの最新版は <https://ousttrue.github.io/oretty/> にある。展開して、中のファイルを同じフォルダに置いたまま使う。
 次からは、コマンドパレット（`Ctrl+Shift+P`）の「最新のビルドに更新する」か、設定画面のボタンで最新版に入れ替えられる。自分から通信することはない。
 
-Linux でアイコンとアプリの一覧に出すには、`oretty --xdg-entry` を実行する。`~/.local/share` に登録する。フォルダを移したら、もう一度実行する。
-
 自分でビルドするなら、[Zig 0.17.1](https://ziglang.org/download/) を使う。ほかの依存はリポジトリに入っている。
 Linux では Wayland のヘッダーも要る（Ubuntu なら `sudo apt install libwayland-dev`）。
 
@@ -35,6 +33,8 @@ oretty --init
 ```
 
 SKK の辞書がなければ、取ってくるためのコマンドが表示される。それを実行してから、引数なしで起動する。
+Linux では、アイコンとアプリの一覧にも出るように `~/.local/share` に登録する。フォルダを移したら、もう一度実行する。
+コマンドパレットの「初期設定をする」でも同じことができ、終わると開き直すか尋ねる。
 
 ## SKK の打ち方
 

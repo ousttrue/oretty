@@ -1,6 +1,7 @@
-//! `oretty --init`。設定ファイルと、SKK の辞書を置くフォルダを用意し、残りの手順を示す。
+//! `oretty --init` と、操作 `app.init`。設定ファイルと、SKK の辞書を置くフォルダを用意し、残りの手順を示す。
+//! Linux では、アプリの一覧にも登録する。
 //!
-//! 何度実行してもよい。すでにあるファイルは書き換えない。辞書は GPL なので、自動では取ってこない。
+//! 何度実行してもよい。すでにある設定と辞書は書き換えない。辞書は GPL なので、自動では取ってこない。
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -12,6 +13,7 @@ const config_mod = @import("config.zig");
 const Config = config_mod.Config;
 const Problems = @import("problems.zig").Problems;
 const Dict = @import("../skk/dict.zig").Dict;
+const xdg_entry = @import("xdg_entry.zig");
 
 const large_name = "SKK-JISYO.L";
 const large_url = "https://raw.githubusercontent.com/skk-dev/dict/master/" ++ large_name;
@@ -36,8 +38,30 @@ const footer =
     \\
 ;
 
-/// したことと、残りの手順を `out` に書く。false なら、用意できなかったものがある。
-pub fn run(gpa: Allocator, io: Io, config_path: []const u8, home: []const u8, out: *Writer) !bool {
+/// すべて行う。1つ失敗しても、残りは続ける。exe は今の実行ファイル
+pub fn all(gpa: Allocator, io: Io, env: *const std.process.Environ.Map, exe: []const u8, out: *Writer) !bool {
+    var arena_state: std.heap.ArenaAllocator = .init(gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const os = builtin.os.tag;
+    const path = try config_mod.defaultPath(arena, os, env) orelse {
+        try out.writeAll("設定ファイルの場所が決まりません。環境変数 " ++ (if (os == .windows) "APPDATA" else "HOME") ++ " がありません\n");
+        return false;
+    };
+    var ok = try run(gpa, io, path, config_mod.homeDir(os, env), out);
+    if (os == .linux) {
+        try out.writeByte('\n');
+        const data_home = try config_mod.dataHome(arena, env) orelse {
+            try out.writeAll("アプリを登録する場所が決まりません。環境変数 HOME がありません\n");
+            return false;
+        };
+        if (!try xdg_entry.run(arena, io, data_home, exe, out)) ok = false;
+    }
+    return ok;
+}
+
+/// 設定と辞書。したことと、残りの手順を `out` に書く。false なら、用意できなかったものがある。
+fn run(gpa: Allocator, io: Io, config_path: []const u8, home: []const u8, out: *Writer) !bool {
     const created = createConfig(gpa, io, config_path) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
         else => {
@@ -232,6 +256,20 @@ test "すでにある設定は書き換えず、書かれた辞書の場所を�
     try f.put("new/oretty/config.toml", "[skk]\ndictionaries = []\n");
     try testing.expect(try f.call());
     try f.expectSaid("使いません");
+}
+
+test "Linux では、アプリの登録もまとめて行う" {
+    var f: Fixture = undefined;
+    try f.init();
+    defer f.deinit();
+    var env: std.process.Environ.Map = .init(f.arena.allocator());
+    try testing.expect(!try all(testing.allocator, testing.io, &env, "/x/oretty", &f.out.writer));
+    for ([_][]const u8{ "APPDATA", "HOME", "USERPROFILE" }) |name| try env.put(name, f.home);
+    try testing.expect(try all(testing.allocator, testing.io, &env, "/x/oretty", &f.out.writer));
+    try f.expectSaid("作りました");
+    const linux = builtin.os.tag == .linux;
+    try testing.expectEqual(linux, std.mem.indexOf(u8, f.out.written(), "アプリの一覧に登録しました: /x/oretty") != null);
+    if (linux) try f.tmp.dir.access(testing.io, ".local/share/applications/oretty.desktop", .{});
 }
 
 test "書いた設定は既定と同じで、# を外しても同じになる" {

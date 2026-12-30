@@ -1,4 +1,4 @@
-//! `oretty --xdg-entry`。アプリの一覧とアイコンに、今の実行ファイルを登録する。Linux だけ。
+//! アプリの一覧とアイコンに、今の実行ファイルを登録する。Linux だけ。`oretty --init` の一部（setup.zig）。
 //!
 //! 何度実行してもよい。実行ファイルを移したら、もう一度実行する。
 
@@ -34,8 +34,7 @@ pub fn run(arena: Allocator, io: Io, data_home: []const u8, exe: []const u8, out
         try out.print("置きました: {s}\n", .{path});
     }
     try out.print(
-        \\起動するもの: {s}
-        \\
+        \\アプリの一覧に登録しました: {s}
         \\実行ファイルを移したら、もう一度実行してください。登録を外すには、上の2つのファイルを消します。
         \\
     , .{exe});

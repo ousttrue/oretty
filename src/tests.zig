@@ -8,6 +8,7 @@ test {
     _ = @import("app/composer.zig");
     _ = @import("app/config.zig");
     _ = @import("app/schemes.zig");
+    _ = @import("app/rules.zig");
     _ = @import("app/window_size.zig");
     _ = @import("app/copy_hints.zig");
     _ = @import("app/copy_mode.zig");

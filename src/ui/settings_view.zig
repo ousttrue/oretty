@@ -60,7 +60,7 @@ pub const About = struct {
 pub fn draw(settings: *Settings, config: *const Config, about: About, cell_width: f32, cell_height: f32) Shown {
     var out: Shown = .{};
     settings.fit(config);
-    if (settings.trying() != null) return drawSchemes(settings, settings.picking.?, cell_width, cell_height);
+    if (settings.choosingScheme()) return drawSchemes(settings, settings.picking.?, cell_width, cell_height);
     if (!im.im_panel_begin("設定###settings", cell_width * (reset_col + 7), cell_height * 32, 0.5, &out.area)) out.event = .close;
     defer im.im_panel_end();
     im.im_scroll_begin(cell_height * 1.6);
@@ -126,14 +126,16 @@ fn drawSchemes(settings: *Settings, at: usize, cell_width: f32, cell_height: f32
     var out: Shown = .{};
     im.im_side_begin("配色###schemes", cell_width * (name_cols + swatch_cols * 8 + 4), &out.area);
     defer im.im_panel_end();
-    im.im_heading("配色");
+    im.im_heading(if (settings.tab == null) "配色" else "このタブだけの配色");
     im.im_scroll_begin(cell_height * 4.5);
     for (0..settings.choiceCount()) |i| {
         im.im_row_begin(@intCast(i), i == at and settings.active, i == at and settings.reveal);
         defer im.im_row_end();
-        const name = settings.choiceAt(i).name;
+        const choice = settings.choiceAt(i);
+        const name = if (choice == .name) choice.name else "自動（規則か設定）";
         var area: im.Area = .{};
         if (im.im_field(name.ptr, name.len, text_color, cell_width * name_cols, true, &area)) out.event = .{ .try_choice = i };
+        if (choice != .name) continue;
         // 背景、文字、ANSI の 1 から 6 番
         const scheme = schemes.get(std.meta.stringToEnum(schemes.Name, name).?);
         for ([_]grid_view.Rgb{ scheme.background, scheme.foreground } ++ scheme.ansi[1..7].*, 0..) |c, k| {

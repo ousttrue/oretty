@@ -85,7 +85,7 @@ src/
   doc.css             公開するページに共通の見た目
   app/                app.zig（ウィンドウとループ）, pane.zig（シェル1つ分）, selection.zig,
                       tabs.zig（タブの一覧、移動先の選び方、配置の保存）, input_router, action, keymap, default_keys.toml,
-                      config, schemes.zig（選べる配色）, toml, problems, watcher.zig（設定ファイルの変化を知る）,
+                      config, schemes.zig（選べる配色）, rules.zig（場所でタブの見た目を変える規則）, toml, problems, watcher.zig（設定ファイルの変化を知る）,
                       palette.zig（コマンドパレットの中身）, settings.zig（設定画面の中身）, update.zig（最新のビルドへの入れ替え）,
                       window_size.zig（ウィンドウの大きさの保存）, copy_mode.zig（コピーモード）, copy_notice.zig（コピーの結果の知らせ）, copy_hints.zig（コピーモードのキーの一覧）, search.zig（文字を探す）, url.zig（URL を見つけて開く）, cwd.zig（シェルの作業フォルダを読む）, prompts.zig（プロンプトと出力を探す）, console.zig（コマンドとしての出力）, setup.zig（`--init`）, xdg_entry.zig（`--xdg-entry`）, skk.zig（キーの受け渡し、辞書の読み込みと保存）,
                       clock.zig（今日の日付）, composer.zig（SKK と1行入力を重ねる。辞書登録もここ）, line_edit.zig（欄の中身）
@@ -486,6 +486,11 @@ jisx0201 = false
 [skk.romaji]                # 既定の表に追加・上書き
 "z." = "…"
 
+[[rules]]                   # 場所でタブの見た目を変える
+host = "prod-*"             # SSH の先。ほかに cwd と title
+scheme = "dracula"
+mark = "🔥"                 # タブ名の前に出す印。2桁まで
+
 [keys.global]
 "ctrl+shift+p" = "palette.open"
 "ctrl+shift+c" = "copy"
@@ -507,11 +512,25 @@ jisx0201 = false
 - `scheme` で配色を選び、個別に書いた色はそれを上書きする（`Colors.resolve`）。配色は、暗いもの11個（既定の `oretty` を含む）と明るいもの5個。
 - 設定画面で配色を選ぶ間は、設定画面を隠して右端に一覧を出し、タブの枠を左に縮める（`im_side_begin`）。選んでいるものをすぐ端末に反映し、決定で保存、やめると元に戻る（`Settings.trying`、`App.updateColors`）。
 - `colors.choose`（コマンドパレットから）は、同じ一覧を直接出す。選び終えると設定画面には寄らず、端末に戻る。
+- `colors.choose_tab` は、同じ一覧で、このタブだけの配色を選ぶ。設定にも配置にも保存しない。先頭の「自動」で元に戻る。
 - 配色を足すときは、ライセンスを作者の公開元で確かめ、`SOURCES.md` と `AUDIT.md` にも書く。
 - 変えられるのは、文字、背景、選択、検索、ANSI の16色。16 から 255 番は xterm の計算式で決め、アプリが RGB で指定した色はそのまま使う。
 - 開いているタブにもすぐ効く。セルは色を番号で持つので、表示済みの文字も変わる。色の問い合わせにも、変えた色を答える。
 - アプリは、そのタブの色を変えられる（`palette.zig`。OSC 4、10、11、12 と、戻す 104、110、111、112）。設定の配色より優先し、`reset` で消える。選択と検索の色は変わらない。色の名前（`red` など）は読まない。
+- 配色はタブごとに持つ（`App.updateColors`）。優先するのは、アプリが OSC で変えた色、`colors.choose_tab` で選んだもの、規則、全体の設定の順。全体の設定を選んでいる間だけは、すべてのタブで試す。
+- 別の配色を使うタブは、タブ名の帯もその配色の背景と選択の色にする（`im_tab_look`）。`[colors]` で1色ずつ変えた分は重ねない。
 - カーソルは文字の色か、アプリが決めた色。SKK がかななどのときは、モードの色を優先する。SKK、設定画面、パレット、コピーモードの枠や札の色は変えられない。
+
+### 場所で見た目を変える規則
+
+`[[rules]]` に、条件（`cwd` `host` `title`）と見た目（`scheme` `mark`）を書く（`rules.zig`）。上から順に見て、すべての条件に合う最初の1つを使う。
+
+- `cwd` は、そのフォルダと、その下に合う。`host` は OSC 7 が知らせた、ほかの機械の名前（`Pane.remote`）。手元のシェルには合わない。`title` は、届いたタイトルか、付けた名前。
+- **名前と題名は接続先の自己申告なので、見た目にだけ使う**。操作を変えたり、何かを許したりする条件にしない。
+- 取ってきたリポジトリに端末を変えられないように、プロジェクトのフォルダにある設定は読まない。
+- `ssh` のプロセスは調べない。OS ごとに作り方が違い、tmux の中では見つけられない。
+- 印は、ImGui のタブ名が白黒でしか出ないので、名前の前を空けて自分で描く（`im_label_begin`）。
+- 文字の大きさはタブごとに変えられない。セルの寸法が、すべてのタブで共通のため。
 
 ### タブと画面分割
 
@@ -551,7 +570,7 @@ jisx0201 = false
 
 ### 設定画面
 
-`settings.open`（`Ctrl+,`）で開く。`[font]` `[padding]` `[colors]` `[terminal]` `[skk]` の全項目を変えられる。`[skk.romaji]` と、場面ごとのキーは、ファイルでだけ変えられる。
+`settings.open`（`Ctrl+,`）で開く。`[font]` `[padding]` `[colors]` `[terminal]` `[skk]` の全項目を変えられる。`[skk.romaji]`、`[[rules]]` と、場面ごとのキーは、ファイルでだけ変えられる。
 
 - 変えるとすぐ `config.toml` に書き、読み直して反映する。画面だけの設定は持たない。
 - 書き換えるのはその項目だけで、コメントと並びは残す（`Config.edit`）。書く前に読み直し、狙いどおりでなければ保存しない。

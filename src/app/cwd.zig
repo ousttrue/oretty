@@ -11,6 +11,25 @@ const max_len = 4096;
 /// Windows の `COMPUTERNAME` は、ここで切れている
 const max_netbios = 15;
 
+/// 知らせてきたシェルのいる機械
+pub const Origin = union(enum) { unknown, local, remote: []const u8 };
+
+pub fn origin(reported: Reported, host: []const u8) Origin {
+    return originFor(reported, host, builtin.os.tag == .windows);
+}
+
+fn originFor(reported: Reported, host: []const u8, windows: bool) Origin {
+    const url = switch (reported) {
+        .url => |url| url,
+        .path => return if (windows) .local else .unknown,
+    };
+    const scheme = "file://";
+    if (url.len > max_len or !std.ascii.startsWithIgnoreCase(url, scheme)) return .unknown;
+    const rest = url[scheme.len..];
+    const name = rest[0 .. std.mem.indexOfScalar(u8, rest, '/') orelse return .unknown];
+    return if (isLocal(name, host, windows)) .local else .{ .remote = name };
+}
+
 /// 使えなければ null。host はこの機械の名前
 pub fn parse(gpa: Allocator, reported: Reported, host: []const u8) ?[]u8 {
     return parseFor(gpa, reported, host, builtin.os.tag == .windows);
@@ -83,6 +102,13 @@ fn expect(expected: ?[]const u8, reported: Reported, windows: bool) !void {
     const path = parseFor(testing.allocator, reported, "MYPC", windows);
     defer if (path) |p| testing.allocator.free(p);
     if (expected) |e| try testing.expectEqualStrings(e, path orelse return error.Rejected) else try testing.expectEqual(null, path);
+}
+
+test origin {
+    try testing.expectEqualStrings("db1", originFor(.{ .url = "file://db1/home/me" }, "MYPC", false).remote);
+    try testing.expectEqual(.local, std.meta.activeTag(originFor(.{ .url = "file://mypc/home/me" }, "MYPC", false)));
+    try testing.expectEqual(.local, std.meta.activeTag(originFor(.{ .path = "C:\\a" }, "MYPC", true)));
+    for ([_][]const u8{ "http://a/b", "file://a", "" }) |bad| try testing.expectEqual(.unknown, std.meta.activeTag(originFor(.{ .url = bad }, "MYPC", false)));
 }
 
 test "OSC 7" {

@@ -29,8 +29,11 @@ pub const Tab = extern struct {
 pub extern fn im_dock_begin() void;
 pub extern fn im_tab_place(tab: c_int, target: c_int, split: c_int) void;
 pub extern fn im_tab_focus(tab: c_int) void;
-pub extern fn im_tab_begin(tab: c_int, name: [*:0]const u8, out: *Tab) void;
+pub const TabLook = extern struct { text: u32, back: u32, front: u32, line: u32 };
+pub extern fn im_tab_begin(tab: c_int, name: [*:0]const u8, look: ?*const TabLook, out: *Tab) void;
 pub extern fn im_tab_end() void;
+pub extern fn im_label_begin(tab: c_int, out: *Area) bool;
+pub extern fn im_label_end() void;
 pub extern fn im_tab_remove(tab: c_int) void;
 pub extern fn im_layout_save(size: *usize) [*]const u8;
 pub extern fn im_layout_load(text: [*]const u8, size: usize) void;

@@ -26,6 +26,16 @@ const header = "#:schema " ++ config_mod.schema_url ++ "\n\n" ++
     \\
 ;
 
+const footer =
+    \\
+    \\# タブのいる場所で、配色と印を変える例。使うときは、各行の「# 」を外す。
+    \\# [[rules]]
+    \\# host = "prod-*"          SSH の先。ほかに cwd（フォルダ）と title（題名）
+    \\# scheme = "dracula"
+    \\# mark = "🔥"
+    \\
+;
+
 /// したことと、残りの手順を `out` に書く。false なら、用意できなかったものがある。
 pub fn run(gpa: Allocator, io: Io, config_path: []const u8, home: []const u8, out: *Writer) !bool {
     const created = createConfig(gpa, io, config_path) catch |err| switch (err) {
@@ -94,6 +104,7 @@ fn writeTemplate(gpa: Allocator, out: *Writer) !void {
         if (line.len > 0 and line[0] != '[' and line[0] != '#') try out.writeByte('#'); // 説明の行は「# 」で始まるので見分けられる
         try out.print("{s}\n", .{line});
     }
+    try out.writeAll(footer);
 }
 
 fn prepareDictionary(gpa: Allocator, arena: Allocator, io: Io, written: []const u8, home: []const u8, out: *Writer) !bool {

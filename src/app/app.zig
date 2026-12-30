@@ -27,6 +27,7 @@ const url_mod = @import("url.zig");
 const Place = @import("../vt/grid.zig").Place;
 const config_mod = @import("config.zig");
 const copy_notice = @import("copy_notice.zig");
+const rules_mod = @import("rules.zig");
 const CopyNotice = copy_notice.Notice;
 const Problems = @import("problems.zig").Problems;
 const Watcher = @import("watcher.zig").Watcher;
@@ -425,18 +426,33 @@ pub const App = struct {
         self.noticeUnsupported();
     }
 
-    /// 試している配色があれば、それを使う
+    /// タブごとの配色と印を決める。試している配色、手で選んだもの、規則、全体の設定の順
     fn updateColors(self: *App) void {
         // 決めた直後は、読み直すまで試した色のままにする
         if (self.stale) return;
+        const choosing: ?*const Settings = if (self.settings) |*s| (if (s.choosingScheme()) s else null) else null;
+        const for_all = if (choosing) |s| s.tab == null else false;
         var wanted = self.config.colors;
-        if (self.settings) |*s| if (s.trying()) |name| {
-            wanted.scheme = name;
-        };
-        const colors = wanted.resolve();
-        if (std.meta.eql(colors, self.colors)) return;
-        self.colors = colors;
-        for (self.tabs.list.items) |tab| tab.pane.vt.setDefaultColors(colors.foreground, colors.background, colors.ansi);
+        if (for_all) wanted.scheme = choosing.?.trying() orelse wanted.scheme;
+        self.colors = wanted.resolve();
+        const home = config_mod.homeDir(builtin.os.tag, self.env);
+        for (self.tabs.list.items) |tab| {
+            const pane = tab.pane;
+            const rule = rules_mod.find(self.config.rules, .{
+                .cwd = pane.cwd,
+                .host = pane.remote,
+                .title = pane.title.items,
+                .name = tab.name.items,
+            }, home, builtin.os.tag == .windows);
+            const by_rule = if (rule) |r| r.scheme else null;
+            const chosen = if (for_all) null else if (choosing != null and choosing.?.tab == tab.id)
+                choosing.?.trying() orelse by_rule
+            else
+                tab.scheme orelse by_rule;
+            // 全体の設定で1色ずつ変えた分は、別の配色には重ねない
+            const colors = if (chosen) |name| schemes.get(name) else self.colors;
+            if (tab.setLook(colors, chosen != null, if (rule) |r| r.mark else "")) self.unsettle();
+        }
     }
 
     fn eql(a: anytype, b: @TypeOf(a)) bool {
@@ -580,9 +596,10 @@ pub const App = struct {
     }
 
     /// 配色の一覧だけを出す。設定画面が開いていれば、その中で選ぶ
-    fn chooseScheme(self: *App) void {
+    /// もう出していれば閉じる。only は、そのタブだけの配色を選ぶとき
+    fn chooseScheme(self: *App, only: ?*const Tab) void {
         if (self.settings) |*s| {
-            if (s.trying() != null) {
+            if (s.choosingScheme()) {
                 s.endPick();
                 return self.finishScheme();
             }
@@ -590,8 +607,15 @@ pub const App = struct {
             self.settings = .init(self.gpa, &self.skk.env);
             self.settings.?.scheme_only = true;
         }
-        self.settings.?.chooseScheme(self.config);
+        if (only) |tab| self.settings.?.chooseTabScheme(tab.id, tab.scheme) else self.settings.?.chooseScheme(self.config);
         self.unsettle();
+    }
+
+    /// 一覧で選んでいるものに決める。タブだけの配色なら、設定には書かない
+    fn decide(self: *App, s: *Settings) void {
+        const id = s.tab orelse return self.change(s.edit(self.config) catch null);
+        if (self.tabs.byId(id)) |tab| tab.scheme = s.trying();
+        s.endPick();
     }
 
     /// 配色を選ぶためだけに開いたのなら、選び終えたときに閉じる
@@ -662,7 +686,7 @@ pub const App = struct {
             .@"settings.down" => s.move(self.config, true),
             .@"settings.decrease" => self.change(s.step(self.config, false)),
             .@"settings.increase" => self.change(s.step(self.config, true)),
-            .@"settings.edit" => self.change(s.edit(self.config) catch null),
+            .@"settings.edit" => self.decide(s),
             .@"settings.reset" => self.change(s.reset(self.config) catch null),
             else => self.perform(action),
         }
@@ -681,7 +705,7 @@ pub const App = struct {
             .none, .close, .update => unreachable,
             .pick => |at| {
                 s.picking = at;
-                self.change(s.edit(self.config) catch null);
+                self.decide(s);
             },
             .try_choice => |at| s.picking = at,
             .back => s.endPick(),
@@ -1068,6 +1092,10 @@ pub const App = struct {
             self.dirty = true; // タブ名
             if (tab == self.tabs.focused) self.updateTitle();
         }
+        if (pane.moved) {
+            pane.moved = false;
+            if (self.config.rules.len > 0) self.dirty = true;
+        }
         if (pane.clipboard) |clipboard| {
             pane.clipboard = null;
             defer if (clipboard == .text) self.gpa.free(clipboard.text);
@@ -1116,6 +1144,7 @@ pub const App = struct {
             if (state.close) closed = tab;
             if (state.focused) reported = tab;
         }
+        for (self.tabs.list.items) |tab| if (tab.mark().len > 0) self.drawMark(tab);
         var panel: settings_view.Shown = .{};
         if (self.settings) |*s| {
             panel = settings_view.draw(s, self.config, .{
@@ -1170,9 +1199,15 @@ pub const App = struct {
 
     fn drawTab(self: *App, tab: *Tab) im.Tab {
         const pane = tab.pane;
-        var name: [Pane.max_title + 32]u8 = undefined;
+        var name: [Pane.max_title + 40]u8 = undefined;
         var state: im.Tab = undefined;
-        im.im_tab_begin(tab.id, tabName(tab, &name), &state);
+        const its = tab.colors orelse self.colors;
+        im.im_tab_begin(tab.id, tabName(tab, &name), if (tab.own_colors) &.{
+            .text = color(its.foreground),
+            .back = color(its.background),
+            .front = color(its.selection),
+            .line = color(its.ansi[4]),
+        } else null, &state);
         defer im.im_tab_end();
         tab.area = .{ .x = state.x, .y = state.y, .width = state.width, .height = state.height };
         tab.visible = state.visible;
@@ -1188,7 +1223,7 @@ pub const App = struct {
         if (tab.copy) |*c| if (c.cursor(pane) == null) tab.endCopy();
         const copying: ?*CopyMode = if (tab.copy) |*c| c else null;
         const reverse = pane.vt.modes().reverse;
-        const colors: grid_view.Colors = .init(pane.vt.palette(), &self.colors);
+        const colors: grid_view.Colors = .init(pane.vt.palette(), &its);
         im.im_rect(tab.area.x, tab.area.y, tab.area.x + tab.area.width, tab.area.y + tab.area.height, color(if (reverse) colors.foreground else colors.background));
         const pos = pane.vt.cursor();
         const input = tab.input();
@@ -1270,11 +1305,31 @@ pub const App = struct {
         return state;
     }
 
+    /// ImGui のタブ名は白黒でしか出ないので、空けておいた所に自分で描く
+    fn drawMark(self: *App, tab: *const Tab) void {
+        var area: im.Area = .{};
+        if (!im.im_label_begin(tab.id, &area)) return;
+        defer im.im_label_end();
+        const fonts = &self.fonts;
+        const line_height = fonts.line_height;
+        const em = fonts.em;
+        fonts.line_height = 1;
+        fonts.setSize(fonts.panel.em);
+        defer {
+            fonts.line_height = line_height;
+            fonts.setSize(em);
+        }
+        const text = if (tab.own_colors) color(tab.colors.?.foreground) else 0xFFFFFFFF;
+        fonts.drawMark(tab.mark(), area.x, area.y + @round((area.height - fonts.cell_height) / 2), text);
+    }
+
     /// ImGui は `##` から後ろを隠し、`###` から後ろで見分ける
-    fn tabName(tab: *const Tab, buf: *[Pane.max_title + 32]u8) [:0]const u8 {
+    fn tabName(tab: *const Tab, buf: *[Pane.max_title + 40]u8) [:0]const u8 {
         var numbered: [32]u8 = undefined;
         const title = if (tab.title().len > 0) tab.title() else std.fmt.bufPrint(&numbered, "シェル {d}", .{tab.id}) catch unreachable;
-        var n: usize = 0;
+        // 印は後から描く
+        var n: usize = if (tab.mark().len > 0) rules_mod.max_mark_cells + 1 else 0;
+        @memset(buf[0..n], ' ');
         for (title) |c| {
             if (c == '#' and n > 0 and buf[n - 1] == '#') continue;
             buf[n] = c;
@@ -1421,7 +1476,8 @@ pub const App = struct {
         if (action == .@"tab.new") return self.openBeside(null); // タブがなくても使える
         if (action == .@"settings.open") return self.toggleSettings();
         if (action == .@"palette.open") return self.togglePalette();
-        if (action == .@"colors.choose") return self.chooseScheme();
+        if (action == .@"colors.choose") return self.chooseScheme(null);
+        if (action == .@"colors.choose_tab") return self.chooseScheme(self.tabs.focused orelse return);
         if (action == .@"app.update") return self.requestUpdate();
         const tab = self.tabs.focused orelse return;
         const pane = tab.pane;

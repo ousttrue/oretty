@@ -8,6 +8,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Writer = std.Io.Writer;
 const schemes = @import("app/schemes.zig");
+const rules = @import("app/rules.zig");
 const config_mod = @import("app/config.zig");
 const Config = config_mod.Config;
 const Setting = config_mod.Setting;
@@ -297,7 +298,7 @@ fn writeSettings(page: *Page, config: *const Config) !void {
         const key = try std.fmt.allocPrint(arena, "{f}", .{chord});
         try w.writeAll("<li><kbd>");
         try escape(w, key);
-        try w.writeAll("</kbd> で開く設定画面からも変えられる（<code>[skk.romaji]</code> を除く）。いつでも使うキーは、<a href=\"commands.html#palette.assign_key\">コマンドパレット</a>で変えられる。</li>\n");
+        try w.writeAll("</kbd> で開く設定画面からも変えられる（<code>[skk.romaji]</code> と <code>[[rules]]</code> を除く）。いつでも使うキーは、<a href=\"commands.html#palette.assign_key\">コマンドパレット</a>で変えられる。</li>\n");
     }
     try w.writeAll(
         \\</ul>
@@ -346,8 +347,59 @@ fn writeSettings(page: *Page, config: *const Config) !void {
         \\"z." = "…"</code></pre>
         \\
     , .{max_romaji});
+    try page.section("rules", "<code>[[rules]]</code> 場所でタブの見た目を変える");
+    try w.writeAll(
+        \\<p>タブのいる場所によって、配色を変えたり、タブ名の前に印を出したりする。上から順に見て、最初に合ったものを1つだけ使う。</p>
+        \\<pre><code>
+    );
+    try escape(w, rules_sample);
+    try w.writeAll(
+        \\</code></pre>
+        \\<table>
+        \\
+    );
+    for (std.enums.values(RuleField)) |name| try w.print("<tr><th><code>{t}</code></th><td>{s}</td></tr>\n", .{ name, ruleHelp(name) });
+    try w.writeAll(
+        \\</table>
+        \\<ul>
+        \\<li><code>cwd</code>、<code>host</code>、<code>title</code> は条件で、1つは要る。2つ以上書くと、すべてに合うときだけ使う。<code>*</code> は何文字にでも合い、英字の大文字と小文字は区別しない（Linux の <code>cwd</code> だけは区別する）。</li>
+        \\<li><code>cwd</code> と <code>host</code> には、シェルが場所を知らせる設定（OSC 7 か OSC 9;9）が要る。<code>host</code> は、SSH の先のシェルに要る。書き方は <a href="https://github.com/ousttrue/oretty#シェルの設定">README</a> にある。</li>
+        \\<li>SSH の先にいる間も、<code>cwd</code> は手元で最後にいたフォルダのまま。<code>host</code> の規則を先に書く。</li>
+        \\<li>接続先の名前と題名は、相手の自己申告。<strong>見た目だけで、本番の機械かどうかを判断しないこと</strong>。SSH を抜けた後も、手元のシェルが場所や題名を知らせ直すまで残る。</li>
+        \\<li><a href="commands.html#colors.choose_tab"><code>colors.choose_tab</code></a> で選んだ配色は、規則より優先する。規則の配色には、<code>[colors]</code> で1色ずつ変えた分は重ならない。</li>
+        \\</ul>
+        \\
+    );
     try writeKeys(page, config);
 }
+
+const RuleField = std.meta.FieldEnum(rules.Rule);
+
+/// 説明。`<code>` だけを使った HTML で書く
+fn ruleHelp(name: RuleField) []const u8 {
+    return switch (name) {
+        .cwd => "作業フォルダ。その下のフォルダにも合う。先頭の <code>~</code> はホーム。",
+        .host => "SSH の先などの、ほかの機械の名前。この機械のシェルには、<code>*</code> でも合わない。",
+        .title => "タブに届いたタイトルか、自分で付けたタブ名の全体。一部だけなら <code>*</code> で挟む。",
+        .scheme => "配色の名前。<code>colors.scheme</code> と同じものから選ぶ。",
+        .mark => "タブ名の前に出す印。絵文字か全角なら1文字、半角なら2文字まで。",
+    };
+}
+
+const rules_sample =
+    \\[[rules]]                  # SSH の先
+    \\host = "prod-*"
+    \\scheme = "dracula"
+    \\mark = "🔥"
+    \\
+    \\[[rules]]                  # プロジェクト
+    \\cwd = "~/work/client-a"
+    \\mark = "🍎"
+    \\
+    \\[[rules]]                  # 題名
+    \\title = "*@db*"
+    \\scheme = "solarized-dark"
+;
 
 const sample =
     \\# この行はコメント
@@ -501,6 +553,7 @@ fn detail(action: Action) ?[]const u8 {
         .@"copy_mode.previous_prompt", .@"copy_mode.next_prompt" => "シェルがプロンプトの位置を知らせている（OSC 133）ときに使える。設定は <a href=\"https://github.com/ousttrue/oretty#シェルの設定\">README</a> にある。",
         .@"copy_mode.select_output" => "カーソルのあるコマンドの出力を、行で選ぶ。まだ何も出していなければ、その前のもの。続けて <kbd>Enter</kbd> でコピーする。シェルの設定が要るのは <a href=\"#copy_mode.previous_prompt\"><code>copy_mode.previous_prompt</code></a> と同じ。",
         .@"colors.choose" => "右端に一覧を出す。選ぶとその場で反映し、決定すると設定ファイルに保存する。やめると元に戻る。",
+        .@"colors.choose_tab" => "一時的なもので、設定には保存しない。タブを閉じるか、一覧の先頭の「自動」を選ぶと元に戻る。場所によって自動で変えるなら、設定の <a href=\"config.html#rules\"><code>[[rules]]</code></a> に書く。",
         .@"app.update" => "1回目は裏でダウンロードし、2回目で確認してから開き直す。シェルはすべて終わるが、タブの配置と作業フォルダは戻る。配布しているビルドだけで使える。",
         .@"palette.open" => "文字を打つと、説明と名前の両方から探す。空白で区切ると、すべてを含むものに絞る。最近使ったものが上に出る。",
         .@"palette.assign_key" => "割り当てたいキーを押すと、設定ファイルの <a href=\"config.html#keys.global\"><code>[keys.global]</code></a> に保存する。それまでのキーは外れる。",
@@ -649,6 +702,7 @@ fn writeSchema(arena: Allocator, w: *Writer) !void {
         try settingSchema(arena, &j, setting);
     }
     try endSection(&j, section);
+    try rulesSchema(arena, &j);
 
     try j.objectField("keys");
     try j.beginObject();
@@ -701,12 +755,36 @@ fn endSection(j: *Json, section: []const u8) !void {
     try j.endObject();
 }
 
+fn rulesSchema(arena: Allocator, j: *Json) !void {
+    try j.objectField("rules");
+    try j.beginObject();
+    try field(j, "description", "場所でタブの見た目を変える。上から順に見て、最初に合ったものを使う");
+    try field(j, "type", "array");
+    try j.objectField("items");
+    try j.beginObject();
+    try field(j, "anyOf", .{ .{ .required = .{"cwd"} }, .{ .required = .{"host"} }, .{ .required = .{"title"} } });
+    try closedObject(j);
+    for (std.enums.values(RuleField)) |name| {
+        try j.objectField(@tagName(name));
+        try j.beginObject();
+        try field(j, "description", try markdown(arena, ruleHelp(name)));
+        try field(j, "type", "string");
+        if (name == .scheme) try field(j, "enum", std.meta.fieldNames(schemes.Name));
+        try j.endObject();
+    }
+    for (0..3) |_| try j.endObject();
+}
+
+/// エディタは Markdown として見せる
+fn markdown(arena: Allocator, html: []const u8) ![]const u8 {
+    const open = try std.mem.replaceOwned(u8, arena, html, "<code>", "`");
+    return std.mem.replaceOwned(u8, arena, open, "</code>", "`");
+}
+
 fn settingSchema(arena: Allocator, j: *Json, setting: Setting) !void {
     try j.beginObject();
     try field(j, "title", settings.label(setting));
-    // エディタは Markdown として見せる
-    const open = try std.mem.replaceOwned(u8, arena, help(setting), "<code>", "`");
-    try field(j, "description", try std.mem.replaceOwned(u8, arena, open, "</code>", "`"));
+    try field(j, "description", try markdown(arena, help(setting)));
     try field(j, "type", switch (config_mod.defaultOf(setting)) {
         .boolean => "boolean",
         .integer => "integer",
@@ -851,9 +929,11 @@ test "例と範囲は、設定が受け付けるものと同じ" {
 test "書式の例は警告なしで読める" {
     var problems: Problems = .init(testing.allocator);
     defer problems.deinit();
-    var config = (try Config.load(testing.allocator, sample, &problems)).?;
-    defer config.deinit();
-    try testing.expectEqual(0, problems.list.items.len);
+    for ([_][]const u8{ sample, rules_sample }) |text| {
+        var config = (try Config.load(testing.allocator, text, &problems)).?;
+        defer config.deinit();
+        try testing.expectEqual(0, problems.list.items.len);
+    }
 }
 
 test "全項目と全操作が載り、リンク先がある" {

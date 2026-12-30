@@ -61,6 +61,10 @@ pub const Pane = struct {
     /// シェルが知らせてきた、この機械の作業フォルダ
     cwd: ?[]u8 = null,
     host: []const u8,
+    /// シェルがほかの機械にいるなら、その名前（SSH の先）
+    remote: ?[]u8 = null,
+    /// cwd か remote が変わった
+    moved: bool = false,
     bell: bool = false,
     /// アプリがクリップボードに入れてほしいもの。文字は、受け取った側が解放する
     clipboard: ?Clipboard = null,
@@ -109,6 +113,7 @@ pub const Pane = struct {
         for (self.titles.items) |old| self.gpa.free(old);
         self.titles.deinit(self.gpa);
         if (self.cwd) |path| self.gpa.free(path);
+        if (self.remote) |name| self.gpa.free(name);
         self.setClipboard(null);
         self.gpa.destroy(self);
     }
@@ -126,9 +131,19 @@ pub const Pane = struct {
             .clipboard => |encoded| self.setClipboard(if (decodeClipboard(self.gpa, encoded)) |text| .{ .text = text } else .unreadable),
             .clipboard_too_long => self.setClipboard(.too_long),
             // ほかの機械のものなら、手元で最後にいた所を残す
-            .cwd => |reported| if (cwd_mod.parse(self.gpa, reported, self.host)) |path| {
-                if (self.cwd) |old| self.gpa.free(old);
-                self.cwd = path;
+            .cwd => |reported| {
+                if (cwd_mod.parse(self.gpa, reported, self.host)) |path| {
+                    if (self.cwd) |old| self.gpa.free(old);
+                    self.cwd = path;
+                }
+                const remote: ?[]u8 = switch (cwd_mod.origin(reported, self.host)) {
+                    .unknown => return,
+                    .local => null,
+                    .remote => |name| self.gpa.dupe(u8, name) catch null,
+                };
+                if (self.remote) |old| self.gpa.free(old);
+                self.remote = remote;
+                self.moved = true;
             },
             .prop => |prop| switch (prop) {
                 .title => |text| self.setTitle(text),

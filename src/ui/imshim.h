@@ -38,6 +38,10 @@ float im_font_ascent(int font, float size);
 float im_font_descent(int font, float size);
 float im_font_advance(int font, float size, uint32_t c);
 
+typedef struct {
+    float x, y, width, height;
+} im_area;
+
 // ---- タブ ----
 // タブは1以上の番号で指す。name は画面に出す名前に「###tab<番号>」を付けたもの
 
@@ -55,9 +59,17 @@ void im_dock_begin(void);
 // target と同じ枠（split が -1）か、その左右上下（0, 1, 2, 3）に置く。target が 0 なら、どこでもよい
 void im_tab_place(int tab, int target, int split);
 void im_tab_focus(int tab);
-// im_tab_end までの間、下の描画はこのタブの中に出る
-void im_tab_begin(int tab, const char *name, im_tab *out);
+// タブ名の色。front は枠の中で手前にあるときの背景、line はその上の線
+typedef struct {
+    uint32_t text, back, front, line;
+} im_tab_look;
+
+// im_tab_end までの間、下の描画はこのタブの中に出る。look が NULL なら、いつもの色
+void im_tab_begin(int tab, const char *name, const im_tab_look *look, im_tab *out);
 void im_tab_end(void);
+// im_label_end までの間、下の描画はタブ名の所に出る。out は文字を置ける範囲。見えていなければ false で、im_label_end は呼ばない
+bool im_label_begin(int tab, im_area *out);
+void im_label_end(void);
 // タブを閉じるときに呼ぶ。空いた枠は隣が埋める。im_new_frame から im_render の間に呼ばないこと
 void im_tab_remove(int tab);
 // 配置。結果は次に呼ぶまで有効
@@ -68,9 +80,6 @@ void im_layout_load(const char *text, size_t size);
 // ---- 設定画面 ----
 // 文字の入力は oretty が受けるので、ImGui の入力欄は使わない
 
-typedef struct {
-    float x, y, width, height;
-} im_area;
 
 // 手前に浮くウィンドウ。閉じるボタンが押されたら false。どちらでも im_panel_end を呼ぶ
 // y は出す高さ。0 なら一番上、0.5 なら中央

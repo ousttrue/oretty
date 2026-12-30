@@ -158,6 +158,8 @@ pub const Settings = struct {
     picking: ?usize = null,
     /// 配色を選ぶためだけに開いた。選び終えたら閉じる
     scheme_only: bool = false,
+    /// 一覧で選んでいるのが、このタブだけの配色なら、その番号。設定には書かない
+    tab: ?c_int = null,
     /// 下に出す知らせ。空なら操作の説明を出す
     message: std.ArrayList(u8) = .empty,
     /// 変えた後の値
@@ -196,6 +198,7 @@ pub const Settings = struct {
     pub fn select(self: *Settings, row: Row) void {
         if (!self.selected.eql(row)) self.endEdit();
         self.picking = null;
+        self.tab = null;
         self.selected = row;
         self.message.clearRetainingCapacity();
     }
@@ -251,7 +254,7 @@ pub const Settings = struct {
     /// 一覧の先頭に置く、フォントの名前でない行
     fn extraChoices(self: *const Settings) usize {
         return switch (self.selected.setting) {
-            .@"colors.scheme" => 0,
+            .@"colors.scheme" => if (self.tab == null) 0 else 1,
             .@"font.family" => 2,
             else => 1,
         };
@@ -267,6 +270,7 @@ pub const Settings = struct {
 
     pub fn choiceAt(self: *const Settings, at: usize) Choice {
         const extra = self.extraChoices();
+        if (self.tab != null and at == 0) return .default;
         if (at >= extra) return .{ .name = self.names()[at - extra] };
         return if (at + 1 == extra) .type_name else .default;
     }
@@ -284,9 +288,25 @@ pub const Settings = struct {
 
     /// 一覧で選んでいて、まだ決めていない配色
     pub fn trying(self: *const Settings) ?schemes.Name {
-        const at = self.picking orelse return null;
-        if (self.selected.setting != .@"colors.scheme") return null;
-        return std.meta.stringToEnum(schemes.Name, self.choiceAt(at).name);
+        if (!self.choosingScheme()) return null;
+        return switch (self.choiceAt(self.picking.?)) {
+            .name => |name| std.meta.stringToEnum(schemes.Name, name),
+            else => null, // タブの配色を、自動に戻す
+        };
+    }
+
+    /// 配色の一覧を出しているか
+    pub fn choosingScheme(self: *const Settings) bool {
+        return self.picking != null and self.selected.setting == .@"colors.scheme";
+    }
+
+    /// タブだけの配色の一覧を出す。now は、今そのタブに選んであるもの
+    pub fn chooseTabScheme(self: *Settings, tab: c_int, now: ?schemes.Name) void {
+        self.select(.{ .setting = .@"colors.scheme" });
+        self.active = true;
+        self.tab = tab;
+        self.reveal = true;
+        self.picking = if (now) |name| @as(usize, @backingInt(name)) + self.extraChoices() else 0;
     }
 
     /// 配色の一覧を出す
@@ -299,6 +319,7 @@ pub const Settings = struct {
     /// 一覧を閉じて、元の行へ戻る
     pub fn endPick(self: *Settings) void {
         self.picking = null;
+        self.tab = null;
         self.reveal = true;
     }
 
@@ -590,6 +611,18 @@ test "配色と色" {
     s.picking = s.choiceCount() - 1;
     try testing.expectEqualStrings("solarized-light", (try s.edit(&f.config)).?.value.choice);
     try testing.expectEqual(null, s.picking);
+
+    // タブだけの配色。先頭は、自動に戻す行
+    s.chooseTabScheme(3, null);
+    try testing.expect(s.choosingScheme());
+    try testing.expectEqual(null, s.trying());
+    s.move(&f.config, true);
+    try testing.expectEqual(schemes.Name.oretty, s.trying().?);
+    s.chooseTabScheme(3, .nord);
+    try testing.expectEqual(3, s.tab.?);
+    try testing.expectEqual(schemes.Name.nord, s.trying().?);
+    s.endPick();
+    try testing.expectEqual(null, s.tab);
 
     const nord = f.config.colors.resolve();
     try testing.expectEqual(config_mod.Rgb{ 1, 2, 3 }, colorOf(&f.config, .@"colors.red"));

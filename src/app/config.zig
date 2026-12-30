@@ -16,6 +16,7 @@ const Binding = @import("keymap.zig").Binding;
 const Action = @import("action.zig").Action;
 const romaji = @import("../skk/romaji.zig");
 const schemes = @import("schemes.zig");
+const rules_mod = @import("rules.zig");
 
 /// エディタの言語サーバーが読む JSON Schema。`config_doc.zig` が作る
 pub const schema_url = "https://ousttrue.github.io/oretty/config.schema.json";
@@ -145,6 +146,8 @@ pub const Config = struct {
     colors: Colors = .{},
     terminal: Terminal = .{},
     skk: Skk = .{},
+    /// タブの見た目を、いる場所で変える。設定画面では変えられない
+    rules: []const rules_mod.Rule = &.{},
     keymap: Keymap,
 
     /// 誤りがあれば null を返す。呼び出し側は直前の設定を使い続ける。
@@ -169,6 +172,10 @@ pub const Config = struct {
             const name = entry.key_ptr.*;
             const value = entry.value_ptr.*;
             if (std.mem.eql(u8, name, "keys")) continue; // Keymap が読んだ
+            if (std.mem.eql(u8, name, "rules")) {
+                self.rules = try rules_mod.read(self.arena.allocator(), value, problems);
+                continue;
+            }
             inline for (sections) |section| {
                 if (std.mem.eql(u8, name, section)) {
                     try readSection(self.arena.allocator(), section, value, &@field(self, section), problems);
@@ -215,6 +222,7 @@ pub const Config = struct {
             }
             try writer.writeByte('\n');
         }
+        try rules_mod.writeToml(self.rules, writer);
         try self.keymap.writeToml(writer);
     }
 
@@ -972,6 +980,13 @@ test "誤りがあれば設定を返さず、行番号を示す" {
     try expectProblem(2, "[skk.romaji]\na = \"\"");
     try expectProblem(2, "[skk.romaji]\naaaaaaaaaaaaaaaaa = \"b\"");
     try expectProblem(2, "[keys.global]\n\"f1\" = \"x\"");
+    try expectProblem(1, "rules = 1");
+    try expectProblem(1, "[rules]\nhost = \"a\"");
+    try expectProblem(1, "[[rules]]\nmark = \"a\"");
+    try expectProblem(3, "[[rules]]\nhost = \"a\"\nscheme = \"x\"");
+    try expectProblem(3, "[[rules]]\nhost = \"a\"\nmark = \"abc\"");
+    try expectProblem(3, "[[rules]]\nhost = \"a\"\ncolor = \"abc\"");
+    try expectProblem(2, "[[rules]]\nhost = [\"a\"]\ntitle = \"a\"");
 }
 
 test "SKK のキー集合と keymap の重なりは警告にとどめる" {
@@ -996,6 +1011,13 @@ test "書き出した設定を読み直すと同じになる" {
         \\[skk.romaji]
         \\"z." = "…"
         \\'"' = "”"
+        \\[[rules]]
+        \\host = "prod-*"
+        \\scheme = "dracula"
+        \\mark = "🔥"
+        \\[[rules]]
+        \\cwd = 'C:\a'
+        \\title = "x"
         \\[keys.global]
         \\"ctrl+shift+c" = "none"
         ,

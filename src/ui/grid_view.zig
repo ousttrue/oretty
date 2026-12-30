@@ -299,6 +299,20 @@ pub const Fonts = struct {
         im.im_glyph(font.id, size, left, y + @round((self.cell_height - height) / 2), color, c);
     }
 
+    /// タブ名の前に出す印。U+FE0F が付いていれば、半角の記号も全角の大きさの絵文字にする
+    pub fn drawMark(self: *Fonts, text: []const u8, x: f32, y: f32, color: u32) void {
+        var it = std.unicode.Utf8View.initUnchecked(text).iterator();
+        var left = x;
+        while (it.nextCodepoint()) |c| {
+            var next = it;
+            const look: EmojiLook = .of(&.{next.nextCodepoint() orelse 0});
+            const cells: f32 = @floatFromInt(if (look == .emoji) 2 else width_of(c));
+            if (cells == 0) continue;
+            if (c != ' ') self.draw(c, left, y, cells, color, .{ .look = look });
+            left += cells * self.cell_width;
+        }
+    }
+
     /// 1行の文字列。右の端 limit を越えたら切る
     pub fn drawText(self: *Fonts, text: []const u8, x: f32, y: f32, limit: f32, color: u32) void {
         const view = std.unicode.Utf8View.init(text) catch return;

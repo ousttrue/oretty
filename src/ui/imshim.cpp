@@ -161,16 +161,28 @@ void im_tab_place(int tab, int target_tab, int split) {
 
 void im_tab_focus(int tab) { ImGui::SetWindowFocus(TabName(tab).text); }
 
-void im_tab_begin(int tab, const char *name, im_tab *out) {
+void im_tab_begin(int tab, const char *name, const im_tab_look *look, im_tab *out) {
     // 引き出して枠の外で離したタブは、浮かせずに戻す
     ImGuiWindow *before = tab_window(tab);
     if (before && !before->DockNode && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
         ImGui::DockBuilderDockWindow(TabName(tab).text, any_dock());
     }
     bool open = true;
+    // Begin のときの色を ImGui が覚え、次の回にタブ名を描くときに使う
+    int colors = 0;
+    if (look) {
+        const struct { ImGuiCol col; uint32_t color; } its[] = {
+            {ImGuiCol_Text, look->text},
+            {ImGuiCol_Tab, look->back}, {ImGuiCol_TabDimmed, look->back}, {ImGuiCol_TabHovered, look->front},
+            {ImGuiCol_TabSelected, look->front}, {ImGuiCol_TabDimmedSelected, look->front},
+            {ImGuiCol_TabSelectedOverline, look->line}, {ImGuiCol_TabDimmedSelectedOverline, look->back},
+        };
+        for (const auto &i : its) ImGui::PushStyleColor(i.col, i.color), colors++;
+    }
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
     bool visible = ImGui::Begin(name, &open, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoNav);
     ImGui::PopStyleVar();
+    ImGui::PopStyleColor(colors);
     ImGuiWindow *window = ImGui::GetCurrentWindow();
     const ImRect &rect = window->InnerRect;
     out->x = rect.Min.x;
@@ -187,6 +199,27 @@ void im_tab_begin(int tab, const char *name, im_tab *out) {
 
 void im_tab_end(void) {
     ImGui::End();
+    target = ImGui::GetBackgroundDrawList();
+}
+
+bool im_label_begin(int tab, im_area *out) {
+    const ImGuiWindow *window = tab_window(tab);
+    const ImGuiDockNode *node = window ? window->DockNode : nullptr;
+    if (!node || !node->HostWindow || !node->TabBar || !ImGui::TabBarFindTabByID(node->TabBar, window->TabId)) return false;
+    const ImRect rect = window->DC.DockTabItemRect;
+    // 多くて入りきらないタブは、帯の外へ送られている
+    ImRect shown = rect;
+    shown.ClipWith(node->TabBar->BarRect);
+    if (shown.GetWidth() <= 0 || shown.GetHeight() <= 0) return false;
+    target = node->HostWindow->DrawList;
+    target->PushClipRect(shown.Min, shown.Max, false);
+    const float pad = ImGui::GetStyle().FramePadding.x;
+    *out = {rect.Min.x + pad, rect.Min.y, rect.GetWidth() - 2 * pad, rect.GetHeight()};
+    return true;
+}
+
+void im_label_end(void) {
+    target->PopClipRect();
     target = ImGui::GetBackgroundDrawList();
 }
 

@@ -9,6 +9,8 @@ const Allocator = std.mem.Allocator;
 const Pane = @import("pane.zig").Pane;
 const Composer = @import("composer.zig").Composer;
 const CopyMode = @import("copy_mode.zig").CopyMode;
+const schemes = @import("schemes.zig");
+const rules = @import("rules.zig");
 
 pub const Direction = enum(c_int) { left, right, up, down };
 
@@ -42,6 +44,15 @@ pub const Tab = struct {
     copy_buttons: CopyButtons = .{},
     /// 開く場所。画面に出したら null に戻す
     place: ?Place = null,
+    /// このタブだけに選んだ配色。保存しない
+    scheme: ?schemes.Name = null,
+    // ---- 今の見た目。App.updateColors が決める ----
+    colors: ?schemes.Scheme = null,
+    /// 全体の設定とは別の配色を使っている
+    own_colors: bool = false,
+    /// タブ名の前に出す印
+    mark_buf: [rules.max_mark_bytes]u8 = undefined,
+    mark_len: usize = 0,
     // ---- 最後に描いたときの様子 ----
     area: Area = .{},
     /// 枠の中で一番手前にあるか
@@ -88,6 +99,22 @@ pub const Tab = struct {
     pub fn endCopy(self: *Tab) void {
         if (self.copy) |*c| c.deinit(self.pane);
         self.copy = null;
+    }
+
+    pub fn mark(self: *const Tab) []const u8 {
+        return self.mark_buf[0..self.mark_len];
+    }
+
+    /// 変わったら true
+    pub fn setLook(self: *Tab, colors: schemes.Scheme, own: bool, text: []const u8) bool {
+        const same_colors = if (self.colors) |old| std.meta.eql(old, colors) else false;
+        if (same_colors and self.own_colors == own and std.mem.eql(u8, self.mark(), text)) return false;
+        if (!same_colors) self.pane.vt.setDefaultColors(colors.foreground, colors.background, colors.ansi);
+        self.colors = colors;
+        self.own_colors = own;
+        @memcpy(self.mark_buf[0..text.len], text);
+        self.mark_len = text.len;
+        return true;
     }
 
     pub fn title(self: *const Tab) []const u8 {

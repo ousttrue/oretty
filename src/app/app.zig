@@ -1209,7 +1209,8 @@ pub const App = struct {
             .line = color(its.ansi[4]),
         } else null, &state);
         defer im.im_tab_end();
-        tab.area = .{ .x = state.x, .y = state.y, .width = state.width, .height = state.height };
+        const header = self.headerHeight(state.height);
+        tab.area = .{ .x = state.x, .y = state.y + header, .width = state.width, .height = state.height - header };
         tab.visible = state.visible;
         tab.dock = state.dock;
         tab.order = state.order;
@@ -1225,6 +1226,7 @@ pub const App = struct {
         const reverse = pane.vt.modes().reverse;
         const colors: grid_view.Colors = .init(pane.vt.palette(), &its);
         im.im_rect(tab.area.x, tab.area.y, tab.area.x + tab.area.width, tab.area.y + tab.area.height, color(if (reverse) colors.foreground else colors.background));
+        if (header > 0) self.drawHeader(tab, &its, header);
         const pos = pane.vt.cursor();
         const input = tab.input();
         const base = pane.skk.root.view();
@@ -1305,6 +1307,33 @@ pub const App = struct {
         return state;
     }
 
+    /// ペインの一番上に出す題名の行の高さ。低いペインでは、シェルの行を残すために出さない
+    fn headerHeight(self: *const App, height: f32) f32 {
+        const ch = self.fonts.cell_height;
+        return if (height < 4 * ch) 0 else ch;
+    }
+
+    /// タブ名の帯では切れてしまう長い題名を、ペインの幅いっぱいに出す
+    fn drawHeader(self: *App, tab: *const Tab, colors: *const schemes.Scheme, height: f32) void {
+        const a = tab.area;
+        const x1 = a.x + a.width;
+        const back = if (tab == self.tabs.focused) colors.selection else mix(colors.background, colors.foreground);
+        im.im_rect(a.x, a.y - height, x1, a.y, color(back));
+        var numbered: [32]u8 = undefined;
+        self.fonts.drawTextCut(shownTitle(tab, &numbered), a.x + self.margin.left, a.y - height, x1 - self.margin.right, color(colors.foreground));
+    }
+
+    /// キーを受けないペインの題名の背景。中身と見分けられるくらいに、文字の色を少し混ぜる
+    fn mix(back: grid_view.Rgb, front: grid_view.Rgb) grid_view.Rgb {
+        var out = back;
+        for (&out, front) |*b, f| b.* = @intCast((@as(u16, b.*) * 7 + f) / 8);
+        return out;
+    }
+
+    fn shownTitle(tab: *const Tab, buf: *[32]u8) []const u8 {
+        return if (tab.title().len > 0) tab.title() else std.fmt.bufPrint(buf, "シェル {d}", .{tab.id}) catch unreachable;
+    }
+
     /// ImGui のタブ名は白黒でしか出ないので、空けておいた所に自分で描く
     fn drawMark(self: *App, tab: *const Tab) void {
         var area: im.Area = .{};
@@ -1326,7 +1355,7 @@ pub const App = struct {
     /// ImGui は `##` から後ろを隠し、`###` から後ろで見分ける
     fn tabName(tab: *const Tab, buf: *[Pane.max_title + 40]u8) [:0]const u8 {
         var numbered: [32]u8 = undefined;
-        const title = if (tab.title().len > 0) tab.title() else std.fmt.bufPrint(&numbered, "シェル {d}", .{tab.id}) catch unreachable;
+        const title = shownTitle(tab, &numbered);
         // 印は後から描く
         var n: usize = if (tab.mark().len > 0) rules_mod.max_mark_cells + 1 else 0;
         @memset(buf[0..n], ' ');

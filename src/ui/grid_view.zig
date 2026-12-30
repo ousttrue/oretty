@@ -313,6 +313,28 @@ pub const Fonts = struct {
         }
     }
 
+    /// 1行の文字列。右の端 limit までに入らなければ、終わりを「…」にする
+    pub fn drawTextCut(self: *Fonts, text: []const u8, x: f32, y: f32, limit: f32, color: u32) void {
+        const view = std.unicode.Utf8View.init(text) catch return;
+        var it = view.iterator();
+        var right = x;
+        var cut: usize = 0; // 「…」を後ろに置ける所
+        var cut_right = x;
+        while (it.nextCodepoint()) |c| {
+            right += @as(f32, @floatFromInt(width_of(c))) * self.cell_width;
+            if (right > limit) {
+                self.drawText(text[0..cut], x, y, limit, color);
+                if (cut_right + self.cell_width <= limit) self.draw('…', cut_right, y, 1, color, .{});
+                return;
+            }
+            if (right + self.cell_width <= limit) {
+                cut = it.i;
+                cut_right = right;
+            }
+        }
+        self.drawText(text, x, y, limit, color);
+    }
+
     /// 1行の文字列。右の端 limit を越えたら切る
     pub fn drawText(self: *Fonts, text: []const u8, x: f32, y: f32, limit: f32, color: u32) void {
         const view = std.unicode.Utf8View.init(text) catch return;

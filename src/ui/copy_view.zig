@@ -53,10 +53,11 @@ pub fn draw(fonts: *Fonts, pane: *const Pane, copy: *const CopyMode, area: Area,
             .no_output => "  出力がありません",
         },
     }) catch kind;
+    const hints_label = " キー ";
     const copy_label = " コピー ";
     const cancel_label = " やめる ";
     const gap = 2;
-    const buttons = widthOf(fonts, copy_label) + widthOf(fonts, cancel_label) + 2 * gap;
+    const buttons = widthOf(fonts, hints_label) + widthOf(fonts, copy_label) + widthOf(fonts, cancel_label) + 3 * gap;
     const right = x1 - barWidth(fonts);
     // 狭ければ、種類だけにする
     if (widthOf(fonts, text) + buttons > right - x0) text = kind;
@@ -75,6 +76,8 @@ pub fn draw(fonts: *Fonts, pane: *const Pane, copy: *const CopyMode, area: Area,
     fonts.drawText(text, x, top + border, x1, badge_text);
     var out: CopyButtons = .{ .kind = .{ .x = x, .y = top, .width = widthOf(fonts, text), .height = height } };
     x += widthOf(fonts, text);
+    out.hints = drawButton(fonts, hints_label, x, top, x1);
+    x += widthOf(fonts, hints_label) + gap;
     out.copy = drawButton(fonts, copy_label, x, top, x1);
     x += widthOf(fonts, copy_label) + gap;
     out.cancel = drawButton(fonts, cancel_label, x, top, x1);

@@ -189,6 +189,7 @@
 "]" = "copy_mode.next_prompt"
 "O" = "copy_mode.select_output"
 "u" = "copy_mode.open_url"
+"i" = "copy_mode.toggle_hints"
 "escape" = "copy_mode.cancel"
 "ctrl+[" = "copy_mode.cancel"
 "ctrl+g" = "copy_mode.cancel"

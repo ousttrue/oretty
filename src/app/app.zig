@@ -160,6 +160,8 @@ pub const App = struct {
     /// アプリが描き直しを始めた時刻。描き直していなければ null
     held_from: ?f64 = null,
     wheel_rest: f64 = 0,
+    /// コピーモードのキーの一覧を出す。すべてのタブに効き、保存しない
+    copy_hints: bool = true,
     /// 最後に届いた位置
     mouse: [2]f64 = .{ 0, 0 },
     /// 押したままのボタンを受けているタブ
@@ -1437,7 +1439,7 @@ pub const App = struct {
         if (copying) |c| {
             tab.copy_buttons = copy_view.draw(&self.fonts, pane, c, tab.area, row);
             // 検索の欄に打っている間は、このキーは効かない
-            if (c.field == null) copy_view.drawHints(&self.fonts, pane, &self.config.keymap, tab.area, tab.copy_buttons, row);
+            if (c.field == null and self.copy_hints) copy_view.drawHints(&self.fonts, pane, &self.config.keymap, tab.area, tab.copy_buttons, row);
         }
         if (self.scrollbarOf(tab)) |bar| copy_view.drawScrollbar(bar, copying != null);
         if (pointed) |p| {
@@ -1694,6 +1696,7 @@ pub const App = struct {
                 if (self.settings) |*s| s.active = false;
                 self.dirty = true;
             },
+            .@"copy_mode.toggle_hints" => self.toggleHints(),
             .@"tab.close" => self.closeTab(tab),
             .@"tab.next" => self.focusTab(self.tabs.beside(tab, .next)),
             .@"tab.previous" => self.focusTab(self.tabs.beside(tab, .previous)),
@@ -1733,6 +1736,11 @@ pub const App = struct {
                 self.dirty = true;
             },
         }
+    }
+
+    fn toggleHints(self: *App) void {
+        self.copy_hints = !self.copy_hints;
+        self.dirty = true;
     }
 
     /// 選んだものをクリップボードに入れて、コピーモードを出る
@@ -1899,6 +1907,7 @@ pub const App = struct {
             const x, const y = self.mousePixel();
             const buttons = tab.copy_buttons;
             if (buttons.kind.contains(x, y)) return c.cycle(pane);
+            if (buttons.hints.contains(x, y)) return self.toggleHints();
             if (buttons.copy.contains(x, y)) return self.finishCopy(tab);
             if (buttons.cancel.contains(x, y)) return tab.endCopy();
         };

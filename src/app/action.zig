@@ -98,6 +98,7 @@ pub const Action = enum {
     @"copy_mode.next_prompt",
     @"copy_mode.select_output",
     @"copy_mode.open_url",
+    @"copy_mode.toggle_hints",
 
     @"app.update",
     @"app.init",
@@ -231,6 +232,7 @@ pub const Action = enum {
             .@"copy_mode.next_prompt" => "次のプロンプトへ",
             .@"copy_mode.select_output" => "直前のコマンドの出力を選ぶ",
             .@"copy_mode.open_url" => "カーソルの所の URL を開く",
+            .@"copy_mode.toggle_hints" => "キーの一覧を出す、隠す",
             .@"app.update" => "最新のビルドに更新する（2回目で開き直す）",
             .@"app.init" => "初期設定をする（設定ファイル、辞書など）",
             .@"colors.choose" => "配色を選ぶ。端末に反映しながら試せる",

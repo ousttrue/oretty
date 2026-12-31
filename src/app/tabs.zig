@@ -27,6 +27,7 @@ pub const Area = struct {
 
 pub const CopyButtons = struct {
     kind: Area = .{},
+    hints: Area = .{},
     copy: Area = .{},
     cancel: Area = .{},
 };

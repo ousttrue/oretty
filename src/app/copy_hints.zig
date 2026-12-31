@@ -14,6 +14,7 @@ const hints = [_]Hint{
     .{ .label = "矩形選択", .actions = &.{.@"copy_mode.select_block"} },
     .{ .label = "コピー", .actions = &.{.@"copy_mode.copy"} },
     .{ .label = "出る", .actions = &.{.@"copy_mode.close"} },
+    .{ .label = "一覧を隠す", .actions = &.{.@"copy_mode.toggle_hints"} },
     .{ .label = "移動", .actions = &.{ .@"copy_mode.left", .@"copy_mode.down", .@"copy_mode.up", .@"copy_mode.right" } },
     .{ .label = "検索", .actions = &.{ .@"copy_mode.search_backward", .@"copy_mode.search_forward" } },
     .{ .label = "次/逆", .actions = &.{ .@"copy_mode.search_next", .@"copy_mode.search_previous" } },
@@ -134,7 +135,7 @@ test Layout {
     try testing.expect(all.complete);
     try testing.expectEqual(hints.len - 1, all.len); // URL は外した
     try testing.expectEqualStrings("space", all.items[0].keys());
-    try testing.expectEqualStrings("left jkl", all.items[5].keys());
+    try testing.expectEqualStrings("left jkl", all.items[6].keys());
 
     // 狭ければ省き、行からはみ出さず、重ならない
     for (0..120) |width| {

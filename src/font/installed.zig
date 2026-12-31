@@ -1,36 +1,50 @@
-//! 導入済みのフォントから、端末の文字に使えるもの（等幅）の名前を並べる。
+//! 導入済みのフォントから、端末の文字に使えるものの名前を並べる。
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const locate = if (@import("builtin").os.tag == .windows) @import("locate_windows.zig") else @import("locate_linux.zig");
 const int = @import("font_file.zig").int;
 
+pub const Names = struct {
+    /// 等幅のもの
+    monospaced: []const []const u8 = &.{},
+    /// 補うのに使えるもの。等幅のものと、日本語、中国語、韓国語の文字があるもの。
+    /// 補う字形はセルに合わせて縮め、中央に置くので、等幅でなくてよい
+    fallback: []const []const u8 = &.{},
+};
+
+const Kind = struct { monospaced: bool, cjk: bool };
+
 /// 名前の順。結果は arena に置く
-pub fn monospaced(arena: Allocator, io: std.Io, env: *const std.process.Environ.Map) Allocator.Error![]const []const u8 {
+pub fn list(arena: Allocator, io: std.Io, env: *const std.process.Environ.Map) Allocator.Error!Names {
     var seen: std.StringHashMapUnmanaged(void) = .empty;
-    var out: std.ArrayList([]const u8) = .empty;
+    var mono: std.ArrayList([]const u8) = .empty;
+    var fallback: std.ArrayList([]const u8) = .empty;
     var scratch: std.heap.ArenaAllocator = .init(arena);
     defer scratch.deinit();
     for (try locate.all(arena, env)) |font| {
         // 太さ違いは同じ名前で並ぶ。1つだけ調べる
         if ((try seen.getOrPut(arena, font.name)).found_existing) continue;
         _ = scratch.reset(.retain_capacity);
-        if (isMonospaced(scratch.allocator(), io, font.path, font.index)) try out.append(arena, font.name);
+        const kind = kindOf(scratch.allocator(), io, font.path, font.index) orelse continue;
+        if (kind.monospaced) try mono.append(arena, font.name);
+        if (kind.monospaced or kind.cjk) try fallback.append(arena, font.name);
     }
-    std.mem.sort([]const u8, out.items, {}, struct {
+    for ([_][][]const u8{ mono.items, fallback.items }) |names| std.mem.sort([]const u8, names, {}, struct {
         fn lessThan(_: void, a: []const u8, b: []const u8) bool {
             return std.ascii.lessThanIgnoreCase(a, b);
         }
     }.lessThan);
-    return out.items;
+    return .{ .monospaced = mono.items, .fallback = fallback.items };
 }
 
+/// 読めなければ null。
 /// 「等幅」の印は、全角のあるフォントでは付いていないことがあるので、字の幅を比べる。
 /// 何十 MB もあるファイルが多いので、要る所だけを読む
-fn isMonospaced(arena: Allocator, io: std.Io, path: []const u8, index: u32) bool {
-    const file = std.Io.Dir.cwd().openFile(io, path, .{}) catch return false;
+fn kindOf(arena: Allocator, io: std.Io, path: []const u8, index: u32) ?Kind {
+    const file = std.Io.Dir.cwd().openFile(io, path, .{}) catch return null;
     defer file.close(io);
-    return same(.{ .arena = arena, .io = io, .file = file }, index) orelse false;
+    return read(.{ .arena = arena, .io = io, .file = file }, index);
 }
 
 const Source = struct {
@@ -55,8 +69,7 @@ const Source = struct {
     }
 };
 
-/// 読めなければ null
-fn same(source: Source, index: u32) ?bool {
+fn read(source: Source, index: u32) ?Kind {
     const start = source.read(0, 12) orelse return null;
     const base: u64 = if (std.mem.startsWith(u8, start, "ttcf"))
         int(u32, source.read(12 + 4 * @as(u64, index), 4) orelse return null, 0) orelse return null
@@ -67,9 +80,16 @@ fn same(source: Source, index: u32) ?bool {
     // 読めない形式は、選ばせない（font_file.metrics と同じ）
     if (source.table(directory, "glyf") == null and source.table(directory, "CFF ") == null) return null;
     const cmap = source.table(directory, "cmap") orelse return null;
+    const cjk = for ([_]u16{ 'あ', '一', '가' }) |char| {
+        if (glyph(cmap, char) != null) break true;
+    } else false;
     const hmtx = source.table(directory, "hmtx") orelse return null;
     const metrics = int(u16, source.table(directory, "hhea") orelse return null, 34) orelse return null;
     if (metrics == 0) return null;
+    return .{ .monospaced = sameWidth(cmap, hmtx, metrics) orelse false, .cjk = cjk };
+}
+
+fn sameWidth(cmap: []const u8, hmtx: []const u8, metrics: u16) ?bool {
     var width: ?u16 = null;
     for ("iMW.0") |char| {
         const id = glyph(cmap, char) orelse return null;
@@ -125,13 +145,34 @@ fn glyph12(cmap: []const u8, at: usize, char: u16) ?u16 {
 
 const testing = std.testing;
 
-test monospaced {
+test list {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
     var env: std.process.Environ.Map = .init(a);
-    const names = try monospaced(a, testing.io, &env);
+    const both = try list(a, testing.io, &env);
+    const names = both.monospaced;
     if (names.len == 0) return error.SkipZigTest;
+    var also: usize = 0;
+    for (both.fallback) |name| {
+        try testing.expect(locate.find(a, &env, name) != null);
+        for (names) |n| {
+            if (std.mem.eql(u8, n, name)) also += 1;
+        }
+        // 文字の足しにならないものは出さない
+        for ([_][]const u8{ "Arial", "DejaVu Sans" }) |other| try testing.expect(!std.ascii.eqlIgnoreCase(name, other));
+    }
+    try testing.expectEqual(names.len, also);
+    // 等幅ではない日本語のフォント
+    for ([_][]const u8{ "Yu Gothic UI", "Noto Sans JP" }) |japanese| {
+        for (try locate.all(a, &env)) |font| {
+            if (!std.mem.eql(u8, font.name, japanese)) continue;
+            for (both.fallback) |name| {
+                if (std.mem.eql(u8, name, japanese)) break;
+            } else return error.TestUnexpectedResult;
+            for (names) |name| try testing.expect(!std.mem.eql(u8, name, japanese));
+        }
+    }
     for (names, 0..) |name, i| {
         errdefer std.debug.print("{s}\n", .{name});
         if (i > 0) try testing.expect(!std.mem.eql(u8, names[i - 1], name));
@@ -161,6 +202,6 @@ test "壊れたファイルで落ちない" {
         const copy = try a.dupe(u8, head);
         for (0..r.uintLessThan(usize, 20)) |_| copy[r.uintLessThan(usize, if (i % 2 == 0) 400 else copy.len)] = r.int(u8);
         try tmp.dir.writeFile(testing.io, .{ .sub_path = "f", .data = copy[0..r.uintAtMost(usize, copy.len)] });
-        _ = isMonospaced(a, testing.io, path, r.uintLessThan(u32, 3));
+        _ = kindOf(a, testing.io, path, r.uintLessThan(u32, 3));
     }
 }

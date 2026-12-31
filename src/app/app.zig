@@ -698,7 +698,7 @@ pub const App = struct {
         self.settings = .init(self.gpa, &self.skk.env);
         _ = self.installed_fonts.reset(.retain_capacity);
         // 調べられなければ、名前を打って決める
-        self.settings.?.fonts = installed.monospaced(self.installed_fonts.allocator(), self.io, self.env) catch &.{};
+        self.settings.?.fonts = installed.list(self.installed_fonts.allocator(), self.io, self.env) catch .{};
         self.unsettle();
     }
 

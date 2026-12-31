@@ -4,6 +4,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const config_mod = @import("config.zig");
 const schemes = @import("schemes.zig");
+const installed = @import("../font/installed.zig");
 const Config = config_mod.Config;
 const Setting = config_mod.Setting;
 const Value = config_mod.Value;
@@ -153,7 +154,7 @@ pub const Settings = struct {
     /// 選んだ行の文字を打っている間の入力欄
     editor: ?Composer = null,
     /// 選べるフォントの名前。空なら一覧を出さず、名前を打たせる。中身は Settings より長く残しておくこと
-    fonts: []const []const u8 = &.{},
+    fonts: installed.Names = .{},
     /// フォントの一覧を出していれば、選んでいる行
     picking: ?usize = null,
     /// 配色を選ぶためだけに開いた。選び終えたら閉じる
@@ -261,7 +262,11 @@ pub const Settings = struct {
     }
 
     fn names(self: *const Settings) []const []const u8 {
-        return if (self.selected.setting == .@"colors.scheme") config_mod.choicesOf(.@"colors.scheme") else self.fonts;
+        return switch (self.selected.setting) {
+            .@"colors.scheme" => config_mod.choicesOf(.@"colors.scheme"),
+            .@"font.fallback" => self.fonts.fallback,
+            else => self.fonts.monospaced,
+        };
     }
 
     pub fn choiceCount(self: *const Settings) usize {
@@ -353,7 +358,7 @@ pub const Settings = struct {
             else => {},
         }
         const font = self.selected.setting == .@"font.family" or self.selected.setting == .@"font.fallback";
-        if (font and self.fonts.len > 0 and self.editor == null) self.startPick(config) else try self.startEdit(config);
+        if (font and self.names().len > 0 and self.editor == null) self.startPick(config) else try self.startEdit(config);
         return null;
     }
 
@@ -559,7 +564,7 @@ test "フォントを一覧から選ぶ" {
     try f.init("[font]\nfamily = \"consolas\"\nfallback = [\"a\"]");
     defer f.deinit();
     const s = &f.settings;
-    s.fonts = &.{ "B", "Consolas", "Z" };
+    s.fonts = .{ .monospaced = &.{ "B", "Consolas", "Z" }, .fallback = &.{ "B", "Consolas", "Noto Sans JP", "Z" } };
     // 今のものから始まる
     try testing.expectEqual(null, try s.edit(&f.config));
     try testing.expectEqualStrings("Consolas", s.choiceAt(s.picking.?).name);
@@ -585,7 +590,7 @@ test "フォントを一覧から選ぶ" {
     try testing.expectEqual(null, s.picking);
     _ = try s.edit(&f.config);
     s.picking = 3;
-    try Fixture.expectList(try s.edit(&f.config), &.{ "a", "Z" });
+    try Fixture.expectList(try s.edit(&f.config), &.{ "a", "Noto Sans JP" });
 }
 
 test "配色と色" {

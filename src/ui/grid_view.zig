@@ -546,10 +546,13 @@ pub fn draw(fonts: *Fonts, colors: *const Colors, grid: *const Grid, top: u64, x
     }
     images.draw(.behind_text);
     image_view.drawPlaceholders(images, grid);
+    const tint: Tint = .{ .colors = colors, .grid = grid, .selected = selected, .found = found, .images = images };
+    tint.draw(.behind_text);
     // 画像はカーソルも隠すので、重なるときは後でもう一度描く
     var covered: ?struct { cell: CursorCell, glyph: ?Glyph = null } = null;
     defer {
         images.draw(.front);
+        tint.draw(.front);
         if (covered) |c| {
             c.cell.draw();
             // 四角で塗ったときだけ、その上の文字も戻す
@@ -583,7 +586,7 @@ pub fn draw(fonts: *Fonts, colors: *const Colors, grid: *const Grid, top: u64, x
                 const cell: CursorCell = .{ .x0 = x0, .y0 = y0, .x1 = x0 + cells * cw, .y1 = y0 + ch, .color = c, .shape = if (cur.focused) cur.shape else null };
                 cell.draw();
                 if (cell.filled()) color = if (reverse) colors.foreground else colors.background;
-                if (images.covers(row, col, view.width)) covered = .{ .cell = cell };
+                if (images.covers(.front, row, col, view.width)) covered = .{ .cell = cell };
             };
             var pen = view.pen;
             const linked = if (hover) |h| h.link != 0 and pen.link == h.link else false;
@@ -623,6 +626,52 @@ pub fn draw(fonts: *Fonts, colors: *const Colors, grid: *const Grid, top: u64, x
         }
     }
 }
+
+/// 画像に隠れた選択と検索の色を、画像が透けて見えるように重ねる
+const Tint = struct {
+    colors: *const Colors,
+    grid: *const Grid,
+    selected: ?selection.Range,
+    found: []const selection.Range,
+    images: ImageView,
+
+    const alpha = 0x99000000;
+
+    fn draw(self: Tint, band: image_view.Band) void {
+        if (self.images.layer.placements.items.len == 0 and self.images.layer.virtuals.items.len == 0) return;
+        for (self.found) |r| self.range(band, r, self.colors.search);
+        if (self.selected) |r| self.range(band, r, self.colors.selection);
+    }
+
+    fn range(self: Tint, band: image_view.Band, r: selection.Range, rgb: Rgb) void {
+        for (0..self.grid.size.rows) |row| {
+            const line = self.grid.line(self.images.top + row) orelse continue;
+            const c = selection.columns(self.grid, r, self.images.top + row) orelse continue;
+            var start: usize = c.from;
+            while (start < c.to) {
+                const on = self.over(band, line, row, start);
+                var end = start + 1;
+                while (end < c.to and self.over(band, line, row, end) == on) end += 1;
+                if (on) {
+                    const y = self.images.y + @as(f32, @floatFromInt(row)) * self.images.cell_height;
+                    im.im_rect(
+                        self.images.x + @as(f32, @floatFromInt(start)) * self.images.cell_width,
+                        y,
+                        self.images.x + @as(f32, @floatFromInt(end)) * self.images.cell_width,
+                        y + self.images.cell_height,
+                        pack(rgb) & 0x00FFFFFF | alpha,
+                    );
+                }
+                start = end;
+            }
+        }
+    }
+
+    fn over(self: Tint, band: image_view.Band, line: anytype, row: usize, col: usize) bool {
+        if (band == .behind_text and line.get(col).char == core.image_placeholder) return true;
+        return self.images.covers(band, row, col, 1);
+    }
+};
 
 const Glyph = struct {
     char: u21,

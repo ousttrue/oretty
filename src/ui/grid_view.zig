@@ -546,7 +546,16 @@ pub fn draw(fonts: *Fonts, colors: *const Colors, grid: *const Grid, top: u64, x
     }
     images.draw(.behind_text);
     image_view.drawPlaceholders(images, grid);
-    defer images.draw(.front);
+    // 画像はカーソルも隠すので、重なるときは後でもう一度描く
+    var covered: ?struct { cell: CursorCell, glyph: ?Glyph = null } = null;
+    defer {
+        images.draw(.front);
+        if (covered) |c| {
+            c.cell.draw();
+            // 四角で塗ったときだけ、その上の文字も戻す
+            if (c.glyph) |g| if (c.cell.filled()) g.draw(fonts);
+        }
+    }
     for (0..grid.size.rows) |row| {
         const number = top + row;
         const line = grid.line(number) orelse continue;
@@ -571,20 +580,10 @@ pub fn draw(fonts: *Fonts, colors: *const Colors, grid: *const Grid, top: u64, x
             }
             if (cursor) |cur| if (cur.line == number and (cur.col == col or cur.col + 1 == col + view.width)) {
                 const c = pack(cur.color orelse if (reverse) colors.background else colors.foreground);
-                const x1 = x0 + cells * cw;
-                if (!cur.focused) {
-                    im.im_rect(x0, y0, x1, y0 + 1, c);
-                    im.im_rect(x0, y0 + ch - 1, x1, y0 + ch, c);
-                    im.im_rect(x0, y0, x0 + 1, y0 + ch, c);
-                    im.im_rect(x1 - 1, y0, x1, y0 + ch, c);
-                } else switch (cur.shape) {
-                    .block => {
-                        im.im_rect(x0, y0, x1, y0 + ch, c);
-                        color = if (reverse) colors.foreground else colors.background;
-                    },
-                    .underline => im.im_rect(x0, y0 + ch - 2, x1, y0 + ch, c),
-                    .bar => im.im_rect(x0, y0, x0 + 2, y0 + ch, c),
-                }
+                const cell: CursorCell = .{ .x0 = x0, .y0 = y0, .x1 = x0 + cells * cw, .y1 = y0 + ch, .color = c, .shape = if (cur.focused) cur.shape else null };
+                cell.draw();
+                if (cell.filled()) color = if (reverse) colors.foreground else colors.background;
+                if (images.covers(row, col, view.width)) covered = .{ .cell = cell };
             };
             var pen = view.pen;
             const linked = if (hover) |h| h.link != 0 and pen.link == h.link else false;
@@ -608,11 +607,64 @@ pub fn draw(fonts: *Fonts, colors: *const Colors, grid: *const Grid, top: u64, x
                 char = kana;
                 rest = rest[1..];
             };
-            fonts.draw(char, x0, y0, cells, pack(color), .{ .bold = view.pen.bold, .italic = view.pen.italic, .faint = view.pen.faint, .look = .of(view.rest), .widen = widen });
-            for (rest) |c| if (drawsOver(c) and fonts.has(c)) fonts.draw(c, x0, y0, cells, pack(color), .{ .bold = view.pen.bold, .italic = view.pen.italic, .look = .text });
+            const glyph: Glyph = .{
+                .char = char,
+                .rest = rest,
+                .x = x0,
+                .y = y0,
+                .cells = cells,
+                .color = pack(color),
+                .style = .{ .bold = view.pen.bold, .italic = view.pen.italic, .faint = view.pen.faint, .look = .of(view.rest), .widen = widen },
+            };
+            glyph.draw(fonts);
+            if (cursor) |cur| if (cur.line == number and (cur.col == col or cur.col + 1 == col + view.width)) {
+                if (covered) |*c| c.glyph = glyph;
+            };
         }
     }
 }
+
+const Glyph = struct {
+    char: u21,
+    rest: []const u21,
+    x: f32,
+    y: f32,
+    cells: f32,
+    color: u32,
+    style: Fonts.Style,
+
+    fn draw(self: Glyph, fonts: *Fonts) void {
+        fonts.draw(self.char, self.x, self.y, self.cells, self.color, self.style);
+        for (self.rest) |c| if (drawsOver(c) and fonts.has(c)) fonts.draw(c, self.x, self.y, self.cells, self.color, .{ .bold = self.style.bold, .italic = self.style.italic, .look = .text });
+    }
+};
+
+const CursorCell = struct {
+    x0: f32,
+    y0: f32,
+    x1: f32,
+    y1: f32,
+    color: u32,
+    /// null は、キーを受けていないときの枠だけの形
+    shape: ?core.CursorShape,
+
+    fn filled(self: CursorCell) bool {
+        return if (self.shape) |s| s == .block else false;
+    }
+
+    fn draw(self: CursorCell) void {
+        if (self.shape) |s| switch (s) {
+            .block => im.im_rect(self.x0, self.y0, self.x1, self.y1, self.color),
+            .underline => im.im_rect(self.x0, self.y1 - 2, self.x1, self.y1, self.color),
+            .bar => im.im_rect(self.x0, self.y0, self.x0 + 2, self.y1, self.color),
+        } else {
+            im.im_rect(self.x0, self.y0, self.x1, self.y0 + 1, self.color);
+            im.im_rect(self.x0, self.y1 - 1, self.x1, self.y1, self.color);
+            im.im_rect(self.x0, self.y0, self.x0 + 1, self.y1, self.color);
+            im.im_rect(self.x1 - 1, self.y0, self.x1, self.y1, self.color);
+        }
+    }
+};
 
 fn drawDecoration(fonts: *const Fonts, colors: *const Colors, pen: core.Pen, x: f32, y: f32, w: f32, fg: Rgb) void {
     const line = struct {

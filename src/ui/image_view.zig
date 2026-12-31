@@ -36,6 +36,18 @@ pub const ImageView = struct {
     cell_width: f32,
     cell_height: f32,
 
+    /// 文字の手前の画像が、このセルに重なっている
+    pub fn covers(self: ImageView, row: usize, col: usize, width: usize) bool {
+        const x: f32 = @floatFromInt(col);
+        const y: f32 = @floatFromInt(row);
+        for (self.layer.placements.items) |p| {
+            if (Band.of(p.z) != .front) continue;
+            const q = image_layer.quad(p, self.top, self.size) orelse continue;
+            if (q.x0 < x + @as(f32, @floatFromInt(width)) and q.x1 > x and q.y0 < y + 1 and q.y1 > y) return true;
+        }
+        return false;
+    }
+
     pub fn draw(self: ImageView, band: Band) void {
         for (self.layer.placements.items) |p| {
             if (Band.of(p.z) != band) continue;

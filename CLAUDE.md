@@ -93,7 +93,7 @@ src/
   vt/                 core.zig（境界）, parser.zig, state.zig, width.zig, width_table.zig（生成物）, splitter.zig, palette.zig（色）, grid.zig,
                       line.zig（1行分のセル）, links.zig（リンクの行き先）, reflow.zig（幅に合わせた並べ直し）, key_encoder.zig, mouse_encoder.zig
   font/               font_file.zig（寸法の読み取り）, color_glyphs.zig（絵文字の色と重ね順）, bitmap_glyphs.zig（絵文字の絵）, glyph_names.zig（字形の名前）, locate_linux.zig, locate_windows.zig,
-                      installed.zig（選べるフォントの一覧）
+                      installed.zig（選べるフォントの一覧）, variable.zig（可変フォントを標準の太さにする）
   gfx/                images.zig（ペイン1つ分の画像。文字との順序をそろえる）, kitty.zig（命令の解釈）, png.zig,
                       image_layer.zig（置き場所と追従）, placeholder.zig（文字を目印にした画像）
   skk/                engine.zig, romaji.zig, kana.zig, number.zig（数値変換）, date.zig（日付の候補）,
@@ -293,7 +293,9 @@ ConPTY も自分の画面を並べ直すので、**同じ結果にしないと�
   - 絵を PNG で持つ形式（CBDT。Ubuntu の Noto Color Emoji）。`bitmap_glyphs.zig` が読んで縮める。輪郭がないので、白黒では出せない。
   全角の絵文字だけを色付きにする。`❤` のような半角の記号は文字の色で出し、U+FE0F が付けば色付きにする。U+FE0E が付くか `font.color_emoji = false` なら白黒で出し、白黒の字形がなければ色付きにする。タブ名は白黒。
 - 1文字ずつ描くので、ZWJ でつないだ絵文字（家族など）と国旗は部品が並び、肌の色は別の四角になる。`1️⃣` などの囲みは描かない。幅も部品の合計なので、位置はずれない。
-- **リスク**: ImGui 標準の stb_truetype は、可変フォントの太さ指定と CFF2 形式を扱えない。可変版の Noto Sans CJK が該当しうる。読めなければ次の候補へ進み、ログに出す。困るようなら FreeType を監査して採用する。
+- **可変フォント**: ImGui 標準の stb_truetype は太さを指定できず、ファイルの既定の太さで描く。Noto Sans JP は既定が一番細い 100 なので、読んだときに標準の太さ（400）の輪郭へ作り替える（`variable.zig`）。
+  既定が 400 のもの（Cascadia Mono など）はそのまま使う。作り替えは起動時に全字形で行い、Noto Sans JP で約0.12秒（`ReleaseSafe`）。
+- **リスク**: CFF2 形式は読めない。可変版の Noto Sans CJK が該当する。読めなければ次の候補へ進み、知らせる。困るようなら FreeType を監査して採用する。
 
 ## 7. SKK
 

@@ -40,6 +40,7 @@ const CopyMode = @import("copy_mode.zig").CopyMode;
 const image_view = @import("../ui/image_view.zig");
 const settings_mod = @import("settings.zig");
 const installed = @import("../font/installed.zig");
+const variable = @import("../font/variable.zig");
 const update = @import("update.zig");
 const Settings = settings_mod.Settings;
 const palette_mod = @import("palette.zig");
@@ -353,6 +354,11 @@ pub const App = struct {
         for (fonts.sources.items) |s| if (std.mem.eql(u8, s, added)) return true;
         fonts.sources.append(self.gpa, added) catch return false;
         const data = std.Io.Dir.cwd().readFileAlloc(self.io, found.path, a, .limited(128 * 1024 * 1024)) catch return false;
+        // 既定が細い可変フォントは、標準の太さにする
+        if (variable.regular(a, data, found.index) catch null) |made| {
+            fonts.add(made, 0, (font_file.metrics(made, 0) orelse return false).height_per_em) catch return false;
+            return true;
+        }
         const m = font_file.metrics(data, found.index) orelse
             // 輪郭がなくても、絵があれば絵文字に使える
             return fonts.addColor(data, found.index, bitmap_glyphs.heightPerEm(data, found.index) orelse return false);

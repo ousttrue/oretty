@@ -8,7 +8,7 @@ pub const Metrics = struct {
 };
 
 /// 読めない形式なら null。TrueType の輪郭を持つものだけを受け付ける
-/// （ImGui の読み取り部は CFF2 と、可変フォントの太さ指定を扱えない）
+/// （ImGui の読み取り部は CFF2 を扱えない。可変フォントは variable.zig が作り替える）
 pub fn metrics(data: []const u8, index: u32) ?Metrics {
     const base = start(data, index) orelse return null;
     const count = int(u16, data, base + 4) orelse return null;

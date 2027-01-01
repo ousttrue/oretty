@@ -702,6 +702,7 @@ pub const State = struct {
             },
             2004 => m.bracketed_paste = on,
             2026 => m.synchronized = on,
+            9001 => m.win32_keys = on,
             else => {},
         }
     }
@@ -758,6 +759,7 @@ pub const State = struct {
             47, 1047, 1049 => m.alt_screen,
             2004 => m.bracketed_paste,
             2026 => m.synchronized,
+            9001 => m.win32_keys,
             else => null,
         };
     }

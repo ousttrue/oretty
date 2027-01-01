@@ -4,6 +4,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const pty = @import("pty.zig");
 const core = @import("../vt/core.zig");
+const key_encoder = @import("../vt/key_encoder.zig");
 const Grid = @import("../vt/grid.zig").Grid;
 const Splitter = @import("../vt/splitter.zig").Splitter;
 const testing = std.testing;
@@ -151,6 +152,19 @@ test "入力" {
     // 終わった後に書いても落ちない
     s.pty.write("x") catch {};
     s.pty.resize(.{ .cols = 10, .rows = 5 });
+}
+
+test "Ctrl+H が、Ctrl+Backspace と区別されて届く" {
+    if (!windows) return error.SkipZigTest;
+    const s = try Shell.start("powershell.exe -NoProfile -Command \"[string][char]27 + 'cready'; 1..2 | % { $k = [Console]::ReadKey($true); 'got ' + $k.Modifiers + '+' + $k.Key }\"", null);
+    defer s.destroy();
+    // 端末を初期化しても、ConPTY が頼み直すので使える
+    try s.waitFor("ready");
+    var buf: [key_encoder.max_len]u8 = undefined;
+    try s.pty.write(key_encoder.encode(try .parse("ctrl+h"), s.vt.modes(), &buf));
+    try s.waitFor("got Control+H");
+    try s.pty.write(key_encoder.encode(try .parse("ctrl+backspace"), s.vt.modes(), &buf));
+    try s.waitFor("got Control+Backspace");
 }
 
 test "大きさ" {

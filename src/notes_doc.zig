@@ -118,6 +118,7 @@ pub const modes = [_]Mode{
     .{ 1049, "カーソルを保存して代替画面へ。戻るとカーソルも戻る" },
     .{ 2004, "貼り付けを印で囲む（括弧付き貼り付け）" },
     .{ 2026, "描き直しの途中は、画面に出さない。終わりが来なくても、0.1 秒で出す" },
+    .{ 9001, "Windows の ConPTY が使う。<kbd>Ctrl+H</kbd> だけを Win32 の形式で送り、<kbd>Ctrl+Backspace</kbd> と区別する" },
 };
 
 pub const modes_text =

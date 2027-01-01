@@ -154,6 +154,8 @@ pub const Modes = struct {
     alt_screen: bool = false,
     /// Kitty キーボードの「あいまいさをなくす」形式で送る
     kitty_keys: bool = false,
+    /// ConPTY が頼んでくる Win32 の形式（モード 9001）を受け付ける。使うのは、従来の形式では区別できないキーだけ
+    win32_keys: bool = false,
     reverse: bool = false,
     cursor_visible: bool = true,
     cursor_blink: bool = true,

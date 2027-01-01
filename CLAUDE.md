@@ -425,6 +425,7 @@ pub fn view(self: *const SkkEngine) SkkView; // モード、未確定文字列�
 - **Kitty キーボード**: アプリが頼めば、あいまいさをなくす形式（フラグ1）で送る。`Ctrl+I` と `Tab`、`Shift+Enter` と `Enter` などを区別できる。
   設定は通常画面と代替画面で別々に、16段まで重ねる。ほかのフラグは落とし、問い合わせには使えるものだけを答える。
   離したときの通知（フラグ2）などは、SKK がキーを使う作りと合わないので対応しない。ConPTY は、命令も返事もキーもそのまま通す（OS 標準、同梱とも実機で確認）。
+- **Ctrl+H**: ConPTY は `0x08` を Ctrl+Backspace と読むので、そのまま送ると PowerShell で単語ごと消える。ConPTY がモード 9001 で頼んでいる間は、Ctrl+H だけを Win32 の形式（`CSI … _`）で送る。WSL の中などには `0x08` として届く。Kitty の形式が有効なら、そちらを優先する。
 - OS の IME を無効にする。
   - Windows: `ImmAssociateContext(hwnd, NULL)`。ImGui 標準の IME 処理（`Platform_SetImeDataFn`）も外す
   - Wayland: GLFW 3.5.1 は text-input プロトコルを使わないので、何もしない

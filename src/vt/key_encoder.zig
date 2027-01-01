@@ -7,7 +7,7 @@ const keymap = @import("../app/keymap.zig");
 const Chord = keymap.Chord;
 const Modes = @import("core.zig").Modes;
 
-pub const max_len = 16;
+pub const max_len = 40;
 
 /// 送るものがなければ空
 pub fn encode(chord: Chord, modes: Modes, buf: *[max_len]u8) []const u8 {
@@ -16,6 +16,10 @@ pub fn encode(chord: Chord, modes: Modes, buf: *[max_len]u8) []const u8 {
     if (modes.kitty_keys) {
         if (writeKitty(chord, &w) catch unreachable) return w.buffered();
     } else if (chord.mods.super) return "";
+    if (modes.win32_keys and chord.mods.ctrl and std.meta.eql(chord.key, .{ .char = 'h' })) {
+        writeWin32CtrlH(chord.mods, &w) catch unreachable;
+        return w.buffered();
+    }
     write(chord, modes, &w) catch unreachable;
     return w.buffered();
 }
@@ -76,6 +80,13 @@ fn write(chord: Chord, modes: Modes, w: *std.Io.Writer) !void {
             try tilde(w, codes[n - 4], m);
         },
     }
+}
+
+/// ConPTY は 0x08 を Ctrl+Backspace と読むので、シェルでは単語ごと消えてしまう。
+/// 仮想キー、スキャンコード、文字、押したか、修飾、回数の順に並べ、押したときと離したときを送る
+fn writeWin32CtrlH(mods: keymap.Mods, w: *std.Io.Writer) !void {
+    const state = 0x08 + 0x02 * @as(u8, @intFromBool(mods.alt)) + 0x10 * @as(u8, @intFromBool(mods.shift));
+    for ([_]u8{ 1, 0 }) |down| try w.print("\x1b[72;35;8;{d};{d};1_", .{ down, state });
 }
 
 /// 従来の形式のままでよいキーなら false。
@@ -229,6 +240,17 @@ test encode {
     try testing.expectEqualStrings("\x1bOA", encode(try .parse("up"), .{ .app_cursor = true }, &buf));
     try testing.expectEqualStrings("\x1b[1;2A", encode(try .parse("shift+up"), .{ .app_cursor = true }, &buf));
     try testing.expectEqualStrings("\r\n", encode(try .parse("enter"), .{ .newline = true }, &buf));
+}
+
+test "ConPTY には、Ctrl+H を Ctrl+Backspace と区別して送る" {
+    var buf: [max_len]u8 = undefined;
+    const win32: Modes = .{ .win32_keys = true };
+    try testing.expectEqualStrings("\x08", encode(try .parse("ctrl+h"), .{}, &buf));
+    try testing.expectEqualStrings("\x1b[72;35;8;1;8;1_\x1b[72;35;8;0;8;1_", encode(try .parse("ctrl+h"), win32, &buf));
+    try testing.expectEqualStrings("\x1b[72;35;8;1;26;1_\x1b[72;35;8;0;26;1_", encode(try .parse("ctrl+alt+shift+h"), win32, &buf));
+    try testing.expectEqualStrings("\x08", encode(try .parse("ctrl+backspace"), win32, &buf));
+    try testing.expectEqualStrings("h", encode(try .parse("h"), win32, &buf));
+    try testing.expectEqualStrings("\x1b[104;5u", encode(try .parse("ctrl+h"), .{ .win32_keys = true, .kitty_keys = true }, &buf));
 }
 
 test "Kitty キーボードの形式" {

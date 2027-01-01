@@ -25,12 +25,11 @@ const ImageView = image_view.ImageView;
 const schemes = @import("../app/schemes.zig");
 const Palette = @import("../vt/palette.zig").Palette;
 
-/// 描くときに使う色。文字などはペインごとに変わり、選択と検索は設定で決まる
+/// 描くときに使う色。文字などはペインごとに変わり、検索は設定で決まる
 pub const Colors = struct {
     palette: *const Palette,
     foreground: Rgb,
     background: Rgb,
-    selection: Rgb,
     search: Rgb,
 
     pub fn init(palette: *const Palette, scheme: *const schemes.Scheme) Colors {
@@ -38,13 +37,19 @@ pub const Colors = struct {
             .palette = palette,
             .foreground = palette.get(Palette.foreground),
             .background = palette.get(Palette.background),
-            .selection = scheme.selection,
             .search = scheme.search,
         };
     }
 };
 
 pub const Rgb = schemes.Rgb;
+
+/// コピーモードの枠、札、カーソルの色
+pub const accent: Rgb = .{ 0xFF, 0x9F, 0x30 };
+/// 選んだ所の地の色。オレンジのカーソルが埋もれないように、反対の色にする
+const chosen_back: Rgb = .{ 0x4F, 0xC3, 0xF7 };
+/// accent と chosen_back の上の文字
+pub const accent_ink: Rgb = .{ 0x18, 0x14, 0x10 };
 
 fn resolve(colors: *const Colors, color: core.Color, default: Rgb) Rgb {
     return switch (color) {
@@ -541,7 +546,7 @@ pub fn draw(fonts: *Fonts, colors: *const Colors, grid: *const Grid, top: u64, x
             im.im_rect(x + @as(f32, @floatFromInt(c.from)) * cw, y0, x + @as(f32, @floatFromInt(c.to)) * cw, y0 + ch, pack(colors.search));
         };
         if (chosen) |c| {
-            im.im_rect(x + @as(f32, @floatFromInt(c.from)) * cw, y0, x + @as(f32, @floatFromInt(c.to)) * cw, y0 + ch, pack(colors.selection));
+            im.im_rect(x + @as(f32, @floatFromInt(c.from)) * cw, y0, x + @as(f32, @floatFromInt(c.to)) * cw, y0 + ch, pack(chosen_back));
         }
     }
     images.draw(.behind_text);
@@ -572,11 +577,11 @@ pub fn draw(fonts: *Fonts, colors: *const Colors, grid: *const Grid, top: u64, x
             const cells: f32 = @floatFromInt(view.width);
             const look = Look.of(colors, view.pen, reverse);
             var color = look.fg;
-            // 反転した文字は、選択の色に沈むことがある
-            if (view.pen.reverse != reverse) {
-                if (chosen) |c| if (col >= c.from and col < c.to) {
-                    color = look.bg;
-                };
+            const inside = if (chosen) |c| col >= c.from and col < c.to else false;
+            if (inside) {
+                // 元の色のままでは、地の色に沈むことがある
+                color = accent_ink;
+            } else if (view.pen.reverse != reverse) {
                 for (found) |r| if (selection.columns(grid, r, number)) |c| if (col >= c.from and col < c.to) {
                     color = look.bg;
                 };
@@ -585,7 +590,7 @@ pub fn draw(fonts: *Fonts, colors: *const Colors, grid: *const Grid, top: u64, x
                 const c = pack(cur.color orelse if (reverse) colors.background else colors.foreground);
                 const cell: CursorCell = .{ .x0 = x0, .y0 = y0, .x1 = x0 + cells * cw, .y1 = y0 + ch, .color = c, .shape = if (cur.focused) cur.shape else null };
                 cell.draw();
-                if (cell.filled()) color = if (reverse) colors.foreground else colors.background;
+                if (cell.filled()) color = if (inside) accent_ink else if (reverse) colors.foreground else colors.background;
                 if (images.covers(.front, row, col, view.width)) covered = .{ .cell = cell };
             };
             var pen = view.pen;
@@ -602,7 +607,8 @@ pub fn draw(fonts: *Fonts, colors: *const Colors, grid: *const Grid, top: u64, x
                 if (next.width != 1 or next.char > ' ' or next.rest.len > 0) break :widen false;
                 // カーソルや背景の境目にかかると、字の半分が見えなくなる
                 if (cursor) |cur| if (cur.line == number and (cur.col == col or cur.col == col + 1)) break :widen false;
-                if (!std.meta.eql(look.fg, color)) break :widen false;
+                if (inside != (if (chosen) |c| col + 1 >= c.from and col + 1 < c.to else false)) break :widen false;
+                if (!inside and !std.meta.eql(look.fg, color)) break :widen false;
                 break :widen std.meta.eql(Look.of(colors, next.pen, reverse).bg, look.bg);
             };
             // 日本語のフォントの多くは、重ねるための濁点を持たない
@@ -617,7 +623,7 @@ pub fn draw(fonts: *Fonts, colors: *const Colors, grid: *const Grid, top: u64, x
                 .y = y0,
                 .cells = cells,
                 .color = pack(color),
-                .style = .{ .bold = view.pen.bold, .italic = view.pen.italic, .faint = view.pen.faint, .look = .of(view.rest), .widen = widen },
+                .style = .{ .bold = view.pen.bold, .italic = view.pen.italic, .faint = view.pen.faint and !inside, .look = .of(view.rest), .widen = widen },
             };
             glyph.draw(fonts);
             if (cursor) |cur| if (cur.line == number and (cur.col == col or cur.col + 1 == col + view.width)) {
@@ -640,7 +646,7 @@ const Tint = struct {
     fn draw(self: Tint, band: image_view.Band) void {
         if (self.images.layer.placements.items.len == 0 and self.images.layer.virtuals.items.len == 0) return;
         for (self.found) |r| self.range(band, r, self.colors.search);
-        if (self.selected) |r| self.range(band, r, self.colors.selection);
+        if (self.selected) |r| self.range(band, r, chosen_back);
     }
 
     fn range(self: Tint, band: image_view.Band, r: selection.Range, rgb: Rgb) void {

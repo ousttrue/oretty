@@ -55,7 +55,7 @@ fn help(setting: Setting) []const u8 {
         .@"colors.scheme" => "配色の名前。下の色を書くと、その色だけが変わる。色が空なら、配色の色を使う。",
         .@"colors.foreground" => "指定のない文字の色。カーソルにも使う（SKK を使っている間は、モードごとの色になる）。",
         .@"colors.background" => "指定のない背景の色。",
-        .@"colors.selection" => "コピーモードで選んだ所の背景。",
+        .@"colors.selection" => "キーを受けているペインの、題名の行の背景。コピーモードで選んだ所の色は変えられない。",
         .@"colors.search" => "検索で見つけた所の背景。",
         .@"colors.black" => "ANSI の 0 番（黒）。文字では <code>ESC[30m</code>、背景では <code>ESC[40m</code>。",
         .@"colors.red" => "ANSI の 1 番（赤）。文字では <code>ESC[31m</code>、背景では <code>ESC[41m</code>。",

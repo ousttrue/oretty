@@ -13,9 +13,9 @@ const copy_hints = @import("../app/copy_hints.zig");
 const scrollbar = @import("../app/scrollbar.zig");
 const Keymap = @import("../app/keymap.zig").Keymap;
 
-pub const accent: grid_view.Rgb = .{ 0xFF, 0x9F, 0x30 };
-const accent_color = 0xFF309FFF;
-const badge_text = 0xFF101418;
+pub const accent = grid_view.accent;
+const accent_color = grid_view.pack(accent);
+const badge_text = grid_view.pack(grid_view.accent_ink);
 const button_color = 0xFF403020;
 const button_text = 0xFFF0F0F0;
 const hint_color = 0xF0302820;

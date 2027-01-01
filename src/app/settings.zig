@@ -43,7 +43,7 @@ pub fn label(setting: Setting) []const u8 {
         .@"colors.scheme" => "配色",
         .@"colors.foreground" => "文字",
         .@"colors.background" => "背景",
-        .@"colors.selection" => "選んだ所の背景",
+        .@"colors.selection" => "今のペインの題名の背景",
         .@"colors.search" => "検索で見つけた所の背景",
         .@"colors.black" => "黒",
         .@"colors.red" => "赤",

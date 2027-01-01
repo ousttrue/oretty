@@ -22,8 +22,8 @@ pub const CopyMode = struct {
     /// 上下に動くときに保つ桁
     want: u16,
     select: Select = .none,
-    /// マウスで選ぶときの種類。最後に使ったものを引き継ぐ
-    kind: Select = .line,
+    /// マウスで引いたときの種類。char か block で、最後に使ったものを引き継ぐ
+    kind: Select = .char,
     /// 選択を始めた所。`select` が none なら null
     anchor: ?grid_mod.MarkId = null,
     field: ?Field = null,
@@ -137,7 +137,6 @@ pub const CopyMode = struct {
             .@"copy_mode.previous_prompt" => self.toPrompt(pane, prompts.previous(grid, at.line)),
             .@"copy_mode.next_prompt" => self.toPrompt(pane, prompts.next(grid, at.line)),
             .@"copy_mode.select_output" => if (prompts.outputAt(grid, at.line)) |found| {
-                self.kind = .line;
                 self.selectLine(pane, .{ .line = found.last, .col = 0 });
                 // 長い出力でも、始まりが見えるようにする
                 self.moveTo(pane, .{ .line = found.first, .col = 0 });
@@ -216,17 +215,16 @@ pub const CopyMode = struct {
     // ---- 選択 ----
 
     fn toggle(self: *CopyMode, pane: *Pane, select: Select) void {
-        self.kind = select;
+        if (select != .line) self.kind = select;
         self.setSelect(pane, if (self.select == select) .none else select);
     }
 
-    /// 札を押したとき。行、矩形、文字の順に替える
+    /// 札を押したとき。文字と矩形を切り替える。行からは文字にする
     pub fn cycle(self: *CopyMode, pane: *Pane) void {
         self.kind = switch (self.select) {
             .none => self.kind,
-            .line => .block,
-            .block => .char,
-            .char => .line,
+            .char => .block,
+            .block, .line => .char,
         };
         self.setSelect(pane, self.kind);
         // 矩形なら、文字のない所で離した位置まで伸ばす
@@ -652,7 +650,7 @@ test "マウスで引き、種類を替える" {
     defer f.deinit();
     const p = &f.pane;
     f.copy.drag(p, .{ .line = 0, .col = 1 }, .{ .line = 1, .col = 5 });
-    try f.selected("abcd\nef");
+    try f.selected("bcd\nef");
     f.copy.cycle(p);
     try testing.expectEqual(.block, f.copy.select);
     try f.at(1, 5);
@@ -665,8 +663,17 @@ test "マウスで引き、種類を替える" {
     f.copy.setSelect(p, .none);
     f.copy.drag(p, .{ .line = 2, .col = 3 }, .{ .line = 2, .col = 1 });
     try f.selected("hij");
-    f.copy.cycle(p);
+    // 行を選んだ後でも、引けば文字から文字まで
+    f.copy.setSelect(p, .none);
+    _ = try f.press("V");
     try testing.expectEqual(.line, f.copy.select);
+    f.copy.setSelect(p, .none);
+    f.copy.drag(p, .{ .line = 1, .col = 1 }, .{ .line = 0, .col = 2 });
+    try f.selected("cd\nef");
+    f.copy.selectLine(p, .{ .line = 0, .col = 1 });
+    try f.selected("abcd");
+    f.copy.cycle(p);
+    try testing.expectEqual(.char, f.copy.select);
 }
 
 test "単語と行をクリックで選ぶ" {

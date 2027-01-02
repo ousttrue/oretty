@@ -32,6 +32,8 @@ bool im_init(GLFWwindow *window) {
     style.WindowBorderSize = 0;
     style.TabRounding = 0;
     style.TabBarOverlineSize = 2;
+    // 選んでいないタブにも、閉じるボタンをいつも出す
+    style.TabCloseButtonMinWidthSelected = style.TabCloseButtonMinWidthUnselected = -1;
     ImVec4 *c = style.Colors;
     c[ImGuiCol_WindowBg] = c[ImGuiCol_DockingEmptyBg] = ImVec4(0.094f, 0.094f, 0.094f, 1);
     c[ImGuiCol_TitleBg] = c[ImGuiCol_TitleBgActive] = ImVec4(0.14f, 0.14f, 0.14f, 1);
@@ -161,6 +163,30 @@ void im_tab_place(int tab, int target_tab, int split) {
 
 void im_tab_focus(int tab) { ImGui::SetWindowFocus(TabName(tab).text); }
 
+// 閉じるボタンの × を四角で囲む。ImGui は × しか描かないので、同じ所に重ねる。
+// 位置は TabItemLabelAndCloseButton に、× の大きさは CloseButton に合わせる
+static void draw_close_frame(const ImGuiWindow *window) {
+    const ImGuiContext &g = *GImGui;
+    const ImGuiDockNode *node = window->DockNode;
+    if (!node || !node->HostWindow || !node->TabBar || !ImGui::TabBarFindTabByID(node->TabBar, window->TabId)) return;
+    const ImRect &tab = window->DC.DockTabItemRect;
+    if (tab.GetWidth() <= 1) return;
+    const ImVec2 pad = node->TabBar->FramePadding;
+    ImRect frame;
+    frame.Min = ImVec2(ImMax(tab.Min.x, tab.Max.x - pad.x - g.FontSize), tab.Min.y + pad.y);
+    frame.Max = ImVec2(frame.Min.x + g.FontSize, frame.Min.y + g.FontSize);
+    // ボタンの範囲より小さくし、× のすぐ外を囲む
+    const float cross = g.FontSize * 0.5f * 0.7071f - 1;
+    frame.Expand(-ImFloor(ImMax(0.0f, g.FontSize * 0.5f - cross - 2)));
+    ImRect shown = tab;
+    shown.ClipWith(node->TabBar->BarRect);
+    if (shown.GetWidth() <= 0 || shown.GetHeight() <= 0) return;
+    ImDrawList *list = node->HostWindow->DrawList;
+    list->PushClipRect(shown.Min, shown.Max, false);
+    list->AddRect(frame.Min, frame.Max, window->DockStyle.Colors[ImGuiWindowDockStyleCol_Text]);
+    list->PopClipRect();
+}
+
 void im_tab_begin(int tab, const char *name, const im_tab_look *look, im_tab *out) {
     // 引き出して枠の外で離したタブは、浮かせずに戻す
     ImGuiWindow *before = tab_window(tab);
@@ -194,6 +220,7 @@ void im_tab_begin(int tab, const char *name, const im_tab_look *look, im_tab *ou
     out->close = !open;
     out->dock = window->DockId;
     out->order = window->DockOrder;
+    draw_close_frame(window);
     target = window->DrawList;
 }
 

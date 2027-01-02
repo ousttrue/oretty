@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>oretty のコマンド</title>
+<link rel="icon" href="favicon.ico">
+<link rel="stylesheet" href="doc.css">
+<header>
+<a class="home" href="./"><img src="oretty.svg" alt="" width="28" height="28">oretty</a>
+<a href="config.html">設定</a>
+<a href="commands.html" aria-current="page">コマンド</a>
+<a href="notes.html">実装ノート</a>
+<a class="github" href="https://github.com/ousttrue/oretty">GitHub</a>
+</header>
+<div class="with-toc">
+<nav class="toc" aria-label="目次">
+<ul>
+<li><a href="#basic">基本</a><ul>
+<li><a href="#copy"><code>copy</code></a></li>
+<li><a href="#paste"><code>paste</code></a></li>
+<li><a href="#send_text"><code>send_text</code></a></li>
+</ul></li>
+<li><a href="#tab">タブ</a><ul>
+<li><a href="#tab.new"><code>tab.new</code></a></li>
+<li><a href="#tab.close"><code>tab.close</code></a></li>
+<li><a href="#tab.next"><code>tab.next</code></a></li>
+<li><a href="#tab.previous"><code>tab.previous</code></a></li>
+<li><a href="#tab.rename"><code>tab.rename</code></a></li>
+</ul></li>
+<li><a href="#pane">枠（画面分割）</a><ul>
+<li><a href="#pane.split_right"><code>pane.split_right</code></a></li>
+<li><a href="#pane.split_down"><code>pane.split_down</code></a></li>
+<li><a href="#pane.close"><code>pane.close</code></a></li>
+<li><a href="#pane.focus_left"><code>pane.focus_left</code></a></li>
+<li><a href="#pane.focus_right"><code>pane.focus_right</code></a></li>
+<li><a href="#pane.focus_up"><code>pane.focus_up</code></a></li>
+<li><a href="#pane.focus_down"><code>pane.focus_down</code></a></li>
+</ul></li>
+<li><a href="#font">文字の大きさ</a><ul>
+<li><a href="#font.increase"><code>font.increase</code></a></li>
+<li><a href="#font.decrease"><code>font.decrease</code></a></li>
+<li><a href="#font.reset"><code>font.reset</code></a></li>
+</ul></li>
+<li><a href="#scroll">履歴</a><ul>
+<li><a href="#scroll.line_up"><code>scroll.line_up</code></a></li>
+<li><a href="#scroll.line_down"><code>scroll.line_down</code></a></li>
+<li><a href="#scroll.page_up"><code>scroll.page_up</code></a></li>
+<li><a href="#scroll.page_down"><code>scroll.page_down</code></a></li>
+<li><a href="#scroll.top"><code>scroll.top</code></a></li>
+<li><a href="#scroll.bottom"><code>scroll.bottom</code></a></li>
+</ul></li>
+<li><a href="#copy_mode">コピーモードと検索</a><ul>
+<li><a href="#copy_mode.open"><code>copy_mode.open</code></a></li>
+<li><a href="#copy_mode.close"><code>copy_mode.close</code></a></li>
+<li><a href="#copy_mode.cancel"><code>copy_mode.cancel</code></a></li>
+<li><a href="#copy_mode.copy"><code>copy_mode.copy</code></a></li>
+<li><a href="#copy_mode.left"><code>copy_mode.left</code></a></li>
+<li><a href="#copy_mode.down"><code>copy_mode.down</code></a></li>
+<li><a href="#copy_mode.up"><code>copy_mode.up</code></a></li>
+<li><a href="#copy_mode.right"><code>copy_mode.right</code></a></li>
+<li><a href="#copy_mode.next_word"><code>copy_mode.next_word</code></a></li>
+<li><a href="#copy_mode.previous_word"><code>copy_mode.previous_word</code></a></li>
+<li><a href="#copy_mode.word_end"><code>copy_mode.word_end</code></a></li>
+<li><a href="#copy_mode.line_start"><code>copy_mode.line_start</code></a></li>
+<li><a href="#copy_mode.first_char"><code>copy_mode.first_char</code></a></li>
+<li><a href="#copy_mode.line_end"><code>copy_mode.line_end</code></a></li>
+<li><a href="#copy_mode.top"><code>copy_mode.top</code></a></li>
+<li><a href="#copy_mode.bottom"><code>copy_mode.bottom</code></a></li>
+<li><a href="#copy_mode.screen_top"><code>copy_mode.screen_top</code></a></li>
+<li><a href="#copy_mode.screen_middle"><code>copy_mode.screen_middle</code></a></li>
+<li><a href="#copy_mode.screen_bottom"><code>copy_mode.screen_bottom</code></a></li>
+<li><a href="#copy_mode.half_page_up"><code>copy_mode.half_page_up</code></a></li>
+<li><a href="#copy_mode.half_page_down"><code>copy_mode.half_page_down</code></a></li>
+<li><a href="#copy_mode.page_up"><code>copy_mode.page_up</code></a></li>
+<li><a href="#copy_mode.page_down"><code>copy_mode.page_down</code></a></li>
+<li><a href="#copy_mode.scroll_up"><code>copy_mode.scroll_up</code></a></li>
+<li><a href="#copy_mode.scroll_down"><code>copy_mode.scroll_down</code></a></li>
+<li><a href="#copy_mode.select"><code>copy_mode.select</code></a></li>
+<li><a href="#copy_mode.select_line"><code>copy_mode.select_line</code></a></li>
+<li><a href="#copy_mode.select_block"><code>copy_mode.select_block</code></a></li>
+<li><a href="#copy_mode.other_end"><code>copy_mode.other_end</code></a></li>
+<li><a href="#copy_mode.search_backward"><code>copy_mode.search_backward</code></a></li>
+<li><a href="#copy_mode.search_forward"><code>copy_mode.search_forward</code></a></li>
+<li><a href="#copy_mode.search_next"><code>copy_mode.search_next</code></a></li>
+<li><a href="#copy_mode.search_previous"><code>copy_mode.search_previous</code></a></li>
+<li><a href="#copy_mode.previous_prompt"><code>copy_mode.previous_prompt</code></a></li>
+<li><a href="#copy_mode.next_prompt"><code>copy_mode.next_prompt</code></a></li>
+<li><a href="#copy_mode.select_output"><code>copy_mode.select_output</code></a></li>
+<li><a href="#copy_mode.open_url"><code>copy_mode.open_url</code></a></li>
+<li><a href="#copy_mode.toggle_hints"><code>copy_mode.toggle_hints</code></a></li>
+</ul></li>
+<li><a href="#colors">配色</a><ul>
+<li><a href="#colors.choose"><code>colors.choose</code></a></li>
+<li><a href="#colors.choose_tab"><code>colors.choose_tab</code></a></li>
+</ul></li>
+<li><a href="#app">更新と初期設定</a><ul>
+<li><a href="#app.update"><code>app.update</code></a></li>
+<li><a href="#app.init"><code>app.init</code></a></li>
+</ul></li>
+<li><a href="#glyph">絵文字、アイコン、漢字</a><ul>
+<li><a href="#glyph.choose"><code>glyph.choose</code></a></li>
+<li><a href="#glyph.four_corner"><code>glyph.four_corner</code></a></li>
+</ul></li>
+<li><a href="#palette">コマンドパレット</a><ul>
+<li><a href="#palette.open"><code>palette.open</code></a></li>
+<li><a href="#palette.up"><code>palette.up</code></a></li>
+<li><a href="#palette.down"><code>palette.down</code></a></li>
+<li><a href="#palette.assign_key"><code>palette.assign_key</code></a></li>
+<li><a href="#palette.close"><code>palette.close</code></a></li>
+</ul></li>
+<li><a href="#key_capture">キーの割り当て待ち</a><ul>
+<li><a href="#key_capture.cancel"><code>key_capture.cancel</code></a></li>
+<li><a href="#key_capture.clear"><code>key_capture.clear</code></a></li>
+</ul></li>
+<li><a href="#settings">設定画面</a><ul>
+<li><a href="#settings.open"><code>settings.open</code></a></li>
+<li><a href="#settings.close"><code>settings.close</code></a></li>
+<li><a href="#settings.up"><code>settings.up</code></a></li>
+<li><a href="#settings.down"><code>settings.down</code></a></li>
+<li><a href="#settings.decrease"><code>settings.decrease</code></a></li>
+<li><a href="#settings.increase"><code>settings.increase</code></a></li>
+<li><a href="#settings.edit"><code>settings.edit</code></a></li>
+<li><a href="#settings.reset"><code>settings.reset</code></a></li>
+</ul></li>
+<li><a href="#confirm">はい / いいえの確認</a><ul>
+<li><a href="#confirm.yes"><code>confirm.yes</code></a></li>
+<li><a href="#confirm.no"><code>confirm.no</code></a></li>
+</ul></li>
+<li><a href="#line_edit">1行入力</a><ul>
+<li><a href="#line_edit.accept"><code>line_edit.accept</code></a></li>
+<li><a href="#line_edit.cancel"><code>line_edit.cancel</code></a></li>
+<li><a href="#line_edit.left"><code>line_edit.left</code></a></li>
+<li><a href="#line_edit.right"><code>line_edit.right</code></a></li>
+<li><a href="#line_edit.home"><code>line_edit.home</code></a></li>
+<li><a href="#line_edit.end"><code>line_edit.end</code></a></li>
+<li><a href="#line_edit.delete_left"><code>line_edit.delete_left</code></a></li>
+<li><a href="#line_edit.delete_right"><code>line_edit.delete_right</code></a></li>
+<li><a href="#line_edit.kill_to_start"><code>line_edit.kill_to_start</code></a></li>
+<li><a href="#line_edit.kill_to_end"><code>line_edit.kill_to_end</code></a></li>
+</ul></li>
+<li><a href="#skk">SKK</a><ul>
+<li><a href="#skk.toggle"><code>skk.toggle</code></a></li>
+<li><a href="#skk.kakutei"><code>skk.kakutei</code></a></li>
+<li><a href="#skk.enter"><code>skk.enter</code></a></li>
+<li><a href="#skk.cancel"><code>skk.cancel</code></a></li>
+<li><a href="#skk.backspace"><code>skk.backspace</code></a></li>
+<li><a href="#skk.ascii_mode"><code>skk.ascii_mode</code></a></li>
+<li><a href="#skk.zenkaku_mode"><code>skk.zenkaku_mode</code></a></li>
+<li><a href="#skk.abbrev_mode"><code>skk.abbrev_mode</code></a></li>
+<li><a href="#skk.toggle_kana"><code>skk.toggle_kana</code></a></li>
+<li><a href="#skk.toggle_halfwidth_kana"><code>skk.toggle_halfwidth_kana</code></a></li>
+<li><a href="#skk.toggle_zenkaku"><code>skk.toggle_zenkaku</code></a></li>
+<li><a href="#skk.kakutei_zenkaku"><code>skk.kakutei_zenkaku</code></a></li>
+<li><a href="#skk.set_henkan_point"><code>skk.set_henkan_point</code></a></li>
+<li><a href="#skk.start_henkan"><code>skk.start_henkan</code></a></li>
+<li><a href="#skk.affix"><code>skk.affix</code></a></li>
+<li><a href="#skk.complete"><code>skk.complete</code></a></li>
+<li><a href="#skk.complete_and_henkan"><code>skk.complete_and_henkan</code></a></li>
+<li><a href="#skk.next_completion"><code>skk.next_completion</code></a></li>
+<li><a href="#skk.previous_completion"><code>skk.previous_completion</code></a></li>
+<li><a href="#skk.next_candidate"><code>skk.next_candidate</code></a></li>
+<li><a href="#skk.previous_candidate"><code>skk.previous_candidate</code></a></li>
+<li><a href="#skk.delete_candidate"><code>skk.delete_candidate</code></a></li>
+<li><a href="#skk.next_page"><code>skk.next_page</code></a></li>
+<li><a href="#skk.previous_page"><code>skk.previous_page</code></a></li>
+<li><a href="#skk.register_word"><code>skk.register_word</code></a></li>
+<li><a href="#skk.toggle_annotation"><code>skk.toggle_annotation</code></a></li>
+<li><a href="#skk.insert_date"><code>skk.insert_date</code></a></li>
+<li><a href="#skk.input_by_code"><code>skk.input_by_code</code></a></li>
+</ul></li>
+</ul>
+</nav>
+<main>
+<h1>コマンド <small>oretty 0.5.0</small></h1>
+<p>oretty の操作の一覧。ビルドのときに実装から作っている。</p>
+<ul>
+<li><span class="tag">パレット</span> の付いたものは、コマンドパレットから探して実行できる（<kbd>ctrl+shift+p</kbd>）。</li>
+<li>キーは既定のもの。<a href="config.html#keys">設定で変えられる</a>。</li>
+<li>「コマンドパレット」から下の操作は、その場面でだけ使える。<a href="#skk.toggle"><code>skk.toggle</code></a>、<a href="#settings.open"><code>settings.open</code></a>、<a href="#palette.open"><code>palette.open</code></a> は、どの場面にも割り当てられる。</li>
+</ul>
+<h2 id="basic">基本</h2>
+<div class="scroll"><table class="commands">
+<tr><th>名前</th><th>説明</th><th>既定のキー</th></tr>
+<tr id="copy"><td><code>copy</code></td><td>選択範囲をコピーし、コピーモードを出る <span class="tag">パレット</span><p class="dim"><a href="#copy_mode.open">コピーモード</a>で選んでいるときに使う。マウスのドラッグ（文字から文字まで）、ダブルクリック（単語）、トリプルクリック（行）でも、コピーモードに入って選べる。アプリがマウスを使っているときは、<kbd>Shift</kbd> を押しながら選ぶ。</p></td><td><kbd>ctrl+shift+c</kbd></td></tr>
+<tr id="paste"><td><code>paste</code></td><td>貼り付け <span class="tag">パレット</span><p class="dim">制御文字を除いて送る。1行入力の欄が開いていれば、そこに入る。マウスの中クリックでも貼り付ける。アプリがマウスを使っているときは、<kbd>Shift</kbd> を押しながらクリックする。</p></td><td><kbd>ctrl+shift+v</kbd></td></tr>
+<tr id="send_text"><td><code>send_text</code></td><td>text の文字列をシェルへ送る<p class="dim">設定で <code>{ action = "send_text", text = "make\n" }</code> のように書く。</p></td><td><kbd>ctrl+shift+j</kbd></td></tr>
+</table></div>
+<h2 id="tab">タブ</h2>
+<div class="scroll"><table class="commands">
+<tr><th>名前</th><th>説明</th><th>既定のキー</th></tr>
+<tr id="tab.new"><td><code>tab.new</code></td><td>新しいタブ <span class="tag">パレット</span><p class="dim">今の枠に重ねて開く。</p></td><td><kbd>ctrl+shift+t</kbd></td></tr>
+<tr id="tab.close"><td><code>tab.close</code></td><td>タブを閉じる <span class="tag">パレット</span><p class="dim">中のシェルも終わる。確認はしない。最後のタブを閉じると oretty も終わる。</p></td><td><kbd>ctrl+shift+w</kbd></td></tr>
+<tr id="tab.next"><td><code>tab.next</code></td><td>同じ枠の次のタブ <span class="tag">パレット</span></td><td><kbd>ctrl+tab</kbd></td></tr>
+<tr id="tab.previous"><td><code>tab.previous</code></td><td>同じ枠の前のタブ <span class="tag">パレット</span></td><td><kbd>ctrl+shift+tab</kbd></td></tr>
+<tr id="tab.rename"><td><code>tab.rename</code></td><td>タブ名を変える <span class="tag">パレット</span><p class="dim">付けた名前は、シェルのタイトルより優先する。空にすると元に戻る。</p></td><td></td></tr>
+</table></div>
+<h2 id="pane">枠（画面分割）</h2>
+<div class="scroll"><table class="commands">
+<tr><th>名前</th><th>説明</th><th>既定のキー</th></tr>
+<tr id="pane.split_right"><td><code>pane.split_right</code></td><td>枠を分け、右に新しいタブを開く <span class="tag">パレット</span></td><td><kbd>ctrl+shift+e</kbd></td></tr>
+<tr id="pane.split_down"><td><code>pane.split_down</code></td><td>枠を分け、下に新しいタブを開く <span class="tag">パレット</span></td><td><kbd>ctrl+shift+o</kbd></td></tr>
+<tr id="pane.close"><td><code>pane.close</code></td><td>枠を、中のタブごと閉じる <span class="tag">パレット</span><p class="dim">確認はしない。</p></td><td></td></tr>
+<tr id="pane.focus_left"><td><code>pane.focus_left</code></td><td>左の枠へ <span class="tag">パレット</span></td><td><kbd>ctrl+shift+left</kbd></td></tr>
+<tr id="pane.focus_right"><td><code>pane.focus_right</code></td><td>右の枠へ <span class="tag">パレット</span></td><td><kbd>ctrl+shift+right</kbd></td></tr>
+<tr id="pane.focus_up"><td><code>pane.focus_up</code></td><td>上の枠へ <span class="tag">パレット</span></td><td><kbd>ctrl+shift+up</kbd></td></tr>
+<tr id="pane.focus_down"><td><code>pane.focus_down</code></td><td>下の枠へ <span class="tag">パレット</span></td><td><kbd>ctrl+shift+down</kbd></td></tr>
+</table></div>
+<h2 id="font">文字の大きさ</h2>
+<div class="scroll"><table class="commands">
+<tr><th>名前</th><th>説明</th><th>既定のキー</th></tr>
+<tr id="font.increase"><td><code>font.increase</code></td><td>文字を大きく <span class="tag">パレット</span><p class="dim">一時的なもので、設定には保存しない。</p></td><td><kbd>ctrl+=</kbd><br><kbd>ctrl+shift+;</kbd></td></tr>
+<tr id="font.decrease"><td><code>font.decrease</code></td><td>文字を小さく <span class="tag">パレット</span><p class="dim">一時的なもので、設定には保存しない。</p></td><td><kbd>ctrl+-</kbd></td></tr>
+<tr id="font.reset"><td><code>font.reset</code></td><td>文字の大きさを戻す <span class="tag">パレット</span><p class="dim">設定の <a href="config.html#font.size"><code>font.size</code></a> に戻す。</p></td><td></td></tr>
+</table></div>
+<h2 id="scroll">履歴</h2>
+<div class="scroll"><table class="commands">
+<tr><th>名前</th><th>説明</th><th>既定のキー</th></tr>
+<tr id="scroll.line_up"><td><code>scroll.line_up</code></td><td>履歴を1行戻る</td><td><kbd>up</kbd> <a class="dim" href="config.html#keys.scrollback">履歴を見ている間</a></td></tr>
+<tr id="scroll.line_down"><td><code>scroll.line_down</code></td><td>履歴を1行進む</td><td><kbd>down</kbd> <a class="dim" href="config.html#keys.scrollback">履歴を見ている間</a></td></tr>
+<tr id="scroll.page_up"><td><code>scroll.page_up</code></td><td>履歴を1画面戻る <span class="tag">パレット</span></td><td><kbd>pageup</kbd> <a class="dim" href="config.html#keys.scrollback">履歴を見ている間</a><br><kbd>shift+pageup</kbd></td></tr>
+<tr id="scroll.page_down"><td><code>scroll.page_down</code></td><td>履歴を1画面進む <span class="tag">パレット</span></td><td><kbd>pagedown</kbd> <a class="dim" href="config.html#keys.scrollback">履歴を見ている間</a><br><kbd>shift+pagedown</kbd></td></tr>
+<tr id="scroll.top"><td><code>scroll.top</code></td><td>履歴の先頭へ <span class="tag">パレット</span></td><td><kbd>home</kbd> <a class="dim" href="config.html#keys.scrollback">履歴を見ている間</a></td></tr>
+<tr id="scroll.bottom"><td><code>scroll.bottom</code></td><td>履歴を抜けて最新の行へ <span class="tag">パレット</span></td><td><kbd>end</kbd> <a class="dim" href="config.html#keys.scrollback">履歴を見ている間</a><br><kbd>escape</kbd> <a class="dim" href="config.html#keys.scrollback">履歴を見ている間</a><br><kbd>ctrl+[</kbd> <a class="dim" href="config.html#keys.scrollback">履歴を見ている間</a></td></tr>
+</table></div>
+<h2 id="copy_mode">コピーモードと検索</h2>
+<div class="scroll"><table class="commands">
+<tr><th>名前</th><th>説明</th><th>既定のキー</th></tr>
+<tr id="copy_mode.open"><td><code>copy_mode.open</code></td><td>コピーモードに入る。入っていれば出る <span class="tag">パレット</span><p class="dim">キーボードで画面と履歴を動き、選んでコピーする。動きは tmux の vi 風の設定に合わせてある。入っている間は、出力が届いても見ている所は動かない。マウスでドラッグしても入り、右上の札で行、矩形、文字を切り替えられる。使えるキーは、画面の端に出る。</p></td><td><kbd>ctrl+shift+x</kbd></td></tr>
+<tr id="copy_mode.close"><td><code>copy_mode.close</code></td><td>出て、最新の行へ戻る</td><td><kbd>q</kbd></td></tr>
+<tr id="copy_mode.cancel"><td><code>copy_mode.cancel</code></td><td>選択を外す。なければ出る</td><td><kbd>escape</kbd><br><kbd>ctrl+[</kbd><br><kbd>ctrl+g</kbd></td></tr>
+<tr id="copy_mode.copy"><td><code>copy_mode.copy</code></td><td>選んだものをコピーして出る</td><td><kbd>enter</kbd><br><kbd>y</kbd></td></tr>
+<tr id="copy_mode.left"><td><code>copy_mode.left</code></td><td>左へ</td><td><kbd>h</kbd><br><kbd>left</kbd></td></tr>
+<tr id="copy_mode.down"><td><code>copy_mode.down</code></td><td>下へ</td><td><kbd>j</kbd><br><kbd>down</kbd></td></tr>
+<tr id="copy_mode.up"><td><code>copy_mode.up</code></td><td>上へ</td><td><kbd>k</kbd><br><kbd>up</kbd></td></tr>
+<tr id="copy_mode.right"><td><code>copy_mode.right</code></td><td>右へ</td><td><kbd>l</kbd><br><kbd>right</kbd></td></tr>
+<tr id="copy_mode.next_word"><td><code>copy_mode.next_word</code></td><td>次の単語へ</td><td><kbd>w</kbd></td></tr>
+<tr id="copy_mode.previous_word"><td><code>copy_mode.previous_word</code></td><td>前の単語へ</td><td><kbd>b</kbd></td></tr>
+<tr id="copy_mode.word_end"><td><code>copy_mode.word_end</code></td><td>単語の終わりへ</td><td><kbd>e</kbd></td></tr>
+<tr id="copy_mode.line_start"><td><code>copy_mode.line_start</code></td><td>行の先頭へ</td><td><kbd>0</kbd><br><kbd>home</kbd></td></tr>
+<tr id="copy_mode.first_char"><td><code>copy_mode.first_char</code></td><td>行の最初の文字へ</td><td><kbd>^</kbd></td></tr>
+<tr id="copy_mode.line_end"><td><code>copy_mode.line_end</code></td><td>行末へ</td><td><kbd>$</kbd><br><kbd>end</kbd></td></tr>
+<tr id="copy_mode.top"><td><code>copy_mode.top</code></td><td>履歴の先頭へ</td><td><kbd>g</kbd></td></tr>
+<tr id="copy_mode.bottom"><td><code>copy_mode.bottom</code></td><td>最後の行へ</td><td><kbd>G</kbd></td></tr>
+<tr id="copy_mode.screen_top"><td><code>copy_mode.screen_top</code></td><td>見えている一番上の行へ</td><td><kbd>H</kbd></td></tr>
+<tr id="copy_mode.screen_middle"><td><code>copy_mode.screen_middle</code></td><td>見えている真ん中の行へ</td><td><kbd>M</kbd></td></tr>
+<tr id="copy_mode.screen_bottom"><td><code>copy_mode.screen_bottom</code></td><td>見えている一番下の行へ</td><td><kbd>L</kbd></td></tr>
+<tr id="copy_mode.half_page_up"><td><code>copy_mode.half_page_up</code></td><td>半画面戻る</td><td><kbd>ctrl+u</kbd></td></tr>
+<tr id="copy_mode.half_page_down"><td><code>copy_mode.half_page_down</code></td><td>半画面進む</td><td><kbd>ctrl+d</kbd></td></tr>
+<tr id="copy_mode.page_up"><td><code>copy_mode.page_up</code></td><td>1画面戻る</td><td><kbd>ctrl+b</kbd><br><kbd>pageup</kbd></td></tr>
+<tr id="copy_mode.page_down"><td><code>copy_mode.page_down</code></td><td>1画面進む</td><td><kbd>ctrl+f</kbd><br><kbd>pagedown</kbd></td></tr>
+<tr id="copy_mode.scroll_up"><td><code>copy_mode.scroll_up</code></td><td>画面だけを1行戻す</td><td><kbd>K</kbd><br><kbd>ctrl+y</kbd></td></tr>
+<tr id="copy_mode.scroll_down"><td><code>copy_mode.scroll_down</code></td><td>画面だけを1行進める</td><td><kbd>J</kbd><br><kbd>ctrl+e</kbd></td></tr>
+<tr id="copy_mode.select"><td><code>copy_mode.select</code></td><td>文字の選択を始める、やめる</td><td><kbd>space</kbd></td></tr>
+<tr id="copy_mode.select_line"><td><code>copy_mode.select_line</code></td><td>行の選択を始める、やめる<p class="dim">折り返してつながった行は、まとめて選ぶ。</p></td><td><kbd>V</kbd></td></tr>
+<tr id="copy_mode.select_block"><td><code>copy_mode.select_block</code></td><td>矩形の選択を始める、やめる</td><td><kbd>v</kbd><br><kbd>ctrl+v</kbd></td></tr>
+<tr id="copy_mode.other_end"><td><code>copy_mode.other_end</code></td><td>選択の反対の端へ</td><td><kbd>o</kbd></td></tr>
+<tr id="copy_mode.search_backward"><td><code>copy_mode.search_backward</code></td><td>画面と履歴を、古いほうへ検索する <span class="tag">パレット</span><p class="dim">コピーモードの外で使うと、入ってから検索を始める。打つたびに探し、<kbd>Enter</kbd> でそこに残り、<kbd>Esc</kbd> で元の所に戻る。英字の大文字を含めたときだけ、大文字と小文字を区別する。</p></td><td><kbd>?</kbd><br><kbd>ctrl+shift+f</kbd></td></tr>
+<tr id="copy_mode.search_forward"><td><code>copy_mode.search_forward</code></td><td>新しいほうへ検索する</td><td><kbd>/</kbd></td></tr>
+<tr id="copy_mode.search_next"><td><code>copy_mode.search_next</code></td><td>同じ向きの次へ</td><td><kbd>n</kbd></td></tr>
+<tr id="copy_mode.search_previous"><td><code>copy_mode.search_previous</code></td><td>逆向きの次へ</td><td><kbd>N</kbd></td></tr>
+<tr id="copy_mode.previous_prompt"><td><code>copy_mode.previous_prompt</code></td><td>前のプロンプトへ <span class="tag">パレット</span><p class="dim">シェルがプロンプトの位置を知らせている（OSC 133）ときに使える。設定は <a href="https://github.com/ousttrue/oretty#シェルの設定">README</a> にある。</p></td><td><kbd>[</kbd></td></tr>
+<tr id="copy_mode.next_prompt"><td><code>copy_mode.next_prompt</code></td><td>次のプロンプトへ<p class="dim">シェルがプロンプトの位置を知らせている（OSC 133）ときに使える。設定は <a href="https://github.com/ousttrue/oretty#シェルの設定">README</a> にある。</p></td><td><kbd>]</kbd></td></tr>
+<tr id="copy_mode.select_output"><td><code>copy_mode.select_output</code></td><td>直前のコマンドの出力を選ぶ <span class="tag">パレット</span><p class="dim">カーソルのあるコマンドの出力を、行で選ぶ。まだ何も出していなければ、その前のもの。続けて <kbd>Enter</kbd> でコピーする。シェルの設定が要るのは <a href="#copy_mode.previous_prompt"><code>copy_mode.previous_prompt</code></a> と同じ。</p></td><td><kbd>O</kbd></td></tr>
+<tr id="copy_mode.open_url"><td><code>copy_mode.open_url</code></td><td>カーソルの所の URL を開く</td><td><kbd>u</kbd></td></tr>
+<tr id="copy_mode.toggle_hints"><td><code>copy_mode.toggle_hints</code></td><td>キーの一覧を出す、隠す<p class="dim">画面の端に出す一覧に隠れた行を見るときに使う。右上の「キー」を押しても同じ。すべてのタブに効き、oretty を終了するまで続く。</p></td><td><kbd>i</kbd></td></tr>
+</table></div>
+<h2 id="colors">配色</h2>
+<div class="scroll"><table class="commands">
+<tr><th>名前</th><th>説明</th><th>既定のキー</th></tr>
+<tr id="colors.choose"><td><code>colors.choose</code></td><td>配色を選ぶ。端末に反映しながら試せる <span class="tag">パレット</span><p class="dim">右端に一覧を出す。選ぶとその場で反映し、決定すると設定ファイルに保存する。やめると元に戻る。</p></td><td></td></tr>
+<tr id="colors.choose_tab"><td><code>colors.choose_tab</code></td><td>このタブだけの配色を選ぶ <span class="tag">パレット</span><p class="dim">一時的なもので、設定には保存しない。タブを閉じるか、一覧の先頭の「自動」を選ぶと元に戻る。場所によって自動で変えるなら、設定の <a href="config.html#rules"><code>[[rules]]</code></a> に書く。</p></td><td></td></tr>
+</table></div>
+<h2 id="app">更新と初期設定</h2>
+<div class="scroll"><table class="commands">
+<tr><th>名前</th><th>説明</th><th>既定のキー</th></tr>
+<tr id="app.update"><td><code>app.update</code></td><td>最新のビルドに更新する（2回目で開き直す） <span class="tag">パレット</span><p class="dim">1回目は裏でダウンロードし、2回目で確認してから開き直す。シェルはすべて終わるが、タブの配置と作業フォルダは戻る。配布しているビルドだけで使える。</p></td><td></td></tr>
+<tr id="app.init"><td><code>app.init</code></td><td>初期設定をする（設定ファイル、辞書など） <span class="tag">パレット</span><p class="dim"><code>oretty --init</code> と同じ。設定ファイルと、SKK の辞書を置くフォルダを用意し、アプリの一覧に登録する。すでにある設定と辞書は書き換えない。終わると、oretty を開き直すか尋ねる。アプリの登録は Linux だけ。</p></td><td></td></tr>
+</table></div>
+<h2 id="glyph">絵文字、アイコン、漢字</h2>
+<div class="scroll"><table class="commands">
+<tr><th>名前</th><th>説明</th><th>既定のキー</th></tr>
+<tr id="glyph.choose"><td><code>glyph.choose</code></td><td>絵文字やアイコンを探して入れる <span class="tag">パレット</span><p class="dim">絵文字は英語か日本語の読み（<code>cat</code>、<code>ねこ</code>）、内蔵の Nerd Font のアイコンは英語の名前（<code>md-rocket</code>）で探す。打った文字が順番どおりに含まれていれば合うので、<code>gthb</code> でも <code>github</code> が見つかる。決定すると1文字をシェルに送る。複数の文字をつないだ絵文字は出ない。</p></td><td></td></tr>
+<tr id="glyph.four_corner"><td><code>glyph.four_corner</code></td><td>四角号碼で漢字を探して入れる <span class="tag">パレット</span><p class="dim">漢字の四隅の形を表す番号で探す。左上、右上、左下、右下の4桁と、<code>.</code> の後ろの附角を打つ（<code>4051.4</code> で難）。分からない桁は <code>*</code> にする（<code>*12*.4</code>）。後ろの桁は省ける。附角の記録がない漢字は、後ろに並べる。決定すると1文字をシェルに送る。辞書登録などの欄を開いていれば、欄に入る。</p></td><td></td></tr>
+</table></div>
+<h2 id="palette">コマンドパレット</h2>
+<div class="scroll"><table class="commands">
+<tr><th>名前</th><th>説明</th><th>既定のキー</th></tr>
+<tr id="palette.open"><td><code>palette.open</code></td><td>コマンドパレットを開く。開いていれば閉じる<p class="dim">文字を打つと、説明と名前の両方から探す。空白で区切ると、すべてを含むものに絞る。最近使ったものが上に出る。</p></td><td><kbd>ctrl+shift+p</kbd></td></tr>
+<tr id="palette.up"><td><code>palette.up</code></td><td>上の操作へ</td><td><kbd>up</kbd><br><kbd>ctrl+p</kbd></td></tr>
+<tr id="palette.down"><td><code>palette.down</code></td><td>下の操作へ</td><td><kbd>down</kbd><br><kbd>ctrl+n</kbd></td></tr>
+<tr id="palette.assign_key"><td><code>palette.assign_key</code></td><td>選んだ操作にキーを割り当てる<p class="dim">割り当てたいキーを押すと、設定ファイルの <a href="config.html#keys.global"><code>[keys.global]</code></a> に保存する。それまでのキーは外れる。</p></td><td><kbd>f2</kbd></td></tr>
+<tr id="palette.close"><td><code>palette.close</code></td><td>コマンドパレットを閉じる</td><td><kbd>ctrl+c</kbd></td></tr>
+</table></div>
+<h2 id="key_capture">キーの割り当て待ち</h2>
+<div class="scroll"><table class="commands">
+<tr><th>名前</th><th>説明</th><th>既定のキー</th></tr>
+<tr id="key_capture.cancel"><td><code>key_capture.cancel</code></td><td>割り当てをやめる</td><td><kbd>escape</kbd><br><kbd>ctrl+[</kbd><br><kbd>ctrl+c</kbd></td></tr>
+<tr id="key_capture.clear"><td><code>key_capture.clear</code></td><td>操作のキーを外す<p class="dim">既定のキーは <code>"pass"</code> にして、シェルへ届くようにする。</p></td><td><kbd>delete</kbd><br><kbd>backspace</kbd></td></tr>
+</table></div>
+<h2 id="settings">設定画面</h2>
+<div class="scroll"><table class="commands">
+<tr><th>名前</th><th>説明</th><th>既定のキー</th></tr>
+<tr id="settings.open"><td><code>settings.open</code></td><td>設定画面を開く。開いていれば閉じる <span class="tag">パレット</span><p class="dim">変えるとすぐ反映し、設定ファイルに保存する。</p></td><td><kbd>ctrl+,</kbd></td></tr>
+<tr id="settings.close"><td><code>settings.close</code></td><td>設定画面を閉じる</td><td><kbd>escape</kbd><br><kbd>ctrl+[</kbd><br><kbd>ctrl+g</kbd></td></tr>
+<tr id="settings.up"><td><code>settings.up</code></td><td>上の項目へ</td><td><kbd>up</kbd><br><kbd>ctrl+p</kbd></td></tr>
+<tr id="settings.down"><td><code>settings.down</code></td><td>下の項目へ</td><td><kbd>down</kbd><br><kbd>ctrl+n</kbd></td></tr>
+<tr id="settings.decrease"><td><code>settings.decrease</code></td><td>値を減らす、前の選択肢にする</td><td><kbd>left</kbd></td></tr>
+<tr id="settings.increase"><td><code>settings.increase</code></td><td>値を増やす、次の選択肢にする</td><td><kbd>right</kbd></td></tr>
+<tr id="settings.edit"><td><code>settings.edit</code></td><td>項目を変える。文字なら入力を始める</td><td><kbd>enter</kbd><br><kbd>space</kbd></td></tr>
+<tr id="settings.reset"><td><code>settings.reset</code></td><td>既定に戻す。並びの中の1つなら消す</td><td><kbd>delete</kbd></td></tr>
+</table></div>
+<h2 id="confirm">はい / いいえの確認</h2>
+<div class="scroll"><table class="commands">
+<tr><th>名前</th><th>説明</th><th>既定のキー</th></tr>
+<tr id="confirm.yes"><td><code>confirm.yes</code></td><td>はい</td><td><kbd>y</kbd></td></tr>
+<tr id="confirm.no"><td><code>confirm.no</code></td><td>いいえ</td><td><kbd>n</kbd><br><kbd>escape</kbd><br><kbd>ctrl+[</kbd><br><kbd>ctrl+g</kbd></td></tr>
+</table></div>
+<h2 id="line_edit">1行入力</h2>
+<div class="scroll"><table class="commands">
+<tr><th>名前</th><th>説明</th><th>既定のキー</th></tr>
+<tr id="line_edit.accept"><td><code>line_edit.accept</code></td><td>入力を決定</td><td><kbd>enter</kbd></td></tr>
+<tr id="line_edit.cancel"><td><code>line_edit.cancel</code></td><td>入力を取り消す</td><td><kbd>escape</kbd><br><kbd>ctrl+[</kbd><br><kbd>ctrl+g</kbd></td></tr>
+<tr id="line_edit.left"><td><code>line_edit.left</code></td><td>左へ</td><td><kbd>left</kbd><br><kbd>ctrl+b</kbd></td></tr>
+<tr id="line_edit.right"><td><code>line_edit.right</code></td><td>右へ</td><td><kbd>right</kbd><br><kbd>ctrl+f</kbd></td></tr>
+<tr id="line_edit.home"><td><code>line_edit.home</code></td><td>先頭へ</td><td><kbd>home</kbd><br><kbd>ctrl+a</kbd></td></tr>
+<tr id="line_edit.end"><td><code>line_edit.end</code></td><td>末尾へ</td><td><kbd>end</kbd><br><kbd>ctrl+e</kbd></td></tr>
+<tr id="line_edit.delete_left"><td><code>line_edit.delete_left</code></td><td>カーソルの前の1字を消す</td><td><kbd>backspace</kbd><br><kbd>ctrl+h</kbd></td></tr>
+<tr id="line_edit.delete_right"><td><code>line_edit.delete_right</code></td><td>カーソル位置の1字を消す</td><td><kbd>delete</kbd><br><kbd>ctrl+d</kbd></td></tr>
+<tr id="line_edit.kill_to_start"><td><code>line_edit.kill_to_start</code></td><td>先頭まで消す</td><td><kbd>ctrl+u</kbd></td></tr>
+<tr id="line_edit.kill_to_end"><td><code>line_edit.kill_to_end</code></td><td>末尾まで消す</td><td><kbd>ctrl+k</kbd></td></tr>
+</table></div>
+<h2 id="skk">SKK</h2>
+<p>■は変換していないとき、▽は見出しの入力中、▼は変換中。</p>
+<div class="scroll"><table class="commands">
+<tr><th>名前</th><th>説明</th><th>既定のキー</th></tr>
+<tr id="skk.toggle"><td><code>skk.toggle</code></td><td>SKK 自体の入切<p class="dim">切っている間は、SKK のキーもシェルへ届く。既定のキーはない。</p></td><td></td></tr>
+<tr id="skk.kakutei"><td><code>skk.kakutei</code></td><td>確定。ascii と全角英数ではひらがなへ</td><td><kbd>ctrl+j</kbd> <a class="dim" href="config.html#keys.skk.ascii">ascii</a> <a class="dim" href="config.html#keys.skk.zenkaku">全角英数</a> <a class="dim" href="config.html#keys.skk.abbrev">abbrev</a> <a class="dim" href="config.html#keys.skk.kana">■</a> <a class="dim" href="config.html#keys.skk.midashi">▽</a> <a class="dim" href="config.html#keys.skk.henkan">▼</a></td></tr>
+<tr id="skk.enter"><td><code>skk.enter</code></td><td>確定して Enter も送る<p class="dim"><a href="config.html#skk.egg_like_newline"><code>skk.egg_like_newline</code></a> が <code>true</code> なら、確定だけする。</p></td><td><kbd>enter</kbd> <a class="dim" href="config.html#keys.skk.abbrev">abbrev</a> <a class="dim" href="config.html#keys.skk.midashi">▽</a> <a class="dim" href="config.html#keys.skk.henkan">▼</a></td></tr>
+<tr id="skk.cancel"><td><code>skk.cancel</code></td><td>変換や入力を取り消す</td><td><kbd>ctrl+g</kbd> <a class="dim" href="config.html#keys.skk.abbrev">abbrev</a> <a class="dim" href="config.html#keys.skk.kana">■</a> <a class="dim" href="config.html#keys.skk.midashi">▽</a> <a class="dim" href="config.html#keys.skk.henkan">▼</a> <a class="dim" href="config.html#keys.skk.list">候補一覧</a></td></tr>
+<tr id="skk.backspace"><td><code>skk.backspace</code></td><td>1字消す<p class="dim">▼では、末尾の1字を消して確定する。</p></td><td><kbd>backspace</kbd> <a class="dim" href="config.html#keys.skk.abbrev">abbrev</a> <a class="dim" href="config.html#keys.skk.kana">■</a> <a class="dim" href="config.html#keys.skk.midashi">▽</a> <a class="dim" href="config.html#keys.skk.henkan">▼</a><br><kbd>ctrl+h</kbd> <a class="dim" href="config.html#keys.skk.abbrev">abbrev</a> <a class="dim" href="config.html#keys.skk.kana">■</a> <a class="dim" href="config.html#keys.skk.midashi">▽</a> <a class="dim" href="config.html#keys.skk.henkan">▼</a></td></tr>
+<tr id="skk.ascii_mode"><td><code>skk.ascii_mode</code></td><td>ascii モードへ</td><td><kbd>l</kbd> <a class="dim" href="config.html#keys.skk.kana">■</a> <a class="dim" href="config.html#keys.skk.midashi">▽</a> <a class="dim" href="config.html#keys.skk.henkan">▼</a></td></tr>
+<tr id="skk.zenkaku_mode"><td><code>skk.zenkaku_mode</code></td><td>全角英数モードへ</td><td><kbd>L</kbd> <a class="dim" href="config.html#keys.skk.kana">■</a> <a class="dim" href="config.html#keys.skk.midashi">▽</a> <a class="dim" href="config.html#keys.skk.henkan">▼</a></td></tr>
+<tr id="skk.abbrev_mode"><td><code>skk.abbrev_mode</code></td><td>abbrev を開始</td><td><kbd>/</kbd> <a class="dim" href="config.html#keys.skk.kana">■</a> <a class="dim" href="config.html#keys.skk.midashi">▽</a> <a class="dim" href="config.html#keys.skk.henkan">▼</a></td></tr>
+<tr id="skk.toggle_kana"><td><code>skk.toggle_kana</code></td><td>ひらがなとカタカナを切り替える<p class="dim">▽では、見出しのかなを入れ替えて確定する。</p></td><td><kbd>q</kbd> <a class="dim" href="config.html#keys.skk.kana">■</a> <a class="dim" href="config.html#keys.skk.midashi">▽</a> <a class="dim" href="config.html#keys.skk.henkan">▼</a></td></tr>
+<tr id="skk.toggle_halfwidth_kana"><td><code>skk.toggle_halfwidth_kana</code></td><td>半角カナに切り替える（jisx0201 が有効なとき）<p class="dim">▽では、見出しを半角カナにして確定する。ほかでは、ひらがなと半角カナを切り替える。半角カナの間は <a href="#skk.toggle_kana"><code>skk.toggle_kana</code></a> も同じ働きになる。設定の <a href="config.html#skk.jisx0201"><code>skk.jisx0201</code></a> が <code>true</code> のときだけ使え、そうでなければキーはシェルへ届く。</p></td><td><kbd>ctrl+q</kbd> <a class="dim" href="config.html#keys.skk.kana">■</a> <a class="dim" href="config.html#keys.skk.midashi">▽</a> <a class="dim" href="config.html#keys.skk.henkan">▼</a></td></tr>
+<tr id="skk.toggle_zenkaku"><td><code>skk.toggle_zenkaku</code></td><td>全角英数モードで文字種を切り替える</td><td><kbd>ctrl+q</kbd> <a class="dim" href="config.html#keys.skk.zenkaku">全角英数</a></td></tr>
+<tr id="skk.kakutei_zenkaku"><td><code>skk.kakutei_zenkaku</code></td><td>全角にして確定</td><td><kbd>ctrl+q</kbd> <a class="dim" href="config.html#keys.skk.abbrev">abbrev</a></td></tr>
+<tr id="skk.set_henkan_point"><td><code>skk.set_henkan_point</code></td><td>▽を開始</td><td><kbd>Q</kbd> <a class="dim" href="config.html#keys.skk.kana">■</a> <a class="dim" href="config.html#keys.skk.midashi">▽</a> <a class="dim" href="config.html#keys.skk.henkan">▼</a></td></tr>
+<tr id="skk.start_henkan"><td><code>skk.start_henkan</code></td><td>変換を開始</td><td><kbd>space</kbd> <a class="dim" href="config.html#keys.skk.abbrev">abbrev</a> <a class="dim" href="config.html#keys.skk.midashi">▽</a></td></tr>
+<tr id="skk.affix"><td><code>skk.affix</code></td><td>接頭辞または接尾辞として変換<p class="dim">▽では接頭辞として変換し、▼では確定して接尾辞の▽を始める。</p></td><td><kbd>&gt;</kbd> <a class="dim" href="config.html#keys.skk.midashi">▽</a> <a class="dim" href="config.html#keys.skk.henkan">▼</a><br><kbd>&lt;</kbd> <a class="dim" href="config.html#keys.skk.midashi">▽</a> <a class="dim" href="config.html#keys.skk.henkan">▼</a><br><kbd>?</kbd> <a class="dim" href="config.html#keys.skk.midashi">▽</a> <a class="dim" href="config.html#keys.skk.henkan">▼</a></td></tr>
+<tr id="skk.complete"><td><code>skk.complete</code></td><td>見出しを補完<p class="dim">個人辞書の見出しから、新しい順に出す。</p></td><td><kbd>tab</kbd> <a class="dim" href="config.html#keys.skk.abbrev">abbrev</a> <a class="dim" href="config.html#keys.skk.midashi">▽</a></td></tr>
+<tr id="skk.complete_and_henkan"><td><code>skk.complete_and_henkan</code></td><td>見出しを補完して変換</td><td><kbd>alt+space</kbd> <a class="dim" href="config.html#keys.skk.midashi">▽</a></td></tr>
+<tr id="skk.next_completion"><td><code>skk.next_completion</code></td><td>次の補完</td><td><kbd>.</kbd> <a class="dim" href="config.html#keys.skk.midashi">▽</a></td></tr>
+<tr id="skk.previous_completion"><td><code>skk.previous_completion</code></td><td>前の補完</td><td><kbd>shift+tab</kbd> <a class="dim" href="config.html#keys.skk.abbrev">abbrev</a> <a class="dim" href="config.html#keys.skk.midashi">▽</a><br><kbd>,</kbd> <a class="dim" href="config.html#keys.skk.midashi">▽</a></td></tr>
+<tr id="skk.next_candidate"><td><code>skk.next_candidate</code></td><td>次の候補</td><td><kbd>space</kbd> <a class="dim" href="config.html#keys.skk.henkan">▼</a></td></tr>
+<tr id="skk.previous_candidate"><td><code>skk.previous_candidate</code></td><td>前の候補<p class="dim">最初の候補で使うと、▽に戻る。</p></td><td><kbd>x</kbd> <a class="dim" href="config.html#keys.skk.henkan">▼</a><br><kbd>ctrl+p</kbd> <a class="dim" href="config.html#keys.skk.henkan">▼</a></td></tr>
+<tr id="skk.delete_candidate"><td><code>skk.delete_candidate</code></td><td>候補を個人辞書から消す<p class="dim">消す前に確認する。</p></td><td><kbd>X</kbd> <a class="dim" href="config.html#keys.skk.henkan">▼</a></td></tr>
+<tr id="skk.next_page"><td><code>skk.next_page</code></td><td>候補一覧の次のページ<p class="dim">最後のページで使うと、辞書登録に入る。</p></td><td><kbd>space</kbd> <a class="dim" href="config.html#keys.skk.list">候補一覧</a></td></tr>
+<tr id="skk.previous_page"><td><code>skk.previous_page</code></td><td>候補一覧の前のページ</td><td><kbd>x</kbd> <a class="dim" href="config.html#keys.skk.list">候補一覧</a><br><kbd>ctrl+p</kbd> <a class="dim" href="config.html#keys.skk.list">候補一覧</a><br><kbd>backspace</kbd> <a class="dim" href="config.html#keys.skk.list">候補一覧</a><br><kbd>ctrl+h</kbd> <a class="dim" href="config.html#keys.skk.list">候補一覧</a></td></tr>
+<tr id="skk.register_word"><td><code>skk.register_word</code></td><td>辞書登録</td><td><kbd>.</kbd> <a class="dim" href="config.html#keys.skk.list">候補一覧</a></td></tr>
+<tr id="skk.toggle_annotation"><td><code>skk.toggle_annotation</code></td><td>注釈の表示を切り替える</td><td><kbd>^</kbd> <a class="dim" href="config.html#keys.skk.list">候補一覧</a></td></tr>
+<tr id="skk.insert_date"><td><code>skk.insert_date</code></td><td>今日の日付</td><td><kbd>@</kbd> <a class="dim" href="config.html#keys.skk.kana">■</a> <a class="dim" href="config.html#keys.skk.midashi">▽</a> <a class="dim" href="config.html#keys.skk.henkan">▼</a></td></tr>
+<tr id="skk.input_by_code"><td><code>skk.input_by_code</code></td><td>文字コードで入力<p class="dim">区点（<code>16-1</code>）、JIS か EUC-JP の16進4桁（<code>3021</code>）、<code>U+4E9C</code> の形で入れる。</p></td><td><kbd>\</kbd> <a class="dim" href="config.html#keys.skk.kana">■</a> <a class="dim" href="config.html#keys.skk.midashi">▽</a> <a class="dim" href="config.html#keys.skk.henkan">▼</a></td></tr>
+</table></div>
+</main>
+</div>
+</html>

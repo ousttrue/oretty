@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>oretty</title>
+<link rel="icon" href="favicon.ico">
+<link rel="stylesheet" href="doc.css">
+<header>
+<a class="home" href="./" aria-current="page"><img src="oretty.svg" alt="" width="28" height="28">oretty</a>
+<a href="config.html">設定</a>
+<a href="commands.html">コマンド</a>
+<a href="notes.html">実装ノート</a>
+<a class="github" href="https://github.com/ousttrue/oretty">GitHub</a>
+</header>
+<main>
+<h1><img src="oretty.svg" alt="" width="72" height="72" style="vertical-align: middle"> oretty</h1>
+<p>日本語入力（SKK）を内蔵したターミナルエミュレータ。</p>
+<h2>最新のビルド</h2>
+<p>0.5.0（ff2fb2e）、2027-01-02 03:17 UTC</p>
+<div class="download">
+<a href="oretty-windows-x86_64.zip"><strong>Windows（x64）</strong><span class="dim">oretty-windows-x86_64.zip、4312 KB</span></a>
+<a href="oretty-linux-x86_64.tar.gz"><strong>Linux（x86_64、Wayland）</strong><span class="dim">oretty-linux-x86_64.tar.gz、7872 KB</span></a>
+</div>
+<p><a href="SHA256SUMS.txt">SHA-256</a></p>
+<h2>使い始める</h2>
+<ol>
+<li>展開して、中のファイルを同じフォルダに置いたままにする</li>
+<li><code>oretty --init</code> を実行し、表示されたコマンドで SKK の辞書を置く</li>
+<li><code>oretty</code> を起動し、<kbd>Ctrl+J</kbd> でかな入力に切り替える</li>
+<li>操作は、<kbd>Ctrl+Shift+P</kbd> のコマンドパレットから探せる</li>
+</ol>
+<h2>説明</h2>
+<ul>
+<li><a href="config.html">設定</a>: ファイルの場所と書式、全項目、既定のキー</li>
+<li><a href="commands.html">コマンド</a>: 全操作の説明とキー</li>
+<li><a href="notes.html">実装ノート</a>: 対応しているエスケープシーケンスと、端末としての決めごと</li>
+</ul>
+<p>Windows の実行ファイルには署名がないので、初めて起動するときに警告が出ることがある。</p>
+</main>
+</html>
